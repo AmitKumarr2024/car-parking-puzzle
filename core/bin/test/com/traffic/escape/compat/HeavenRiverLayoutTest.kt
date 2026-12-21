@@ -55,6 +55,15 @@ class HeavenRiverLayoutTest {
     }
 
     @Test
+    fun `gameplay river layout includes the upper and footer rivers`() {
+        val rivers = HeavenRiverLayout.create(
+            GameLayout.create(720f, 1600f, BoardSize(8, 12))
+        )
+
+        assertTrue(rivers.size == 2 && rivers.any { !it.flowsLeft } && rivers.any { it.flowsLeft })
+    }
+
+    @Test
     fun `river bands stay visible outside the projected board and road network`() {
         listOf(360f to 800f, 720f to 1600f).forEach { (width, height) ->
             val layout = GameLayout.create(width, height, BoardSize(8, 12))

@@ -1,1 +1,9 @@
 dev-tools/device-config.json
+
+# Gradle caches and generated Android build outputs
+.gradle/
+**/.gradle/
+**/build/
+**/build-*/
+*.apk
+*.aab

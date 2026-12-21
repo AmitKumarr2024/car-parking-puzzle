@@ -58,17 +58,22 @@ import com.traffic.escape.compat.ui.ExitDriveSafety
 import com.traffic.escape.compat.ui.ExitMotion
 import com.traffic.escape.compat.ui.DrivePose
 import com.traffic.escape.compat.ui.GameHud
+import com.traffic.escape.compat.ui.GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
 import com.traffic.escape.compat.ui.GameHudLayout
 import com.traffic.escape.compat.ui.GameFont
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameControl
+import com.traffic.escape.compat.ui.GameplayHudFeature
+import com.traffic.escape.compat.ui.GameplayHudPopupContent
+import com.traffic.escape.compat.ui.GameplayHudPopupLayout
 import com.traffic.escape.compat.ui.GameUiLayout
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.SCREEN_FADE_DURATION_SECONDS
 import com.traffic.escape.compat.ui.VehicleCollisionShake
 import com.traffic.escape.compat.ui.VehicleSpriteLayout
 import com.traffic.escape.compat.ui.WorldProjection
+import com.traffic.escape.compat.ui.TransformedSpriteBounds
 import com.traffic.escape.compat.ui.PedestrianFrameSet
 import com.traffic.escape.compat.ui.PedestrianLayout
 import com.traffic.escape.compat.ui.PedestrianRenderer
@@ -157,7 +162,8 @@ class GameScreen(
     private val onVictory: (LevelCompletionStats) -> Unit,
     private val uiSettings: UiSettingsRepository,
     private var dailyRunId: String = UUID.randomUUID().toString(),
-    private val onVehicleExited: (String) -> Unit = {}
+    private val onVehicleExited: (String) -> Unit = {},
+    private val onDailyChallenges: () -> Unit = {}
 ) : ScreenAdapter() {
     private val engine = PuzzleEngine(level)
     private val moveCounter = MoveCounter()
@@ -221,6 +227,12 @@ class GameScreen(
     private val transitionShade = Color(0f, 0f, 0f, 1f)
     private var pressedControl: GameControl? = null
     private var pressedControlInside = false
+    private var selectedHudFeature: GameplayHudFeature? = null
+    private var transitionHudFeature: GameplayHudFeature? = null
+    private var hudPopupTransitionProgress = 0f
+    private var popupMessage: String? = null
+    private var popupTouchAction: PopupTouchAction? = null
+    private var modalTouchCaptured = false
     private var gameInput: GameInput? = null
     private val hintExecutor: ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
@@ -279,7 +291,7 @@ class GameScreen(
         controls = GameControlsLayout.create(layout.screenWidth, layout.screenHeight)
         val sceneProjection = preparedScene.projection
         worldProjection = sceneProjection.translatedVertically(
-            -layout.screenHeight * PARKING_BOARD_VERTICAL_SHIFT_RATIO
+            -layout.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
         )
         val decorations = cityRenderer.resize(
             level,
@@ -322,6 +334,7 @@ class GameScreen(
         }
         val dt = delta.coerceAtMost(0.05f)
         updateAnimation(dt)
+        advanceHudPopupTransition(dt)
         if (!screenPaused) clearanceTimer.advance(dt, winVisible)
 
         val backgroundColor = developerConfig?.backgroundColor?.let(Color::valueOf)
@@ -397,7 +410,14 @@ class GameScreen(
             pressedControl = pressedControl.takeIf { pressedControlInside },
             uiScale = uiSettings.settings.uiScale,
             hintsRemaining = hintBudget.remaining,
-            delta = dt
+            clearPathCharges = boosterInventory.count(BoosterType.CLEAR_PATH),
+            slowMotionCharges = boosterInventory.count(BoosterType.SLOW_MOTION),
+            delta = dt,
+            coinBalance = coinWallet.balance,
+            selectedFeature = selectedHudFeature ?: transitionHudFeature,
+            popupContent = (selectedHudFeature ?: transitionHudFeature)?.let(::popupContent),
+            clearPathActive = clearPathActive,
+            slowMotionActive = slowMotionRemaining > 0f
         )
         if (winVisible) {
             hud.drawWinOverlay(completionStats(), layout, uiLayout)
@@ -427,10 +447,33 @@ class GameScreen(
     private fun publishGameplayAccessibility() {
         val controlsForHud = GameHudLayout.create(layout, controls)
         val accessibleControls = mutableListOf<ScreenAccessibilityControl>()
-        if (winVisible) {
+        val selectedFeature = selectedHudFeature ?: transitionHudFeature
+        if (selectedFeature != null) {
+            val popup = popupLayout()
+            val content = popupContent(selectedFeature)
+            accessibleControls += ScreenAccessibilityControl(
+                label = "${selectedFeature.title}. ${selectedFeature.description}. " +
+                    "Cost: ${content.costLabel}. Available: ${content.availableLabel}.",
+                bounds = popup.panel,
+                role = AccessibilityControlRole.TEXT
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Use ${selectedFeature.title}",
+                bounds = popup.useButton,
+                enabled = selectedHudFeature != null &&
+                    hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE &&
+                    content.useEnabled
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Close ${selectedFeature.title} details",
+                bounds = popup.closeButton,
+                enabled = selectedHudFeature != null &&
+                    hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE
+            )
+        } else if (winVisible) {
             accessibleControls += ScreenAccessibilityControl(
                 label = "Level complete. ${engine.clearedVehicleCount(state)} of ${engine.vehicles.size} cars cleared.",
-                bounds = UiBounds(layout.boardLeft, layout.boardBottom, layout.boardWidth, layout.boardHeight),
+                bounds = gameplayBoardBounds(),
                 role = AccessibilityControlRole.TEXT
             )
         } else {
@@ -443,25 +486,48 @@ class GameScreen(
                 bounds = controlsForHud.restartButton
             )
             accessibleControls += ScreenAccessibilityControl(
-                label = "Undo last move",
+                label = "Moves ${moveCounter.moves}",
+                bounds = controlsForHud.movePanel,
+                role = AccessibilityControlRole.TEXT
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Level ${com.traffic.escape.compat.ui.formatLevelNumber(level.id)}",
+                bounds = controlsForHud.levelPanel,
+                role = AccessibilityControlRole.TEXT
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Cars cleared ${engine.clearedVehicleCount(state)} of ${engine.vehicles.size}",
+                bounds = controlsForHud.carsPanel,
+                role = AccessibilityControlRole.TEXT
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Undo details",
                 bounds = controlsForHud.undoButton,
                 enabled = canUndoLastMove()
             )
             accessibleControls += ScreenAccessibilityControl(
-                label = "Request hint, ${hintBudget.remaining} remaining",
-                bounds = controlsForHud.hintButton,
-                enabled = hintBudget.remaining > 0
+                label = "Clear Path details, ${boosterInventory.count(BoosterType.CLEAR_PATH)} charges",
+                bounds = controlsForHud.clearPathButton,
+                enabled = true
             )
             accessibleControls += ScreenAccessibilityControl(
-                label = "Level ${com.traffic.escape.compat.ui.formatLevelNumber(level.id)}. " +
-                    "${moveCounter.moves} moves. ${engine.clearedVehicleCount(state)} of " +
-                    "${engine.vehicles.size} vehicles cleared.",
-                bounds = controlsForHud.statusPanel,
-                role = AccessibilityControlRole.TEXT
+                label = "Slow Motion details, ${boosterInventory.count(BoosterType.SLOW_MOTION)} charges",
+                bounds = controlsForHud.slowMotionButton,
+                enabled = slowMotionRemaining <= 0f
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Hint details, ${hintBudget.remaining} free uses remaining",
+                bounds = controlsForHud.hintButton,
+                enabled = true
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Coin balance ${coinWallet.balance}; Daily Challenges",
+                bounds = controlsForHud.coinPlus,
+                enabled = isCoinPlusInteractive()
             )
             accessibleControls += ScreenAccessibilityControl(
                 label = "Puzzle board. Tap a vehicle, then drag it along its lane to clear the exit.",
-                bounds = UiBounds(layout.boardLeft, layout.boardBottom, layout.boardWidth, layout.boardHeight),
+                bounds = gameplayBoardBounds(),
                 role = AccessibilityControlRole.TEXT
             )
             hintText?.let { message ->
@@ -479,6 +545,14 @@ class GameScreen(
             uiViewport.worldHeight
         )
     }
+
+    private fun gameplayBoardBounds(): UiBounds =
+        UiBounds(
+            layout.boardLeft,
+            layout.boardBottom - layout.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO,
+            layout.boardWidth,
+            layout.boardHeight
+        )
 
     private fun drawGameplayBackground() {
         val texture = uiTextures[GAMEPLAY_BACKGROUND_PATH]
@@ -655,7 +729,28 @@ class GameScreen(
         return uiViewport.unproject(pointerWorld)
     }
 
+    private fun isCoinPlusInteractive(): Boolean {
+        val panel = GameHudLayout.create(layout, controls).coinBalance
+        return activeExitRenderOrder.none { active ->
+            val bounds = TransformedSpriteBounds.calculate(
+                active.sequence.pose,
+                active.spriteFit.width,
+                active.spriteFit.height,
+                worldProjection
+            )
+            bounds.left < panel.right && bounds.right > panel.left &&
+                bounds.bottom < panel.top && bounds.top > panel.bottom
+        }
+    }
+
+    private fun activeGameControlAt(x: Float, y: Float): GameControl? {
+        val coinPlus = GameHudLayout.create(layout, controls).coinPlus
+        if (isCoinPlusInteractive() && coinPlus.contains(x, y)) return GameControl.DailyChallenges
+        return controls.activeControlAt(x, y)
+    }
+
     private fun resetLevel() {
+        dismissFeaturePopup()
         dailyRunId = UUID.randomUUID().toString()
         notifiedVehicleExitIds.clear()
         experiencedObstructionOrRollback = false
@@ -911,6 +1006,161 @@ class GameScreen(
         hintTimer = 0f
     }
 
+    private fun popupContent(feature: GameplayHudFeature): GameplayHudPopupContent {
+        val clearPathCharges = boosterInventory.count(BoosterType.CLEAR_PATH)
+        val slowMotionCharges = boosterInventory.count(BoosterType.SLOW_MOTION)
+        val canStartAction = !winVisible &&
+            !engine.isLevelComplete(state) &&
+            exitDrives.isEmpty() &&
+            vehicleMovementController.activeVehicleId == null &&
+            hintSearchState == null
+        val availability = when (feature) {
+            GameplayHudFeature.UNDO -> {
+                val canUndo = canUndoLastMove()
+                PopupAvailability("FREE", if (canUndo) "READY" else "UNAVAILABLE", canUndo, 0)
+            }
+            GameplayHudFeature.CLEAR_PATH -> {
+                val usesCharge = clearPathCharges > 0 || clearPathActive
+                val price = coinWallet.cost(CoinPurchase.CLEAR_PATH)
+                val cost = if (usesCharge) 0 else price
+                PopupAvailability(
+                    "$price COINS",
+                    if (clearPathActive) "ACTIVE" else "$clearPathCharges CHARGES",
+                    canStartAction && (usesCharge || coinWallet.balance >= cost),
+                    cost
+                )
+            }
+            GameplayHudFeature.SLOW_MOTION -> {
+                val usesCharge = slowMotionCharges > 0
+                val price = coinWallet.cost(CoinPurchase.SLOW_MOTION)
+                val cost = if (usesCharge) 0 else price
+                PopupAvailability(
+                    "$price COINS",
+                    if (slowMotionRemaining > 0f) "ACTIVE" else "$slowMotionCharges CHARGES",
+                    canStartAction && slowMotionRemaining <= 0f &&
+                        (usesCharge || coinWallet.balance >= cost),
+                    cost
+                )
+            }
+            GameplayHudFeature.HINT -> {
+                val usesCharge = hintBudget.remaining > 0
+                val price = coinWallet.cost(CoinPurchase.HINT)
+                val cost = if (usesCharge) 0 else price
+                PopupAvailability(
+                    "$price COINS",
+                    "${hintBudget.remaining} FREE USES",
+                    canStartAction && (usesCharge || coinWallet.balance >= cost),
+                    cost
+                )
+            }
+        }
+        val message = popupMessage ?: when {
+            !availability.useEnabled && availability.requiredCost > 0 &&
+                coinWallet.balance < availability.requiredCost ->
+                "Need ${availability.requiredCost} coins"
+            feature == GameplayHudFeature.UNDO && !availability.useEnabled -> "No valid move to undo"
+            feature == GameplayHudFeature.SLOW_MOTION && slowMotionRemaining > 0f ->
+                "Slow Motion is already active"
+            !canStartActionFor(feature) -> "Wait for cars to stop"
+            else -> null
+        }
+        return GameplayHudPopupContent(
+            feature = feature,
+            costLabel = availability.costLabel,
+            availableLabel = availability.availableLabel,
+            useEnabled = availability.useEnabled,
+            iconBadgeCount = when (feature) {
+                GameplayHudFeature.UNDO -> null
+                GameplayHudFeature.CLEAR_PATH -> clearPathCharges.takeIf { it > 0 }
+                GameplayHudFeature.SLOW_MOTION -> slowMotionCharges.takeIf { it > 0 }
+                GameplayHudFeature.HINT -> hintBudget.remaining
+            },
+            message = message
+        )
+    }
+
+    private data class PopupAvailability(
+        val costLabel: String,
+        val availableLabel: String,
+        val useEnabled: Boolean,
+        val requiredCost: Int
+    )
+
+    private fun canStartActionFor(feature: GameplayHudFeature): Boolean =
+        feature == GameplayHudFeature.UNDO ||
+            (!winVisible &&
+                !engine.isLevelComplete(state) &&
+                exitDrives.isEmpty() &&
+                vehicleMovementController.activeVehicleId == null &&
+                hintSearchState == null)
+
+    private fun popupLayout(): GameplayHudPopupLayout {
+        return GameplayHudPopupLayout.create(
+            layout.screenWidth,
+            layout.screenHeight,
+            gameplayBoardBounds().top,
+            controls.topHud.bottom
+        )
+    }
+
+    private fun openFeaturePopup(control: GameControl) {
+        val feature = GameplayHudFeature.fromControl(control) ?: return
+        selectedHudFeature = feature
+        transitionHudFeature = feature
+        popupMessage = null
+    }
+
+    private fun dismissFeaturePopup() {
+        selectedHudFeature = null
+        popupMessage = null
+    }
+
+    private fun advanceHudPopupTransition(delta: Float) {
+        val target = if (selectedHudFeature != null) 1f else 0f
+        val step = (delta / HUD_POPUP_TRANSITION_DURATION_SECONDS).coerceAtLeast(0f)
+        hudPopupTransitionProgress = if (target > hudPopupTransitionProgress) {
+            (hudPopupTransitionProgress + step).coerceAtMost(target)
+        } else {
+            (hudPopupTransitionProgress - step).coerceAtLeast(target)
+        }
+        if (selectedHudFeature == null &&
+            hudPopupTransitionProgress <= 0f
+        ) {
+            transitionHudFeature = null
+        }
+    }
+
+    private fun activateSelectedFeature() {
+        val feature = selectedHudFeature ?: return
+        val content = popupContent(feature)
+        if (!content.useEnabled) {
+            popupMessage = content.message ?: "This feature is not available right now"
+            return
+        }
+        when (feature) {
+            GameplayHudFeature.UNDO -> {
+                audioManager.play(AudioCue.BUTTON_CLICK)
+                dismissFeaturePopup()
+                undoLastMove()
+            }
+            GameplayHudFeature.CLEAR_PATH -> {
+                audioManager.play(AudioCue.BUTTON_CLICK)
+                dismissFeaturePopup()
+                activateClearPathBooster()
+            }
+            GameplayHudFeature.SLOW_MOTION -> {
+                audioManager.play(AudioCue.BUTTON_CLICK)
+                dismissFeaturePopup()
+                activateSlowMotionBooster()
+            }
+            GameplayHudFeature.HINT -> {
+                audioManager.play(AudioCue.BUTTON_CLICK)
+                dismissFeaturePopup()
+                requestHint()
+            }
+        }
+    }
+
     private fun startVehicleExit(vehicleId: String, requestedDirection: Int?) {
         when (val result = tapExitController.tap(state, vehicleId, requestedDirection)) {
             is TapExitResult.Started -> {
@@ -1011,6 +1261,12 @@ class GameScreen(
             VehicleVisualType.VAN -> 1.1f
         }
 
+    private enum class PopupTouchAction {
+        NONE,
+        DISMISS,
+        USE
+    }
+
     private inner class GameInput : InputAdapter() {
         private val pointerCapture = PointerCapture()
         private var dragVehicleId: String? = null
@@ -1023,7 +1279,22 @@ class GameScreen(
             if (button != 0) return false
             if (pointerCapture.isCaptured) return true
             val uiPoint = screenToUi(screenX, screenY)
-            val control = controls.activeControlAt(uiPoint.x, uiPoint.y)
+            val selectedFeature = selectedHudFeature
+            val popupFeature = selectedFeature ?: transitionHudFeature
+            if (popupFeature != null) {
+                if (!pointerCapture.capture(pointer)) return true
+                modalTouchCaptured = true
+                popupTouchAction = if (
+                    selectedFeature != null &&
+                    hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE
+                ) {
+                    popupTouchActionAt(uiPoint.x, uiPoint.y)
+                } else {
+                    PopupTouchAction.NONE
+                }
+                return true
+            }
+            val control = activeGameControlAt(uiPoint.x, uiPoint.y)
             if (control != null) {
                 if (!pointerCapture.capture(pointer)) return true
                 pressedControl = control
@@ -1073,10 +1344,11 @@ class GameScreen(
         override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
             if (!pointerCapture.isCaptured) return false
             if (!pointerCapture.owns(pointer)) return true
+            if (modalTouchCaptured) return true
             val control = pressedControl
             if (control != null) {
                 val uiPoint = screenToUi(screenX, screenY)
-                pressedControlInside = controls.activeControlAt(uiPoint.x, uiPoint.y) == control
+                pressedControlInside = activeGameControlAt(uiPoint.x, uiPoint.y) == control
                 return true
             }
             if (completionActionPressed) return true
@@ -1107,13 +1379,32 @@ class GameScreen(
                 cancelGesture()
                 return true
             }
+            if (modalTouchCaptured) {
+                val feature = selectedHudFeature
+                val actionOnDown = popupTouchAction
+                val actionOnUp = feature?.takeIf {
+                    hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE
+                }?.let {
+                    val uiPoint = screenToUi(screenX, screenY)
+                    popupTouchActionAt(uiPoint.x, uiPoint.y)
+                }
+                clearGestureState()
+                if (actionOnDown == PopupTouchAction.DISMISS && actionOnUp == PopupTouchAction.DISMISS) {
+                    dismissFeaturePopup()
+                } else if (actionOnDown == PopupTouchAction.USE && actionOnUp == PopupTouchAction.USE) {
+                    activateSelectedFeature()
+                }
+                return true
+            }
             val control = pressedControl
             if (control != null) {
                 val uiPoint = screenToUi(screenX, screenY)
-                val shouldActivate = controls.activeControlAt(uiPoint.x, uiPoint.y) == control
+                val shouldActivate = activeGameControlAt(uiPoint.x, uiPoint.y) == control
                 clearGestureState()
                 if (shouldActivate) {
-                    if (control != GameControl.Undo || canUndoLastMove()) uiSettings.vibrateIfEnabled()
+                    if (control != GameControl.Undo || canUndoLastMove()) {
+                        uiSettings.vibrateIfEnabled()
+                    }
                     handleControlTouch(control)
                 }
                 return true
@@ -1144,6 +1435,12 @@ class GameScreen(
         }
 
         override fun keyDown(keycode: Int): Boolean {
+            if ((selectedHudFeature != null || transitionHudFeature != null) &&
+                (keycode == Input.Keys.BACK || keycode == Input.Keys.ESCAPE)
+            ) {
+                dismissFeaturePopup()
+                return true
+            }
             return dispatchBackAction(keycode, Input.Keys.BACK, Input.Keys.ESCAPE, onPauseRequest)
         }
 
@@ -1157,29 +1454,43 @@ class GameScreen(
             pressedControl = null
             pressedControlInside = false
             completionActionPressed = false
+            popupTouchAction = null
+            modalTouchCaptured = false
             dragVehicleId = null
             dragMovementStarted = false
+        }
+
+        private fun popupTouchActionAt(x: Float, y: Float): PopupTouchAction {
+            if (hudPopupTransitionProgress < HUD_POPUP_TRANSITION_COMPLETE) {
+                return PopupTouchAction.NONE
+            }
+            val popup = popupLayout()
+            return when {
+                popup.closeButton.contains(x, y) -> PopupTouchAction.DISMISS
+                popup.useButton.contains(x, y) -> PopupTouchAction.USE
+                !popup.panel.contains(x, y) -> PopupTouchAction.DISMISS
+                else -> PopupTouchAction.NONE
+            }
         }
 
         private fun handleControlTouch(control: GameControl) {
             when (control) {
                 GameControl.Pause -> {
                     audioManager.play(AudioCue.BUTTON_CLICK)
+                    dismissFeaturePopup()
                     onPauseRequest()
                 }
                 GameControl.Restart -> {
                     audioManager.play(AudioCue.BUTTON_CLICK)
                     resetLevel()
                 }
-                GameControl.Undo -> {
-                    if (canUndoLastMove()) {
-                        audioManager.play(AudioCue.BUTTON_CLICK)
-                        undoLastMove()
-                    }
-                }
-                GameControl.Hint -> {
+                GameControl.Undo, GameControl.ClearPath, GameControl.SlowMotion, GameControl.Hint -> {
                     audioManager.play(AudioCue.BUTTON_CLICK)
-                    requestHint()
+                    openFeaturePopup(control)
+                }
+                GameControl.DailyChallenges -> {
+                    audioManager.play(AudioCue.BUTTON_CLICK)
+                    onDailyChallenges()
                 }
             }
         }
@@ -1237,10 +1548,11 @@ class GameScreen(
 
     private companion object {
         const val GAMEPLAY_BACKGROUND_PATH = "ui/hud/gameplay-background.png"
-        const val PARKING_BOARD_VERTICAL_SHIFT_RATIO = 0.025f
         const val DRIVE_SPEED_CELLS_PER_SECOND = 6f
         const val HINT_DISPLAY_SECONDS = 5f
         const val COLLISION_FEEDBACK_SECONDS = 2.2f
+        const val HUD_POPUP_TRANSITION_DURATION_SECONDS = 0.24f
+        const val HUD_POPUP_TRANSITION_COMPLETE = 1f
         const val DRAG_START_THRESHOLD_CELLS = 0.08f
         const val SLOW_MOTION_DURATION_SECONDS = 8f
     }

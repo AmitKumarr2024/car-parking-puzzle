@@ -594,7 +594,7 @@ class ExitDrivePath private constructor(
             metrics: RoadSurfaceMetrics
         ): Boolean {
             val controls = GameControlsLayout.create(layout.screenWidth, layout.screenHeight)
-            val hudBounds = GameHudLayout.create(layout, controls).reservedBounds.map { bounds ->
+            val hudBounds = GameHudLayout.create(layout, controls).roadClearanceBounds.map { bounds ->
                 DecorationBounds(bounds.left, bounds.bottom, bounds.right, bounds.top)
             }
             val fit = VehicleSpriteLayout.fitForVehicle(vehicle, vehicle.id, layout.cellSize)

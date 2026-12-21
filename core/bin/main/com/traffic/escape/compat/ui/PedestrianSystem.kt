@@ -481,6 +481,7 @@ object PedestrianLayout {
         val roadSurfaceHalfWidth = metrics.roadWidth / 2f + metrics.curbWidth
         val greenLaneDepth = RoadEnvironmentLayout.roadCenterlineOffset(layout) - roadSurfaceHalfWidth
         require(greenLaneDepth > 0f) { "The parking board must have a green lane before the perimeter road." }
+        val centerDistance = greenLaneDepth / 2f
         val crossingWidth = roadSurfaceHalfWidth * 2f
         return level.parkingAccesses.distinct().map { exit ->
             val outwardX = when (exit.side) {
@@ -506,8 +507,8 @@ object PedestrianLayout {
                     layout.boardTop - (exit.position + 0.5f) * layout.cellSize
             }
             val center = RoadCenterlinePoint(
-                boardEdgeX + outwardX * greenLaneDepth / 2f,
-                boardEdgeY + outwardY * greenLaneDepth / 2f
+                boardEdgeX + outwardX * centerDistance,
+                boardEdgeY + outwardY * centerDistance
             )
             PedestrianCrossingMarking(
                 exit = exit,

@@ -3,12 +3,14 @@ package com.traffic.escape.compat
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameHudLayout
+import com.traffic.escape.compat.ui.GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
 import com.traffic.escape.compat.ui.nextCounterPulse
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.GameUiLayout
 import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiAssetCatalog
+import com.traffic.escape.compat.ui.formatCoinBalance
 import com.traffic.escape.compat.ui.formatHintBadgeCount
 import com.traffic.escape.compat.ui.formatLevelNumber
 import com.traffic.escape.compat.ui.fitHudTextScale
@@ -44,6 +46,20 @@ class GameUiLayoutTest {
         assertEquals("10", formatHintBadgeCount(10))
         assertEquals("99", formatHintBadgeCount(99))
         assertEquals("99+", formatHintBadgeCount(100))
+    }
+
+    @Test
+    fun `coin balance uses grouped full values then compact K and M values`() {
+        assertEquals("0", formatCoinBalance(0))
+        assertEquals("9,999", formatCoinBalance(9_999))
+        assertEquals("10K", formatCoinBalance(10_000))
+        assertEquals("12.5K", formatCoinBalance(12_500))
+        assertEquals("25K", formatCoinBalance(25_000))
+        assertEquals("999.9K", formatCoinBalance(999_949))
+        assertEquals("1M", formatCoinBalance(999_950))
+        assertEquals("1M", formatCoinBalance(1_000_000))
+        assertEquals("1.5M", formatCoinBalance(1_500_000))
+        assertEquals("0", formatCoinBalance(-1))
     }
 
     @Test
@@ -176,10 +192,18 @@ class GameUiLayoutTest {
                 val screen = GameLayout.create(width, height, boardSize)
                 val controls = GameControlsLayout.create(width, height)
                 val hud = GameHudLayout.create(screen, controls)
-                val board = UiBounds(screen.boardLeft, screen.boardBottom, screen.boardWidth, screen.boardHeight)
+                val board = UiBounds(
+                    screen.boardLeft,
+                    screen.boardBottom - height * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO,
+                    screen.boardWidth,
+                    screen.boardHeight
+                )
 
-                assertTrue(
-                    hud.topBar.width >= width * 0.93f
+                assertEquals(
+                    UiAssetCatalog.sprite("gameplay-top-hud").width.toFloat() /
+                        UiAssetCatalog.sprite("gameplay-top-hud").height,
+                    hud.topBar.width / hud.topBar.height,
+                    0.01f
                 )
                 assertFalse(overlaps(board, hud.topBar), "Board overlaps the unified HUD at ${width}x$height.")
                 hud.reservedBounds.forEach { reserved ->
@@ -189,14 +213,14 @@ class GameUiLayoutTest {
                 assertTrue(board.bottom >= 0f && board.top <= height)
                 assertTrue(controls.pause.width >= 44f && controls.pause.height >= 44f)
                 assertTrue(controls.restart.width >= 44f && controls.restart.height >= 44f)
-                assertTrue(controls.undo.width >= 44f && controls.undo.height >= 44f)
-                assertTrue(controls.hint.width >= 44f && controls.hint.height >= 44f)
+                assertTrue(controls.undo.width >= 24f && controls.undo.height >= 24f)
+                assertTrue(controls.hint.width >= 24f && controls.hint.height >= 24f)
             }
         }
     }
 
     @Test
-    fun `gameplay HUD fits responsive screens with only move level and car cards`() {
+    fun `gameplay HUD fits responsive screens with compact icon controls`() {
         listOf(
             360f to 640f,
             393f to 852f,
@@ -209,53 +233,56 @@ class GameUiLayoutTest {
             val controls = GameControlsLayout.create(width, height)
             val hud = GameHudLayout.create(screen, controls)
             val statusCards = listOf(hud.movePanel, hud.levelPanel, hud.carsPanel)
+            val topHudSprite = UiAssetCatalog.sprite("gameplay-top-hud")
+            val topMargin = minOf(6f, width * 0.015f)
+            val oldPauseSize = minOf(60f, minOf(width * 0.14f, height * 0.12f))
+                .coerceAtLeast(44f)
 
-            assertEquals(controls.pause.left, hud.topBar.left)
-            assertEquals(controls.restart.right, hud.topBar.right)
-            assertEquals(controls.pause.bottom, hud.topBar.bottom)
-            assertEquals(controls.pause.height, hud.topBar.height)
-            assertTrue(hud.topBar.contains(
-                controls.pause.left + controls.pause.width / 2f,
-                controls.pause.bottom + controls.pause.height / 2f
-            ))
-            assertTrue(hud.topBar.contains(
-                controls.restart.left + controls.restart.width / 2f,
-                controls.restart.bottom + controls.restart.height / 2f
-            ))
+            assertEquals(controls.topHud, hud.topBar)
+            assertEquals(hud.topBar, hud.statusPanel)
+            assertEquals(width / 2f, hud.topBar.left + hud.topBar.width / 2f, 0.01f)
             assertEquals(
-                hud.statusPanel.width,
-                statusCards.fold(0f) { width, bounds -> width + bounds.width },
+                topHudSprite.width.toFloat() / topHudSprite.height,
+                hud.topBar.width / hud.topBar.height,
                 0.01f
             )
-            assertEquals(3, statusCards.size)
+            assertTrue(hud.topBar.height <= oldPauseSize + 0.01f)
+            assertTrue(hud.topBar.width >= width * 0.96f)
+            assertTrue(hud.topBar.top <= height - topMargin + 0.01f)
+            assertTrue(hud.topBar.left >= 0f && hud.topBar.right <= width)
             hud.reservedBounds.forEach { bounds ->
                 assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
                 assertTrue(bounds.right <= width && bounds.top <= height)
             }
-            assertTrue(hud.statusPanel.left > controls.pause.right)
-            assertTrue(hud.statusPanel.right < controls.restart.left)
-            assertEquals(width / 2f, hud.statusPanel.left + hud.statusPanel.width / 2f, 0.01f)
-            assertTrue(hud.levelPanel.width <= width * 0.30f + 0.01f)
-            assertTrue(hud.levelPanel.height < controls.pause.height)
-            assertEquals(
-                controls.pause.bottom + controls.pause.height / 2f,
-                hud.statusPanel.bottom + hud.statusPanel.height / 2f,
-                0.01f
-            )
             assertTrue(hud.levelText.width > 0f)
+            assertTrue(hud.levelValue.width >= hud.topBar.width * 0.06f)
             assertEquals(hud.levelPanel, hud.levelText)
-            assertEquals(hud.statusPanel.left, hud.movePanel.left, 0.01f)
+            assertEquals(hud.topBar.left + hud.topBar.width * 0.125f, hud.movePanel.left, 0.01f)
             assertEquals(hud.movePanel.right, hud.levelPanel.left, 0.01f)
             assertEquals(hud.levelPanel.right, hud.carsPanel.left, 0.01f)
-            assertEquals(hud.statusPanel.right, hud.carsPanel.right, 0.01f)
-            assertTrue(statusCards.all {
-                it.bottom == hud.statusPanel.bottom && it.height == hud.statusPanel.height
-            })
-            val expectedStatusHeight = minOf(56f, height * 0.08f, controls.pause.height * 0.92f)
-            assertEquals(expectedStatusHeight, hud.statusPanel.height, 0.01f)
+            assertEquals(hud.topBar.left + hud.topBar.width * 0.875f, hud.carsPanel.right, 0.01f)
+            assertEquals(3, statusCards.size)
+            assertEquals(hud.topBar.bottom, hud.movePanel.bottom, 0.01f)
+            assertEquals(hud.topBar.bottom, hud.carsPanel.bottom, 0.01f)
+            assertEquals(hud.topBar.height, hud.movePanel.height, 0.01f)
+            assertEquals(hud.topBar.height, hud.carsPanel.height, 0.01f)
+            assertTrue(hud.levelPanel.bottom < hud.topBar.bottom)
+            assertTrue(hud.levelPanel.height > hud.topBar.height)
+            assertTrue(hud.levelColumn.width < hud.levelPanel.width)
+            assertTrue(hud.levelColumn.top <= height)
+            assertTrue(hud.levelValue.bottom >= hud.levelColumn.bottom)
+            assertTrue(hud.levelValue.top <= hud.levelColumn.top)
+            listOf(hud.movesValue, hud.carsValue).forEach { value ->
+                assertTrue(hud.topBar.contains(value.left, value.bottom))
+                assertTrue(hud.topBar.contains(value.right, value.top))
+            }
             val separatePanels = listOf(
-                hud.statusPanel,
-                controls.pause, controls.restart, controls.undo, controls.hint
+                hud.topBar,
+                controls.undo,
+                controls.clearPath,
+                controls.slowMotion,
+                controls.hint,
+                controls.coinBalance
             )
             separatePanels.forEachIndexed { index, first ->
                 separatePanels.drop(index + 1).forEach { second ->
@@ -266,33 +293,58 @@ class GameUiLayoutTest {
                     )
                 }
             }
-            assertTrue(
-                hud.carsPanel.width >= width * 0.1f
-            )
+            assertTrue(hud.carsPanel.width >= width * 0.1f)
             assertTrue(statusCards.all { it.width >= width * 0.1f })
             assertTrue(statusCards.all { it.bottom > controls.undo.top })
             assertTrue(controls.undo.right < controls.hint.left)
-            assertEquals(controls.undo.width, controls.hint.width, 0.01f)
             assertEquals(controls.undo.bottom, controls.hint.bottom, 0.01f)
-            assertEquals(controls.undo.left, width - controls.hint.right, 0.01f)
-            assertTrue(controls.undo.height >= 44f)
-            val controlMargin = minOf(18f, width * 0.045f)
-            val controlGap = minOf(14f, width * 0.04f)
-            val availableActionWidth = (width - controlMargin * 2f - controlGap) / 2f
-            val expectedActionHeight = minOf(56f, maxOf(44f, height * 0.075f))
-            val expectedActionWidth = minOf(128f, availableActionWidth)
-            assertEquals(expectedActionWidth, controls.undo.width, 0.01f)
+            assertTrue(controls.undo.height >= 24f)
+            assertEquals(controls.undo.width, controls.undo.height, 0.01f)
+            assertTrue(controls.undo.bottom <= 3f)
+            assertEquals(4, controls.footerButtons.size)
+            assertTrue(controls.footerButtons.all { it.width == controls.undo.width })
+            assertTrue(controls.footerButtons.zipWithNext().all { (first, second) ->
+                first.right < second.left
+            })
+            assertTrue(controls.clearPath.right < controls.coinBalance.left)
+            assertTrue(controls.coinBalance.right < controls.slowMotion.left)
+            assertTrue(controls.slowMotion.right < controls.hint.left)
+            assertTrue(controls.footerButtons.all { it.width >= 44f })
+            if (width >= 400f) assertTrue(controls.footerButtons.all { it.width >= 56f })
+            assertTrue(controls.coinBalance.width >= minOf(136f, width * 0.42f) * 0.9f)
             assertEquals(
-                expectedActionHeight,
-                controls.undo.height,
+                width / 2f,
+                controls.coinBalance.left + controls.coinBalance.width / 2f,
                 0.01f
             )
-            assertEquals(controls.undo.width, controls.hint.width, 0.01f)
+            assertEquals(
+                width / 2f,
+                (controls.undo.left + controls.hint.right) / 2f,
+                0.01f
+            )
+            assertEquals(
+                controls.clearPath.left - controls.undo.right,
+                controls.coinBalance.left - controls.clearPath.right,
+                0.01f
+            )
+            assertEquals(
+                controls.slowMotion.left - controls.coinBalance.right,
+                controls.hint.left - controls.slowMotion.right,
+                0.01f
+            )
+            assertTrue(controls.coinPlus.left >= controls.coinBalance.left)
+            assertTrue(controls.coinPlus.right <= controls.coinBalance.right)
+            assertEquals(
+                controls.undo.bottom + (controls.undo.height - controls.coinBalance.height) / 2f,
+                controls.coinBalance.bottom,
+                0.01f
+            )
             listOf(controls.pause, controls.restart, controls.undo, controls.hint).forEach { bounds ->
                 assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
                 assertTrue(bounds.right <= width && bounds.top <= height)
-                assertTrue(bounds.width >= 44f && bounds.height >= 44f)
             }
+            assertTrue(controls.pause.width >= 44f && controls.pause.height >= 44f)
+            assertTrue(controls.restart.width >= 44f && controls.restart.height >= 44f)
             assertEquals(
                 com.traffic.escape.compat.ui.GameControl.Pause,
                 controls.activeControlAt(
@@ -308,6 +360,17 @@ class GameUiLayoutTest {
                 )
             )
             assertEquals(
+                controls.topHud.left + controls.topHud.width * 0.059f,
+                controls.pause.left + controls.pause.width / 2f,
+                0.01f
+            )
+            assertEquals(
+                (controls.topHud.left + controls.topHud.width * 0.946f)
+                    .coerceIn(controls.restart.width / 2f, width - controls.restart.width / 2f),
+                controls.restart.left + controls.restart.width / 2f,
+                0.01f
+            )
+            assertEquals(
                 com.traffic.escape.compat.ui.GameControl.Hint,
                 controls.activeControlAt(
                     controls.hint.left + controls.hint.width / 2f,
@@ -319,6 +382,20 @@ class GameUiLayoutTest {
                 controls.activeControlAt(
                     controls.undo.left + controls.undo.width / 2f,
                     controls.undo.bottom + controls.undo.height / 2f
+                )
+            )
+            assertEquals(
+                com.traffic.escape.compat.ui.GameControl.ClearPath,
+                controls.activeControlAt(
+                    controls.clearPath.left + controls.clearPath.width / 2f,
+                    controls.clearPath.bottom + controls.clearPath.height / 2f
+                )
+            )
+            assertEquals(
+                com.traffic.escape.compat.ui.GameControl.SlowMotion,
+                controls.activeControlAt(
+                    controls.slowMotion.left + controls.slowMotion.width / 2f,
+                    controls.slowMotion.bottom + controls.slowMotion.height / 2f
                 )
             )
             listOf(0f, 0.5f, 1f).forEach { x ->
@@ -343,13 +420,15 @@ class GameUiLayoutTest {
             val hud = GameHudLayout.create(screen, controls)
 
             assertEquals(hud.levelPanel, hud.levelText)
-            assertTrue(hud.levelText.bottom >= hud.levelPanel.bottom)
-            assertTrue(hud.levelText.top <= hud.levelPanel.top)
+            assertTrue(hud.levelPanel.height > hud.topBar.height)
+            assertTrue(hud.levelPanel.bottom < hud.topBar.bottom)
+            assertTrue(hud.levelValue.bottom >= hud.levelColumn.bottom)
+            assertTrue(hud.levelValue.top <= hud.levelColumn.top)
 
             listOf(
-                hud.levelText.width * 0.95f to hud.levelText.height * 0.46f,
-                hud.movePanel.width * 0.92f to hud.movePanel.height * 0.62f,
-                hud.carsPanel.width * 0.92f to hud.carsPanel.height * 0.62f
+                hud.levelValue.width * 0.95f to hud.levelValue.height * 0.92f,
+                hud.movesValue.width * 0.92f to hud.movesValue.height * 0.92f,
+                hud.carsValue.width * 0.92f to hud.carsValue.height * 0.92f
             ).forEach { (maxTextWidth, maxTextHeight) ->
                 listOf(28f to 20f, 84f to 30f, 136f to 32f).forEach { (measuredWidth, measuredHeight) ->
                     val scale = fitHudTextScale(

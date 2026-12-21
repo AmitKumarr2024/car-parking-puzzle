@@ -112,7 +112,7 @@ object CityDecorationLayout {
     ): List<CityDecorationPlacement> {
         val sidewalkBounds = RoadEnvironmentLayout.cityBounds(layout).sidewalk
         val controls = GameControlsLayout.create(layout.screenWidth, layout.screenHeight)
-        val hudBounds = GameHudLayout.create(layout, controls).reservedBounds.map {
+        val hudBounds = GameHudLayout.create(layout, controls).roadClearanceBounds.map {
             DecorationBounds(it.left, it.bottom, it.right, it.top)
         }
         val cell = layout.cellSize

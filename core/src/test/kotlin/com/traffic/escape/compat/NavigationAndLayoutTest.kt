@@ -37,7 +37,6 @@ import com.traffic.escape.compat.screens.howToPlayInstruction
 import com.traffic.escape.compat.screens.howToPlayScreenLayout
 import com.traffic.escape.compat.screens.levelSelectionScreenLayout
 import com.traffic.escape.compat.screens.pauseScreenLayout
-import com.traffic.escape.compat.screens.pauseBoosterMenuLayout
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.Orientation
@@ -328,13 +327,11 @@ class NavigationAndLayoutTest {
     }
 
     @Test
-    fun `pause booster entry and submenu controls fit phone and landscape screens`() {
+    fun `pause menu keeps its four existing actions on phone and landscape screens`() {
         listOf(320f to 480f, 360f to 800f, 800f to 480f).forEach { (width, height) ->
             val pause = pauseScreenLayout(width, height)
-            val entry = pause.boosterButton
-            assertTrue(entry.left >= pause.panel.left && entry.right <= pause.panel.right)
-            assertTrue(entry.bottom >= pause.panel.bottom && entry.top <= pause.panel.top)
-            val actions = pause.buttons + entry
+            val actions = pause.buttons
+            assertEquals(4, actions.size)
             assertTrue(actions.all { it.height >= MIN_UI_TOUCH_TARGET })
             actions.indices.forEach { first ->
                 (first + 1 until actions.size).forEach { second ->
@@ -346,13 +343,6 @@ class NavigationAndLayoutTest {
                     )
                 }
             }
-
-            val boosters = pauseBoosterMenuLayout(width, height).buttons
-            assertTrue(boosters.all { it.left >= 0f && it.right <= width })
-            assertTrue(boosters.all { it.bottom >= 0f && it.top <= height })
-            assertTrue((0 until boosters.lastIndex).all {
-                boosters[it].bottom > boosters[it + 1].top
-            })
         }
     }
 
@@ -367,18 +357,14 @@ class NavigationAndLayoutTest {
         ).forEach { (width, height) ->
             val pause = pauseScreenLayout(width, height)
             val badge = pause.walletBalance
-            val actions = pause.buttons + pause.boosterButton + pauseBoosterMenuLayout(width, height).buttons
+            val actions = pause.buttons
 
             assertTrue(badge.left >= 0f && badge.bottom >= 0f)
             assertTrue(badge.right <= width && badge.top <= height)
             assertTrue(
                 badge.bottom >= pause.panel.bottom + kotlin.math.max(4f, height * 0.015f),
                 "Pause coin badge is too close to the panel edge at ${width}x$height: " +
-                    "badge=$badge, panel=${pause.panel}, booster=${pause.boosterButton}."
-            )
-            assertTrue(
-                badge.top <= pause.boosterButton.bottom - kotlin.math.max(2f, height * 0.005f),
-                "Pause coin badge is too close to the Booster button at ${width}x$height."
+                    "badge=$badge, panel=${pause.panel}."
             )
             actions.forEach { action ->
                 assertTrue(
@@ -399,11 +385,8 @@ class NavigationAndLayoutTest {
                 layout.panel.bottom >= height * 0.12f,
                 "Pause panel covers the footer area at ${width}x$height."
             )
-            assertTrue(
-                layout.boosterButton.bottom + layout.boosterButton.height / 2f >= height * 0.30f
-            )
             assertTrue(layout.walletBalance.bottom > layout.panel.bottom)
-            assertTrue(layout.walletBalance.top < layout.boosterButton.bottom)
+            assertTrue(layout.walletBalance.top < layout.buttons.last().bottom)
         }
     }
 

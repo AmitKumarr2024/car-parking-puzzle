@@ -476,7 +476,7 @@ class TrafficEscapeGame(
             liveEventViews = { liveEvents.events() }
         )
 
-    private fun showDailyChallenges(push: Boolean = true) {
+    private fun showDailyChallenges(push: Boolean = true, preserveGameplay: Boolean = false) {
         showScreen(
             ScreenRoute.DAILY_CHALLENGES,
             DailyChallengesScreen(
@@ -488,7 +488,8 @@ class TrafficEscapeGame(
                 onBack = { returnToPreviousRoute() },
                 uiSettings = uiSettings
             ),
-            push
+            push,
+            preserveGameplay
         )
     }
 
@@ -581,7 +582,6 @@ class TrafficEscapeGame(
             PauseScreen(
                 visibleTextures(uiTextures),
                 visibleTextures(environmentTextures),
-                boosterInventory = boosterInventory.inventory,
                 coinWallet = coinWallet,
                 onResume = { resumeGame() },
                 onRestart = {
@@ -590,14 +590,6 @@ class TrafficEscapeGame(
                 },
                 onSettings = { showSettings() },
                 onHome = { showHome() },
-                onClearPath = {
-                    resumeGame()
-                    gameplayScreen?.activateClearPathBooster()
-                },
-                onSlowMotion = {
-                    resumeGame()
-                    gameplayScreen?.activateSlowMotionBooster()
-                },
                 uiSettings = uiSettings
             ),
             push,
@@ -739,6 +731,7 @@ class TrafficEscapeGame(
                             },
                             uiSettings = uiSettings,
                             dailyRunId = completionId,
+                            onDailyChallenges = { showDailyChallenges(preserveGameplay = true) },
                             onVehicleExited = if (eventRun == null) {
                                 { vehicleId ->
                                     dailyChallenges.recordVehicleExit(vehicleId)

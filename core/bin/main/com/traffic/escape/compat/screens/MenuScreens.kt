@@ -17,7 +17,6 @@ import com.traffic.escape.compat.data.LevelPack
 import com.traffic.escape.compat.data.LevelPackCatalog
 import com.traffic.escape.compat.data.LevelPackProgress
 import com.traffic.escape.compat.data.LevelProgressRepository
-import com.traffic.escape.compat.data.CoinPurchase
 import com.traffic.escape.compat.data.CoinCompletionReward
 import com.traffic.escape.compat.data.CoinWalletRepository
 import com.traffic.escape.compat.data.AchievementUnlock
@@ -1704,18 +1703,8 @@ internal data class PauseScreenLayout(
     val panel: UiBounds,
     val header: UiBounds,
     val buttons: List<UiBounds>,
-    val boosterButton: UiBounds,
     val walletBalance: UiBounds
 )
-
-internal data class PauseBoosterMenuLayout(
-    val clearPath: UiBounds,
-    val slowMotion: UiBounds,
-    val back: UiBounds
-) {
-    val buttons: List<UiBounds>
-        get() = listOf(clearPath, slowMotion, back)
-}
 
 internal fun pauseScreenLayout(width: Float, height: Float): PauseScreenLayout {
     require(width > 0f && height > 0f)
@@ -1760,19 +1749,12 @@ internal fun pauseScreenLayout(width: Float, height: Float): PauseScreenLayout {
             buttonHeight
         )
     }
-    val boosterCenterY = firstButtonCenterY - buttons.size * buttonStep
-    val boosterButton = UiBounds(
-        (width - buttonWidth) / 2f,
-        boosterCenterY - buttonHeight / 2f,
-        buttonWidth,
-        buttonHeight
-    )
     val walletHeight = max(28f, min(44f, height * if (tallPortrait) 0.045f else 0.055f))
     val walletWidth = min(min(panel.width * 0.60f, 300f), walletHeight * PAUSE_BUTTON_ASPECT_RATIO)
     val walletBottom = if (tallPortrait) {
         max(
             panel.bottom + panel.height * PAUSE_FOOTER_CAR_CLEARANCE_RATIO,
-            boosterButton.bottom - walletHeight - max(8f, height * PAUSE_WALLET_BUTTON_GAP_RATIO)
+            buttons.last().bottom - walletHeight - max(8f, height * PAUSE_WALLET_BUTTON_GAP_RATIO)
         )
     } else {
         panel.bottom + max(6f, height * 0.02f)
@@ -1783,26 +1765,7 @@ internal fun pauseScreenLayout(width: Float, height: Float): PauseScreenLayout {
         walletWidth,
         walletHeight
     )
-    return PauseScreenLayout(panel, header, buttons, boosterButton, walletBalance)
-}
-
-internal fun pauseBoosterMenuLayout(width: Float, height: Float): PauseBoosterMenuLayout {
-    require(width > 0f && height > 0f)
-    val pause = pauseScreenLayout(width, height)
-    val tallPortrait = height / width >= 1.8f
-    val buttonHeight = max(MIN_UI_TOUCH_TARGET, min(56f, height * 0.075f))
-    val buttonWidth = pause.panel.width * 0.78f
-    fun button(centerY: Float) = UiBounds(
-        (width - buttonWidth) / 2f,
-        centerY - buttonHeight / 2f,
-        buttonWidth,
-        buttonHeight
-    )
-    return PauseBoosterMenuLayout(
-        clearPath = button(height * if (tallPortrait) 0.57f else 0.52f),
-        slowMotion = button(height * if (tallPortrait) 0.48f else 0.42f),
-        back = button(height * if (tallPortrait) 0.39f else 0.28f)
-    )
+    return PauseScreenLayout(panel, header, buttons, walletBalance)
 }
 
 private const val PAUSE_PANEL_ASPECT_RATIO = 500f / 640f
@@ -1922,30 +1885,19 @@ private fun drawCoinBalance(
 class PauseScreen(
     textures: Map<String, Texture>,
     environmentTextures: Map<String, Texture>,
-    private val boosterInventory: com.traffic.escape.compat.data.BoosterInventory,
     private val coinWallet: CoinWalletRepository,
     private val onResume: () -> Unit,
     private val onRestart: () -> Unit,
     private val onSettings: () -> Unit,
     private val onHome: () -> Unit,
-    private val onClearPath: () -> Unit,
-    private val onSlowMotion: () -> Unit,
     uiSettings: UiSettingsRepository
 ) : UiGameScreen(textures, environmentTextures, uiSettings = uiSettings) {
     private var pauseLightElapsed = 0f
-    private var showingBoosters = false
-    private var boosterMessage: String? = null
 
     private val layout: PauseScreenLayout
         get() {
             val (width, height) = screenSize()
             return pauseScreenLayout(width, height)
-        }
-
-    private val boosterLayout: PauseBoosterMenuLayout
-        get() {
-            val (width, height) = screenSize()
-            return pauseBoosterMenuLayout(width, height)
         }
 
     override val input: InputProcessor = object : InputAdapter() {
@@ -1970,46 +1922,21 @@ class PauseScreen(
             val released = releaseButton(pointer, point.x, point.y)
             if (released != null) uiSettings.vibrateIfEnabled()
             val currentLayout = layout
-            if (showingBoosters) {
-                when (released) {
-                    boosterLayout.clearPath -> {
-                        onClearPath()
-                    }
-                    boosterLayout.slowMotion -> {
-                        onSlowMotion()
-                    }
-                    boosterLayout.back -> {
-                        showingBoosters = false
-                        boosterMessage = null
-                    }
-                }
-            } else {
-                when (released) {
-                    currentLayout.buttons[0] -> onResume()
-                    currentLayout.buttons[1] -> onRestart()
-                    currentLayout.buttons[2] -> onSettings()
-                    currentLayout.buttons[3] -> onHome()
-                    currentLayout.boosterButton -> {
-                        showingBoosters = true
-                        boosterMessage = null
-                    }
-                }
+            when (released) {
+                currentLayout.buttons[0] -> onResume()
+                currentLayout.buttons[1] -> onRestart()
+                currentLayout.buttons[2] -> onSettings()
+                currentLayout.buttons[3] -> onHome()
             }
             return true
         }
 
         override fun keyDown(keycode: Int): Boolean {
-            if (showingBoosters && (keycode == Input.Keys.BACK || keycode == Input.Keys.ESCAPE)) {
-                showingBoosters = false
-                boosterMessage = null
-                return true
-            }
             return backKey(keycode, onResume)
         }
     }
 
-    private fun activeButtons(): List<UiBounds> =
-        if (showingBoosters) boosterLayout.buttons else layout.buttons + layout.boosterButton
+    private fun activeButtons(): List<UiBounds> = layout.buttons
 
     override fun render(delta: Float) {
         pauseLightElapsed = (pauseLightElapsed + animationDelta(delta)) % PAUSE_LIGHT_CYCLE_SECONDS
@@ -2028,88 +1955,28 @@ class PauseScreen(
             backgroundPath = PAUSE_COIN_BUTTON_PATH
         )
 
-        if (showingBoosters) {
-            val actions = boosterLayout
-            val tallPortrait = ui.viewport.worldHeight / ui.viewport.worldWidth >= 1.8f
-            ui.drawText(
-                "STARTERS FIRST",
-                ui.viewport.worldWidth / 2f,
-                if (tallPortrait) {
-                    ui.viewport.worldHeight * 0.68f
-                } else {
-                    currentLayout.panel.top - currentLayout.panel.height * 0.27f
-                },
-                fontScale = 1.05f,
-                maxWidth = currentLayout.panel.width * 0.82f,
-                bold = true
+        listOf(
+            PAUSE_RESUME_BUTTON_PATH,
+            PAUSE_RESTART_BUTTON_PATH,
+            PAUSE_SETTINGS_BUTTON_PATH,
+            PAUSE_HOME_BUTTON_PATH
+        ).forEachIndexed { index, path ->
+            ui.drawFittedSpriteExact(
+                path,
+                ui.configuredButtonBounds(currentLayout.buttons[index]),
+                buttonPressed(currentLayout.buttons[index])
             )
-            ui.drawModernButton(
-                actions.clearPath,
-                "CLEAR PATH x${boosterInventory.clearPath} / " +
-                    "${coinWallet.cost(CoinPurchase.CLEAR_PATH)} COINS",
-                pressed = buttonPressed(actions.clearPath),
-                enabled = true
-            )
-            ui.drawModernButton(
-                actions.slowMotion,
-                "SLOW MOTION x${boosterInventory.slowMotion} / " +
-                    "${coinWallet.cost(CoinPurchase.SLOW_MOTION)} COINS",
-                pressed = buttonPressed(actions.slowMotion),
-                enabled = true
-            )
-            ui.drawModernButton(
-                actions.back,
-                "BACK",
-                pressed = buttonPressed(actions.back)
-            )
-            boosterMessage?.let { message ->
-                ui.drawText(
-                    message,
-                    ui.viewport.worldWidth / 2f,
-                    max(12f, currentLayout.panel.bottom - 20f),
-                    maxWidth = currentLayout.panel.width * 0.82f,
-                    bold = true
-                )
-            }
-            ui.registerAccessibleButton(
-                "Clear path booster, ${boosterInventory.clearPath} remaining",
-                actions.clearPath
-            )
-            ui.registerAccessibleButton(
-                "Slow motion booster, ${boosterInventory.slowMotion} remaining",
-                actions.slowMotion
-            )
-            ui.registerAccessibleButton("Back to pause menu", actions.back)
-        } else {
-            listOf(
-                PAUSE_RESUME_BUTTON_PATH,
-                PAUSE_RESTART_BUTTON_PATH,
-                PAUSE_SETTINGS_BUTTON_PATH,
-                PAUSE_HOME_BUTTON_PATH
-            ).forEachIndexed { index, path ->
-                ui.drawFittedSpriteExact(
-                    path,
-                    ui.configuredButtonBounds(currentLayout.buttons[index]),
-                    buttonPressed(currentLayout.buttons[index])
-                )
-            }
-            ui.drawPauseBoosterButton(
-                currentLayout.boosterButton,
-                pressed = buttonPressed(currentLayout.boosterButton)
-            )
-            ui.registerAccessibleButton("Resume game", currentLayout.buttons[0])
-            ui.registerAccessibleButton("Restart level", currentLayout.buttons[1])
-            ui.registerAccessibleButton("Settings", currentLayout.buttons[2])
-            ui.registerAccessibleButton("Return to Home", currentLayout.buttons[3])
-            ui.registerAccessibleButton("Open boosters", currentLayout.boosterButton)
         }
+        ui.registerAccessibleButton("Resume game", currentLayout.buttons[0])
+        ui.registerAccessibleButton("Restart level", currentLayout.buttons[1])
+        ui.registerAccessibleButton("Settings", currentLayout.buttons[2])
+        ui.registerAccessibleButton("Return to Home", currentLayout.buttons[3])
         ui.finishFrame(delta)
     }
 
     private companion object {
         const val PAUSE_PANEL_PATH = "ui/pause/pause-panel.png"
         const val PAUSE_HEADER_PATH = "ui/pause/pause-header.png"
-        const val PAUSE_BACK_BUTTON_PATH = "ui/about/about-back-button.png"
         const val PAUSE_RESUME_BUTTON_PATH = "ui/pause/pause-resume-button.png"
         const val PAUSE_RESTART_BUTTON_PATH = "ui/pause/pause-restart-button.png"
         const val PAUSE_SETTINGS_BUTTON_PATH = "ui/pause/pause-settings-button.png"

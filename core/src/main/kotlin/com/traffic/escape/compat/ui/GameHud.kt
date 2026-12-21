@@ -9,13 +9,36 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.traffic.escape.compat.dev.DeveloperScreenUiConfig
 import com.traffic.escape.compat.dev.DeveloperUiConfigContext
 import com.traffic.escape.compat.model.LevelCompletionStats
+import java.text.NumberFormat
+import java.math.RoundingMode
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+internal const val GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO = 0.027f
+
 internal fun formatHintBadgeCount(count: Int): String {
     val safeCount = count.coerceAtLeast(0)
     return if (safeCount > 99) "99+" else safeCount.toString()
+}
+
+internal fun formatCoinBalance(balance: Int): String {
+    val safeBalance = balance.coerceAtLeast(0)
+    if (safeBalance < 10_000) {
+        return NumberFormat.getIntegerInstance(Locale.US).format(safeBalance)
+    }
+
+    val divisor = if (safeBalance >= 1_000_000) 1_000_000 else 1_000
+    if (divisor == 1_000 && safeBalance >= 999_950) return "1M"
+    val suffix = if (divisor == 1_000_000) "M" else "K"
+    val number = NumberFormat.getNumberInstance(Locale.US).apply {
+        minimumFractionDigits = 0
+        maximumFractionDigits = 1
+        isGroupingUsed = false
+        roundingMode = RoundingMode.HALF_UP
+    }.format(safeBalance.toDouble() / divisor)
+    return "$number$suffix"
 }
 
 internal fun formatLevelNumber(levelId: String): String {
@@ -28,88 +51,116 @@ data class GameHudLayout(
     val statusPanel: UiBounds,
     val topBar: UiBounds,
     val levelPanel: UiBounds,
+    val levelColumn: UiBounds,
     val levelText: UiBounds,
     val movePanel: UiBounds,
     val carsPanel: UiBounds,
+    val movesValue: UiBounds,
+    val levelValue: UiBounds,
+    val carsValue: UiBounds,
     val pauseButton: UiBounds,
     val undoButton: UiBounds,
+    val clearPathButton: UiBounds,
+    val slowMotionButton: UiBounds,
     val hintButton: UiBounds,
-    val restartButton: UiBounds
+    val restartButton: UiBounds,
+    val coinBalance: UiBounds,
+    val coinPlus: UiBounds
 ) {
     val reservedBounds: List<UiBounds>
         get() = listOf(
-            statusPanel,
-            pauseButton,
+            topBar,
+            levelPanel,
+            levelColumn,
             undoButton,
+            clearPathButton,
+            slowMotionButton,
             hintButton,
-            restartButton
+            coinBalance,
+            coinPlus
         )
+
+    val roadClearanceBounds: List<UiBounds>
+        get() = reservedBounds
 
     companion object {
         fun create(screen: GameLayout, controls: GameControlsLayout): GameHudLayout =
-            create(screen.screenWidth, screen.screenHeight, controls)
+            createLayout(screen.screenWidth, screen.screenHeight, controls)
 
-        fun create(width: Float, height: Float, controls: GameControlsLayout): GameHudLayout {
-            val panelGap = min(6f, width * 0.02f)
-            val availableWidth = (
-                controls.restart.left - controls.pause.right - panelGap * 2f
-                ).coerceAtLeast(0f)
-            val statusHeight = min(56f, min(height * 0.08f, controls.pause.height * 0.92f))
-            val statusWidth = availableWidth
-            val statusPanel = UiBounds(
-                left = (width - statusWidth) / 2f,
-                bottom = controls.pause.bottom + (controls.pause.height - statusHeight) / 2f,
-                width = statusWidth,
-                height = statusHeight
+        fun create(width: Float, height: Float, controls: GameControlsLayout): GameHudLayout =
+            createLayout(width, height, controls)
+
+        private fun createLayout(
+            width: Float,
+            height: Float,
+            controls: GameControlsLayout
+        ): GameHudLayout {
+            val topBar = controls.topHud
+            val topHudSprite = UiAssetCatalog.sprite("gameplay-top-hud")
+            fun horizontalPanel(leftRatio: Float, rightRatio: Float) = UiBounds(
+                topBar.left + topBar.width * leftRatio,
+                topBar.bottom,
+                topBar.width * (rightRatio - leftRatio),
+                topBar.height
             )
-            val sectionWidth = statusWidth / 3f
-            val movePanel = UiBounds(
-                statusPanel.left,
-                statusPanel.bottom,
-                sectionWidth,
-                statusHeight
+            fun artworkRegion(left: Float, top: Float, right: Float, bottom: Float) = UiBounds(
+                topBar.left + topBar.width * left / topHudSprite.width,
+                topBar.bottom + topBar.height * (topHudSprite.height - bottom) / topHudSprite.height,
+                topBar.width * (right - left) / topHudSprite.width,
+                topBar.height * (bottom - top) / topHudSprite.height
             )
+
+            val movePanel = horizontalPanel(0.125f, 0.365f)
+            val levelPanelBounds = horizontalPanel(0.365f, 0.635f)
             val levelPanel = UiBounds(
-                statusPanel.left + sectionWidth,
-                statusPanel.bottom,
-                sectionWidth,
-                statusHeight
+                levelPanelBounds.left,
+                topBar.bottom - topBar.height * LEVEL_COLUMN_BOTTOM_OFFSET_RATIO,
+                levelPanelBounds.width,
+                topBar.height * LEVEL_COLUMN_HEIGHT_SCALE
             )
-            val carsPanel = UiBounds(
-                statusPanel.left + sectionWidth * 2f,
-                statusPanel.bottom,
-                statusPanel.width - sectionWidth * 2f,
-                statusHeight
+            val levelColumnWidth = levelPanel.width * LEVEL_COLUMN_WIDTH_RATIO
+            val levelColumn = UiBounds(
+                topBar.left + (topBar.width - levelColumnWidth) / 2f,
+                levelPanel.bottom,
+                levelColumnWidth,
+                levelPanel.height
             )
-            val panelConfig = DeveloperUiConfigContext.current?.screen("gameplay")?.panels
-            fun configured(bounds: UiBounds): UiBounds = panelConfig?.apply(bounds) ?: bounds
+            val levelValue = UiBounds(
+                levelColumn.left + levelColumn.width * 0.12f,
+                levelColumn.bottom + levelColumn.height * 0.65f,
+                levelColumn.width * 0.76f,
+                levelColumn.height * 0.28f
+            )
+            val carsPanel = horizontalPanel(0.635f, 0.875f)
+            val coinBalance = controls.coinBalance
+            val coinPlus = controls.coinPlus
 
             return GameHudLayout(
-                statusPanel = configured(statusPanel),
-                topBar = configured(UiBounds(
-                    controls.pause.left,
-                    controls.pause.bottom,
-                    controls.restart.right - controls.pause.left,
-                    controls.pause.height
-                )),
-                levelPanel = configured(levelPanel),
-                levelText = configured(levelPanel),
-                movePanel = configured(movePanel),
-                carsPanel = configured(carsPanel),
+                statusPanel = topBar,
+                topBar = topBar,
+                levelPanel = levelPanel,
+                levelColumn = levelColumn,
+                levelText = levelPanel,
+                movePanel = movePanel,
+                carsPanel = carsPanel,
+                movesValue = artworkRegion(590f, 76f, 715f, 180f),
+                levelValue = levelValue,
+                carsValue = artworkRegion(1617f, 75f, 1806f, 181f),
                 pauseButton = controls.pause,
                 restartButton = controls.restart,
                 undoButton = controls.undo,
-                hintButton = controls.hint
+                clearPathButton = controls.clearPath,
+                slowMotionButton = controls.slowMotion,
+                hintButton = controls.hint,
+                coinBalance = coinBalance,
+                coinPlus = coinPlus
             )
         }
-    }
-}
 
-private enum class HudGlyph {
-    Pause,
-    Restart,
-    Undo,
-    Hint
+        private const val LEVEL_COLUMN_HEIGHT_SCALE = 1.3f
+        private const val LEVEL_COLUMN_BOTTOM_OFFSET_RATIO = 0.22f
+        private const val LEVEL_COLUMN_WIDTH_RATIO = 0.84f
+    }
 }
 
 internal fun fitHudTextScale(
@@ -194,6 +245,7 @@ class GameHud(
     private var cachedHudLayout: GameHudLayout? = null
     private var cachedConfig: DeveloperScreenUiConfig? = null
     private var animationTime = 0f
+    private val coinFaceTint = Color()
     private var previousMoves: Int? = null
     private var previousCarsCleared: Int? = null
     private var previousHintCount: Int? = null
@@ -208,7 +260,7 @@ class GameHud(
         decorativeMotionEnabled = enabled
     }
 
-    fun draw(
+    internal fun draw(
         levelId: String,
         moves: Int,
         screen: GameLayout,
@@ -220,22 +272,37 @@ class GameHud(
         pressedControl: GameControl? = null,
         uiScale: Float = 1f,
         hintsRemaining: Int = MAX_HINTS_PER_LEVEL,
-        delta: Float = 0f
+        clearPathCharges: Int = 0,
+        slowMotionCharges: Int = 0,
+        delta: Float = 0f,
+        coinBalance: Int = 0,
+        selectedFeature: GameplayHudFeature? = null,
+        popupContent: GameplayHudPopupContent? = null,
+        clearPathActive: Boolean = false,
+        slowMotionActive: Boolean = false
     ) {
         this.uiScale = (uiScale * (developerConfig?.fontScale ?: 1f)).coerceIn(0.5f, 2f)
         updateCounterAnimations(delta, moves, carsCleared, hintsRemaining)
         val hud = layoutFor(screen, controls)
         drawReferenceHud(
             hud,
+            screen,
             formatLevelNumber(levelId),
             moves,
             carsCleared,
             totalCars,
             undoEnabled,
             pressedControl,
-            hintsRemaining
+            hintsRemaining,
+            clearPathCharges,
+            slowMotionCharges,
+            coinBalance,
+            selectedFeature,
+            popupContent,
+            clearPathActive,
+            slowMotionActive
         )
-        if (hint != null) {
+        if (hint != null && popupContent == null) {
             val hintBounds = hintMessageBounds(screen)
             drawHudSprite(HINT_MESSAGE_PANEL_PATH, hintBounds)
             drawHintMessage(hint, hintBounds)
@@ -286,150 +353,348 @@ class GameHud(
 
     private fun drawReferenceHud(
         hud: GameHudLayout,
+        screen: GameLayout,
         levelNumber: String,
         moves: Int,
         carsCleared: Int,
         totalCars: Int,
         undoEnabled: Boolean,
         pressedControl: GameControl?,
-        hintsRemaining: Int
+        hintsRemaining: Int,
+        clearPathCharges: Int,
+        slowMotionCharges: Int,
+        coinBalance: Int,
+        selectedFeature: GameplayHudFeature?,
+        popupContent: GameplayHudPopupContent?,
+        clearPathActive: Boolean,
+        slowMotionActive: Boolean
     ) {
-        drawTopBarBackdrop(hud.topBar)
-        drawHudSprite(MOVES_PANEL_PATH, hud.movePanel)
-        drawHudSprite(LEVEL_PANEL_PATH, hud.levelPanel)
-        drawHudSprite(CARS_PANEL_PATH, hud.carsPanel)
-        drawHudSprite(PAUSE_BUTTON_PATH, hud.pauseButton, pressedControl == GameControl.Pause)
-        drawHudSprite(RESTART_BUTTON_PATH, hud.restartButton, pressedControl == GameControl.Restart)
-        drawHudSprite(
-            UNDO_BUTTON_PATH,
-            hud.undoButton,
-            pressedControl == GameControl.Undo,
-            if (undoEnabled) Color.WHITE else HUD_DISABLED_TINT
-        )
-        drawHudSprite(
-            HINT_BUTTON_PATH,
-            hud.hintButton,
-            pressedControl == GameControl.Hint,
-            Color.WHITE,
-            animationScale = 1f + (sin(animationTime * 2.8f).toFloat() + 1f) * HINT_IDLE_PULSE_SCALE
-        )
+        drawHudSprite(TOP_HUD_PATH, hud.topBar)
+        drawLevelColumn(hud.levelColumn, hud.levelValue, levelNumber)
+        val popupFeature = selectedFeature ?: popupContent?.feature
+        val popup = if (popupContent != null && popupFeature != null) {
+            GameplayHudPopupLayout.create(
+                screen.screenWidth,
+                screen.screenHeight,
+                screen.boardTop - screen.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO,
+                hud.levelPanel.bottom
+            )
+        } else {
+            null
+        }
         drawDynamicCounter(
             moves.toString(),
-            hud.movePanel,
+            hud.movesValue,
             0.5f,
-            0.54f,
-            0.88f,
+            0.85f,
+            0.96f,
             movesPulse,
-            preferredScale = 2f
+            preferredScale = 2f,
+            maxHeightRatio = 0.92f
+        )
+        drawDynamicCounter(
+            "$carsCleared/$totalCars",
+            hud.carsValue,
+            0.5f,
+            0.85f,
+            0.96f,
+            carsPulse,
+            preferredScale = 1.9f,
+            maxHeightRatio = 0.92f
+        )
+        drawCoinBalancePanel(
+            hud.coinBalance,
+            hud.coinPlus,
+            coinBalance,
+            pressedControl == GameControl.DailyChallenges
+        )
+        if (popup != null && popupContent != null) {
+            drawFeaturePopup(popup, popupContent)
+        }
+        drawFooterControl(
+            hud.undoButton,
+            GameplayHudFeature.UNDO,
+            popupFeature,
+            pressedControl == GameControl.Undo,
+            enabled = undoEnabled
+        )
+        drawFooterControl(
+            hud.clearPathButton,
+            GameplayHudFeature.CLEAR_PATH,
+            popupFeature,
+            pressedControl == GameControl.ClearPath,
+            active = clearPathActive
+        )
+        drawFooterControl(
+            hud.slowMotionButton,
+            GameplayHudFeature.SLOW_MOTION,
+            popupFeature,
+            pressedControl == GameControl.SlowMotion,
+            enabled = !slowMotionActive
+        )
+        drawFooterControl(
+            hud.hintButton,
+            GameplayHudFeature.HINT,
+            popupFeature,
+            pressedControl == GameControl.Hint,
+            animationScale = 1f + (sin(animationTime * 2.8f).toFloat() + 1f) * HINT_IDLE_PULSE_SCALE
+        )
+        drawFooterCountBadge(hud.hintButton, hintsRemaining, hintsPulse, idlePulse = true)
+        if (clearPathCharges > 0) drawFooterCountBadge(hud.clearPathButton, clearPathCharges)
+        if (slowMotionCharges > 0) drawFooterCountBadge(hud.slowMotionButton, slowMotionCharges)
+    }
+
+    private fun drawFooterControl(
+        bounds: UiBounds,
+        feature: GameplayHudFeature,
+        selectedFeature: GameplayHudFeature?,
+        pressed: Boolean,
+        enabled: Boolean = true,
+        active: Boolean = false,
+        animationScale: Float = 1f
+    ) {
+        val selected = selectedFeature == feature
+        if (selected && feature != GameplayHudFeature.CLEAR_PATH) {
+            val glow = UiBounds(
+                bounds.left - unitsPerPixel * 2f,
+                bounds.bottom - unitsPerPixel * 2f,
+                bounds.width + unitsPerPixel * 4f,
+                bounds.height + unitsPerPixel * 4f
+            )
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            fillRoundRectGeometry(glow, min(glow.width, glow.height) * 0.25f, HUD_SELECTION_GLOW)
+            shapes.end()
+        }
+        val tint = when {
+            !enabled -> HUD_DISABLED_TINT
+            active -> HUD_ACTIVE_TINT
+            else -> Color.WHITE
+        }
+        if (feature == GameplayHudFeature.CLEAR_PATH) {
+            val inset = bounds.width * 0.08f
+            drawHudSprite(POPUP_ICON_FRAME_PATH, bounds, pressed, tint, animationScale)
+            drawHudSprite(
+                feature.iconAssetPath,
+                UiBounds(bounds.left + inset, bounds.bottom + inset, bounds.width - 2f * inset, bounds.height - 2f * inset),
+                pressed,
+                tint,
+                animationScale
+            )
+        } else {
+            drawHudSprite(feature.iconAssetPath, bounds, pressed, tint, animationScale)
+        }
+    }
+
+    private fun drawCoinBalancePanel(panel: UiBounds, plus: UiBounds, balance: Int, pressed: Boolean) {
+        val shadow = UiBounds(
+            panel.left,
+            panel.bottom - panel.height * 0.045f,
+            panel.width,
+            panel.height
+        )
+        fillRoundRect(shadow, shadow.height * 0.5f, HUD_COIN_SHADOW)
+        fillRoundRect(panel, panel.height * 0.5f, HUD_COIN_BEZEL)
+        val trimInset = panel.height * 0.024f
+        val trim = UiBounds(
+            panel.left + trimInset,
+            panel.bottom + trimInset,
+            panel.width - trimInset * 2f,
+            panel.height - trimInset * 2f
+        )
+        fillRoundRect(trim, trim.height * 0.5f, HUD_COIN_BUTTON_RIM)
+        val faceInset = panel.height * 0.06f
+        val face = UiBounds(
+            panel.left + faceInset,
+            panel.bottom + faceInset,
+            panel.width - faceInset * 2f,
+            panel.height - faceInset * 2f
+        )
+        val colorPulse = (sin(animationTime * 1.4f).toFloat() + 1f) * 0.5f
+        coinFaceTint.set(
+            0.02f,
+            0.49f + colorPulse * 0.035f,
+            0.68f + colorPulse * 0.05f,
+            1f
+        )
+        fillRoundRect(face, face.height * 0.5f, coinFaceTint)
+
+        val coinSize = min(panel.height * 0.78f, panel.width * 0.2f)
+        val coinIcon = UiBounds(
+            panel.left + panel.width * 0.085f,
+            panel.bottom + (panel.height - coinSize) / 2f,
+            coinSize,
+            coinSize
+        )
+        drawHudSprite(COIN_ICON_UI_PATH, coinIcon)
+        drawHudSprite(PLUS_BUTTON_UI_PATH, plus, pressed)
+        val textLeft = coinIcon.right + panel.width * 0.035f
+        val textRight = plus.left - panel.height * 0.08f
+        drawBoldFittedText(
+            formatCoinBalance(balance),
+            (textLeft + textRight) / 2f,
+            panel.bottom + panel.height * 0.67f,
+            Color.WHITE,
+            (textRight - textLeft).coerceAtLeast(1f),
+            preferredScale = 1.15f,
+            maxHeight = panel.height * 0.68f,
+            boldness = 0.8f
+        )
+    }
+
+    private fun drawLevelColumn(panel: UiBounds, value: UiBounds, levelNumber: String) {
+        val glowPadding = panel.height * 0.025f
+        fillRoundRect(
+            UiBounds(
+                panel.left - glowPadding,
+                panel.bottom,
+                panel.width + glowPadding * 2f,
+                panel.height
+            ),
+            panel.height * 0.24f,
+            HUD_LEVEL_GLOW
+        )
+        fillRoundRect(panel, panel.height * 0.24f, HUD_LEVEL_BORDER)
+        val inset = max(unitsPerPixel, panel.height * 0.035f)
+        val interior = UiBounds(
+            panel.left + inset,
+            panel.bottom + inset,
+            panel.width - inset * 2f,
+            panel.height - inset * 2f
+        )
+        fillRoundRect(interior, panel.height * 0.2f, HUD_LEVEL_INTERIOR)
+        drawBoldFittedText(
+            "LEVEL",
+            panel.left + panel.width / 2f,
+            panel.bottom + panel.height * 0.49f,
+            Color.WHITE,
+            panel.width * 0.74f,
+            preferredScale = 0.9f,
+            maxHeight = panel.height * 0.19f,
+            boldness = 0.4f
         )
         drawDynamicCounter(
             levelNumber,
-            hud.levelPanel,
+            value,
             0.5f,
-            0.56f,
-            0.72f,
+            0.62f,
+            0.94f,
             0f,
-            preferredScale = 1.9f,
-            maxHeightRatio = 0.34f
+            preferredScale = 2.5f,
+            maxHeightRatio = 1.05f
         )
-        drawLevelEmbellishments(hud.levelPanel)
-        drawDynamicCounter(
-            "$carsCleared/$totalCars",
-            hud.carsPanel,
-            0.5f,
-            0.54f,
-            0.88f,
-            carsPulse,
-            preferredScale = 1.9f
+        drawStars(
+            3,
+            panel.left + panel.width / 2f,
+            panel.bottom + panel.height * 0.15f,
+            min(panel.height * 0.16f, panel.width * 0.16f)
         )
-        drawHintCountBadge(hud.hintButton, hintsRemaining)
     }
 
-    private fun drawTopBarBackdrop(bounds: UiBounds) {
-        val radius = min(bounds.height * 0.44f, bounds.width * 0.08f)
+    private fun drawFeaturePopup(
+        popup: GameplayHudPopupLayout,
+        content: GameplayHudPopupContent
+    ) {
+        val panel = popup.panel
+        drawHudSprite(POPUP_PANEL_PATH, panel)
+        drawHudSprite(POPUP_ICON_FRAME_PATH, popup.icon)
+        drawSpriteFit(content.feature.iconAssetPath, popup.featureIcon)
+        content.iconBadgeCount?.let { drawFooterCountBadge(popup.featureIcon, it) }
+        val dividerX = popup.icon.right + panel.width * 0.025f
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        fillRoundRectGeometry(
-            UiBounds(bounds.left, bounds.bottom - TOP_BAR_SHADOW_OFFSET, bounds.width, bounds.height),
-            radius,
-            TOP_BAR_SHADOW_COLOR
+        shapes.color = HUD_CYAN
+        shapes.rect(
+            dividerX,
+            popup.description.bottom,
+            max(unitsPerPixel * 1.5f, panel.width * 0.0025f),
+            popup.title.top - popup.description.bottom
         )
-        fillRoundRectGeometry(bounds, radius, TOP_BAR_BACKDROP_COLOR)
         shapes.end()
-    }
 
-    private fun drawLevelEmbellishments(bounds: UiBounds) {
-        val starSize = min(bounds.width * 0.14f, bounds.height * 0.22f)
-        val starGap = starSize * 0.08f
-        val pulse = 1f + sin(animationTime * 2.6f).toFloat() * 0.045f
-        val animatedSize = starSize * pulse
-        val totalWidth = animatedSize * 3f + starGap * 2f
-        val firstStar = bounds.left + (bounds.width - totalWidth) / 2f
-        repeat(3) { index ->
-            drawSpriteFit(
-                STAR_PATH,
-                UiBounds(
-                    firstStar + index * (animatedSize + starGap),
-                    bounds.bottom + bounds.height * 0.045f,
-                    animatedSize,
-                    animatedSize
-                )
+        drawBoldFittedText(
+            content.feature.title,
+            popup.title.left,
+            popup.title.bottom + popup.title.height * 0.22f,
+            Color.WHITE,
+            popup.title.width,
+            preferredScale = 1.08f,
+            maxHeight = popup.title.height * 0.92f,
+            boldness = 0.5f,
+            leftAligned = true
+        )
+        drawPopupDescription(content.feature.description, popup.description)
+        drawHudSprite(POPUP_COST_ROW_PATH, popup.costRow)
+        drawHudSprite(POPUP_AVAILABLE_ROW_PATH, popup.availableRow)
+        drawBoldFittedText(
+            "COST: ${content.costLabel}",
+            popup.costRow.left + popup.costRow.width / 2f,
+            popup.costRow.bottom + popup.costRow.height * 0.57f,
+            HUD_SELECTED_GOLD,
+            popup.costRow.width * 0.92f,
+            preferredScale = 0.9f,
+            maxHeight = popup.costRow.height * 0.76f,
+            boldness = 0.3f
+        )
+        drawBoldFittedText(
+            "AVAILABLE: ${content.availableLabel}",
+            popup.availableRow.left + popup.availableRow.width / 2f,
+            popup.availableRow.bottom + popup.availableRow.height * 0.57f,
+            HUD_POPUP_ACCENT,
+            popup.availableRow.width * 0.92f,
+            preferredScale = 0.9f,
+            maxHeight = popup.availableRow.height * 0.76f,
+            boldness = 0.3f
+        )
+        content.message?.let { message ->
+            drawFittedText(
+                message,
+                popup.message.left + popup.message.width / 2f,
+                popup.message.bottom + popup.message.height * 0.58f,
+                HUD_POPUP_ERROR,
+                popup.message.width,
+                preferredScale = 0.95f,
+                maxHeight = popup.message.height * 0.82f
             )
         }
-        val laurelWidth = bounds.width * 0.14f
-        val laurelHeight = bounds.height * 0.44f
-        val laurelBottom = bounds.bottom + bounds.height * 0.31f
-        drawSpriteFit(
-            LAUREL_LEFT_PATH,
-            UiBounds(
-                bounds.left + bounds.width * 0.13f,
-                laurelBottom,
-                laurelWidth,
-                laurelHeight
-            )
-        )
-        drawSpriteFit(
-            LAUREL_RIGHT_PATH,
-            UiBounds(
-                bounds.right - bounds.width * 0.13f - laurelWidth,
-                laurelBottom,
-                laurelWidth,
-                laurelHeight
-            )
+
+        drawHudSprite(POPUP_CLOSE_PATH, popup.closeButton)
+        drawHudSprite(
+            POPUP_USE_PATH,
+            popup.useButton,
+            tint = if (content.useEnabled) Color.WHITE else HUD_DISABLED_TINT
         )
     }
 
-    private fun drawLegacyHud(
-        hud: GameHudLayout,
-        levelTitle: String,
-        moves: Int,
-        carsCleared: Int,
-        totalCars: Int,
-        undoEnabled: Boolean,
-        pressedControl: GameControl?,
-        hintsRemaining: Int
-    ) {
-        drawHudPanel(hud.statusPanel, borderThickness = 1.5f, fillColor = STATUS_PANEL_COLOR)
-        drawStatusDividers(hud)
-        drawLevelTitle(levelTitle, hud.levelText)
-        drawMovesPanel(hud.movePanel, moves)
-        drawCarsPanel(hud.carsPanel, carsCleared, totalCars)
-        drawTopIconButton(hud.pauseButton, HudGlyph.Pause, pressedControl == GameControl.Pause)
-        drawTopIconButton(hud.restartButton, HudGlyph.Restart, pressedControl == GameControl.Restart)
-        drawActionButton(
-            hud.undoButton,
-            "UNDO",
-            HudGlyph.Undo,
-            undoEnabled,
-            pressedControl == GameControl.Undo
+    private fun drawPopupDescription(text: String, bounds: UiBounds) {
+        val originalScaleX = font.data.scaleX
+        val originalScaleY = font.data.scaleY
+        font.data.setScale(
+            originalScaleX * POPUP_DESCRIPTION_SCALE * uiScale,
+            originalScaleY * POPUP_DESCRIPTION_SCALE * uiScale
         )
-        drawActionButton(
-            hud.hintButton,
-            "HINT",
-            HudGlyph.Hint,
-            true,
-            pressedControl == GameControl.Hint
-        )
-        drawHintCountBadge(hud.hintButton, hintsRemaining)
+        val lines = try {
+            wrapHintMessage(text, bounds.width) { candidate ->
+                layout.setText(font, candidate)
+                layout.width
+            }
+        } finally {
+            font.data.setScale(originalScaleX, originalScaleY)
+        }
+        if (lines.isEmpty()) return
+        val lineAdvance = bounds.height / lines.size
+        val firstBaseline = bounds.bottom + bounds.height / 2f +
+            lineAdvance * (lines.size - 1) / 2f
+        lines.forEachIndexed { index, line ->
+            drawFittedText(
+                line,
+                bounds.left,
+                firstBaseline - lineAdvance * index,
+                Color.WHITE,
+                bounds.width,
+                preferredScale = POPUP_DESCRIPTION_SCALE,
+                maxHeight = lineAdvance,
+                leftAligned = true
+            )
+        }
     }
 
     private fun updateCounterAnimations(delta: Float, moves: Int, carsCleared: Int, hintsRemaining: Int) {
@@ -488,15 +753,20 @@ class GameHud(
         )
     }
 
-    private fun drawHintCountBadge(bounds: UiBounds, count: Int) {
-        val centerX = bounds.left + bounds.width * 0.86f
-        val centerY = bounds.bottom + bounds.height * 0.85f
-        val radius = min(bounds.width * 0.095f, bounds.height * 0.2f)
+    private fun drawFooterCountBadge(
+        bounds: UiBounds,
+        count: Int,
+        pulse: Float = 0f,
+        idlePulse: Boolean = false
+    ) {
+        val centerX = bounds.left + bounds.width * 0.78f
+        val centerY = bounds.bottom + bounds.height * 0.81f
+        val radius = min(bounds.width * 0.2f, bounds.height * 0.2f)
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         shapes.color = HINT_BADGE_CENTER
         shapes.circle(centerX, centerY, radius, 40)
         shapes.end()
-        val idlePulse = if (decorativeMotionEnabled) {
+        val idleScale = if (idlePulse && decorativeMotionEnabled) {
             1f + (sin(animationTime * 2.8f).toFloat() + 1f) * 0.01f
         } else {
             1f
@@ -513,7 +783,7 @@ class GameHud(
             centerY + radius * 0.3f,
             Color.WHITE,
             radius * 1.55f,
-            counterScale(hintsPulse) * idlePulse * preferredScale,
+            counterScale(pulse) * idleScale * preferredScale,
             radius * 1.25f,
             boldness = 1f
         )
@@ -555,266 +825,6 @@ class GameHud(
             ?: error("The HUD layout has not been initialized.")
     }
 
-    private fun drawStatusDividers(hud: GameHudLayout) {
-        val lineWidth = unitsPerPixel * 1.25f
-        val bottom = hud.statusPanel.bottom + hud.statusPanel.height * 0.18f
-        val height = hud.statusPanel.height * 0.64f
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = BUTTON_BORDER
-        shapes.rect(hud.levelPanel.left - lineWidth / 2f, bottom, lineWidth, height)
-        shapes.rect(hud.carsPanel.left - lineWidth / 2f, bottom, lineWidth, height)
-        shapes.end()
-    }
-
-    private fun drawCounterBar(bounds: UiBounds) {
-        drawHudPanel(bounds, borderThickness = 1.5f, fillColor = STATUS_PANEL_COLOR)
-    }
-
-    private fun drawLevelTitle(title: String, bounds: UiBounds) {
-        val number = title.trim().substringAfterLast(' ').toIntOrNull()
-        val centerX = bounds.left + bounds.width / 2f
-        if (number == null) {
-            drawBoldFittedText(
-                title.trim().uppercase(),
-                centerX,
-                bounds.bottom + bounds.height * 0.52f,
-                TEXT_COLOR,
-                bounds.width * 0.92f,
-                maxHeight = bounds.height * 0.7f
-            )
-            return
-        }
-        val numberText = number.toString().padStart(2, '0')
-        drawBoldFittedText(
-            "LEVEL",
-            centerX,
-            bounds.bottom + bounds.height * 0.76f,
-            LABEL_COLOR,
-            bounds.width * 0.92f,
-            0.9f,
-            bounds.height * 0.34f
-        )
-        drawBoldFittedText(
-            numberText,
-            centerX,
-            bounds.bottom + bounds.height * 0.34f,
-            AMBER,
-            bounds.width * 0.92f,
-            HUD_VALUE_SCALE,
-            bounds.height * 0.42f
-        )
-    }
-
-    private fun drawMovesPanel(bounds: UiBounds, moves: Int) {
-        val centerX = bounds.left + bounds.width / 2f
-        drawFittedText(
-            "MOVES",
-            centerX,
-            bounds.bottom + bounds.height * 0.76f,
-            LABEL_COLOR,
-            bounds.width * 0.92f,
-            1f
-        )
-        drawFittedText(
-            moves.toString(),
-            centerX,
-            bounds.bottom + bounds.height * 0.4f,
-            TEXT_COLOR,
-            bounds.width * 0.92f,
-            HUD_VALUE_SCALE,
-            bounds.height * HUD_VALUE_HEIGHT_RATIO
-        )
-    }
-
-    private fun drawCarsPanel(bounds: UiBounds, cleared: Int, total: Int) {
-        val centerX = bounds.left + bounds.width / 2f
-        drawFittedText(
-            "CARS",
-            centerX,
-            bounds.bottom + bounds.height * 0.76f,
-            LABEL_COLOR,
-            bounds.width * 0.92f,
-            1f
-        )
-        drawFittedText(
-            "$cleared/$total",
-            centerX,
-            bounds.bottom + bounds.height * 0.4f,
-            TEXT_COLOR,
-            bounds.width * 0.92f,
-            HUD_VALUE_SCALE,
-            bounds.height * HUD_VALUE_HEIGHT_RATIO
-        )
-    }
-
-    private fun drawTopIconButton(bounds: UiBounds, glyph: HudGlyph, pressed: Boolean) {
-        drawHudPanel(bounds, borderThickness = 1.5f, pressed = pressed)
-        drawGlyph(
-            glyph,
-            bounds.left + bounds.width / 2f,
-            bounds.bottom + bounds.height / 2f,
-            min(bounds.width, bounds.height) * 0.58f,
-            if (pressed) AMBER else TEXT_COLOR
-        )
-    }
-
-    private fun drawActionButton(
-        bounds: UiBounds,
-        label: String,
-        glyph: HudGlyph,
-        enabled: Boolean,
-        pressed: Boolean = false
-    ) {
-        val panel = bounds
-        val radius = min(panel.height * 0.16f, 8f) * (developerConfig?.borderRadiusScale ?: 1f)
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        fillRoundRectGeometry(
-            UiBounds(panel.left, panel.bottom - if (pressed) 1f else 3f, panel.width, panel.height),
-            radius,
-            BUTTON_SHADOW
-        )
-        fillRoundRectGeometry(
-            panel,
-            radius,
-            if (enabled) configuredButtonColor(BUTTON_BORDER) else BUTTON_DISABLED
-        )
-        fillRoundRectGeometry(
-            UiBounds(panel.left + 2f, panel.bottom + 2f, panel.width - 4f, panel.height - 4f),
-            max(1f, radius - 2f),
-            if (pressed && enabled) configuredButtonColor(BUTTON_PRESSED_COLOR)
-            else configuredPanelColor(PANEL_COLOR)
-        )
-        shapes.end()
-        val iconSize = min(panel.height * 0.72f, panel.width * 0.26f) * uiScale
-        val iconColor = if (enabled) TEXT_COLOR else LABEL_DISABLED
-        if (glyph == HudGlyph.Hint) {
-            drawSpriteFit(
-                "ui/buttons/hint-button.png",
-                UiBounds(
-                    panel.left + panel.width * 0.27f - iconSize / 2f,
-                    panel.bottom + (panel.height - iconSize) / 2f,
-                    iconSize,
-                    iconSize
-                ),
-                if (pressed) PRESSED_ICON_TINT else iconColor
-            )
-        } else {
-            drawGlyph(
-                glyph,
-                panel.left + panel.width * 0.27f,
-                panel.bottom + panel.height / 2f,
-                iconSize,
-                if (pressed && enabled) AMBER else iconColor
-            )
-        }
-        drawFittedText(
-            label,
-            panel.left + panel.width * 0.65f,
-            panel.bottom + panel.height * 0.6f,
-            if (enabled) TEXT_COLOR else LABEL_DISABLED,
-            panel.width * 0.47f,
-            0.8f
-        )
-    }
-
-    private fun drawGlyph(glyph: HudGlyph, centerX: Float, centerY: Float, size: Float, color: Color) {
-        when (glyph) {
-            HudGlyph.Pause -> {
-                shapes.begin(ShapeRenderer.ShapeType.Filled)
-                shapes.color = color
-                val barWidth = size * 0.25f
-                val barHeight = size * 0.78f
-                val radius = barWidth * 0.4f
-                fillRoundRectGeometry(
-                    UiBounds(
-                        centerX - size * 0.34f,
-                        centerY - barHeight / 2f,
-                        barWidth,
-                        barHeight
-                    ),
-                    radius,
-                    color
-                )
-                fillRoundRectGeometry(
-                    UiBounds(
-                        centerX + size * 0.09f,
-                        centerY - barHeight / 2f,
-                        barWidth,
-                        barHeight
-                    ),
-                    radius,
-                    color
-                )
-                shapes.end()
-            }
-            HudGlyph.Restart -> drawRestartGlyph(centerX, centerY, size, color)
-            HudGlyph.Undo -> drawUndoGlyph(centerX, centerY, size, color)
-            HudGlyph.Hint -> drawHintGlyph(centerX, centerY, size, color)
-        }
-    }
-
-    private fun drawUndoGlyph(centerX: Float, centerY: Float, size: Float, color: Color) {
-        shapes.begin(ShapeRenderer.ShapeType.Line)
-        shapes.color = color
-        shapes.line(centerX - size * 0.42f, centerY + size * 0.12f, centerX + size * 0.14f, centerY + size * 0.12f)
-        shapes.line(centerX + size * 0.14f, centerY + size * 0.12f, centerX + size * 0.34f, centerY - size * 0.08f)
-        shapes.line(centerX + size * 0.34f, centerY - size * 0.08f, centerX + size * 0.34f, centerY - size * 0.34f)
-        shapes.end()
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = color
-        shapes.triangle(
-            centerX - size * 0.42f,
-            centerY + size * 0.12f,
-            centerX - size * 0.12f,
-            centerY + size * 0.38f,
-            centerX - size * 0.12f,
-            centerY - size * 0.14f
-        )
-        shapes.end()
-    }
-
-    private fun drawHintGlyph(centerX: Float, centerY: Float, size: Float, color: Color) {
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = color
-        shapes.circle(centerX, centerY + size * 0.08f, size * 0.28f, 16)
-        shapes.rect(centerX - size * 0.16f, centerY - size * 0.18f, size * 0.32f, size * 0.12f)
-        shapes.rect(centerX - size * 0.11f, centerY - size * 0.31f, size * 0.22f, size * 0.07f)
-        shapes.end()
-    }
-
-    private fun drawRestartGlyph(centerX: Float, centerY: Float, size: Float, color: Color) {
-        val radius = size * 0.36f
-        val strokeRadius = size * 0.075f
-        val startDegrees = 50.0
-        val endDegrees = 325.0
-        var endX = centerX
-        var endY = centerY
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = color
-        for (step in 0..20) {
-            val angle = Math.toRadians(startDegrees + (endDegrees - startDegrees) * step / 20f)
-            endX = centerX + radius * kotlin.math.cos(angle).toFloat()
-            endY = centerY + radius * kotlin.math.sin(angle).toFloat()
-            shapes.circle(endX, endY, strokeRadius, 10)
-        }
-        val endAngle = Math.toRadians(endDegrees)
-        val directionX = -kotlin.math.sin(endAngle).toFloat()
-        val directionY = kotlin.math.cos(endAngle).toFloat()
-        val baseX = endX - directionX * size * 0.2f
-        val baseY = endY - directionY * size * 0.2f
-        val sideX = -directionY * size * 0.13f
-        val sideY = directionX * size * 0.13f
-        shapes.triangle(
-            endX,
-            endY,
-            baseX + sideX,
-            baseY + sideY,
-            baseX - sideX,
-            baseY - sideY
-        )
-        shapes.end()
-    }
-
     fun drawWinOverlay(stats: LevelCompletionStats, screen: GameLayout, ui: GameUiLayout) {
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         shapes.color = Color(0.91f, 0.95f, 0.97f, 0.88f)
@@ -840,7 +850,13 @@ class GameHud(
         flushText()
     }
 
-    private fun drawText(text: String, centerX: Float, baselineY: Float, color: Color) {
+    private fun drawText(
+        text: String,
+        centerX: Float,
+        baselineY: Float,
+        color: Color,
+        leftAligned: Boolean = false
+    ) {
         layout.setText(font, text)
         val queued = if (queuedTextCount < queuedText.size) {
             queuedText[queuedTextCount]
@@ -848,7 +864,10 @@ class GameHud(
             QueuedText().also(queuedText::add)
         }
         queued.text = text
-        queued.x = GameFont.snapToPixel(centerX - layout.width / 2f, unitsPerPixel)
+        queued.x = GameFont.snapToPixel(
+            if (leftAligned) centerX else centerX - layout.width / 2f,
+            unitsPerPixel
+        )
         queued.y = GameFont.snapToPixel(baselineY, unitsPerPixel)
         queued.color = color
         queued.scaleX = font.data.scaleX
@@ -880,7 +899,8 @@ class GameHud(
         color: Color,
         maxWidth: Float,
         preferredScale: Float = 1f,
-        maxHeight: Float? = null
+        maxHeight: Float? = null,
+        leftAligned: Boolean = false
     ) {
         val originalScaleX = font.data.scaleX
         val originalScaleY = font.data.scaleY
@@ -892,7 +912,7 @@ class GameHud(
             originalScaleX * scaledPreferredScale * scale,
             originalScaleY * scaledPreferredScale * scale
         )
-        drawText(text, centerX, baselineY, color)
+        drawText(text, centerX, baselineY, color, leftAligned)
         font.data.setScale(originalScaleX, originalScaleY)
     }
 
@@ -904,11 +924,30 @@ class GameHud(
         maxWidth: Float,
         preferredScale: Float = 1f,
         maxHeight: Float? = null,
-        boldness: Float = 0.45f
+        boldness: Float = 0.45f,
+        leftAligned: Boolean = false
     ) {
         val offset = unitsPerPixel * boldness
-        drawFittedText(text, centerX - offset, baselineY, color, maxWidth, preferredScale, maxHeight)
-        drawFittedText(text, centerX + offset, baselineY, color, maxWidth, preferredScale, maxHeight)
+        drawFittedText(
+            text,
+            centerX - offset,
+            baselineY,
+            color,
+            maxWidth,
+            preferredScale,
+            maxHeight,
+            leftAligned
+        )
+        drawFittedText(
+            text,
+            centerX + offset,
+            baselineY,
+            color,
+            maxWidth,
+            preferredScale,
+            maxHeight,
+            leftAligned
+        )
     }
 
     private fun drawSpriteFit(path: String, bounds: UiBounds, tint: Color = Color.WHITE) {
@@ -1025,17 +1064,16 @@ class GameHud(
 
     companion object {
         const val MAX_HINTS_PER_LEVEL = 3
-        private const val MOVES_PANEL_PATH = "ui/hud/gameplay-moves-panel.png"
-        private const val LEVEL_PANEL_PATH = "ui/hud/gameplay-level-panel.png"
-        private const val CARS_PANEL_PATH = "ui/hud/gameplay-cars-panel.png"
-        private const val PAUSE_BUTTON_PATH = "ui/hud/gameplay-pause-button.png"
-        private const val RESTART_BUTTON_PATH = "ui/hud/gameplay-restart-button.png"
-        private const val UNDO_BUTTON_PATH = "ui/hud/gameplay-undo-button.png"
-        private const val HINT_BUTTON_PATH = "ui/hud/gameplay-hint-button.png"
+        private const val TOP_HUD_PATH = "ui/hud/gameplay-top-hud.png"
         private const val HINT_MESSAGE_PANEL_PATH = "ui/hud/gameplay-hint-message-panel.png"
-        private const val STAR_PATH = "ui/icons/star-gold.png"
-        private const val LAUREL_LEFT_PATH = "ui/hud/gameplay-laurel-left.png"
-        private const val LAUREL_RIGHT_PATH = "ui/hud/gameplay-laurel-right.png"
+        private const val COIN_ICON_UI_PATH = "ui/hud/gameplay-coin-icon.png"
+        private const val PLUS_BUTTON_UI_PATH = "ui/hud/gameplay-plus-button.png"
+        private const val POPUP_PANEL_PATH = "ui/hud/gameplay-popup-panel.png"
+        private const val POPUP_ICON_FRAME_PATH = "ui/hud/gameplay-popup-icon-frame.png"
+        private const val POPUP_CLOSE_PATH = "ui/hud/gameplay-popup-close.png"
+        private const val POPUP_COST_ROW_PATH = "ui/hud/gameplay-popup-cost-row.png"
+        private const val POPUP_AVAILABLE_ROW_PATH = "ui/hud/gameplay-popup-available-row.png"
+        private const val POPUP_USE_PATH = "ui/hud/gameplay-popup-use-button.png"
         private const val COUNTER_PULSE_SCALE = 0.2f
         private const val HINT_IDLE_PULSE_SCALE = 0.025f
         private const val HINT_MESSAGE_FONT_SCALE = 0.95f
@@ -1045,15 +1083,25 @@ class GameHud(
         private const val HINT_MESSAGE_CENTER_Y_RATIO = 0.53f
         private const val HINT_MESSAGE_BOLDNESS = 0.3f
         private const val HUD_PRESS_SCALE = 0.94f
-        private const val HUD_VALUE_SCALE = 1.3f
-        private const val HUD_VALUE_HEIGHT_RATIO = 0.36f
-        private const val TOP_BAR_SHADOW_OFFSET = 2f
-
+        private const val POPUP_DESCRIPTION_SCALE = 0.98f
         val TEXT_COLOR = Color.valueOf("243542")
         val LABEL_COLOR = Color.valueOf("657986")
         val AMBER = Color.valueOf("9B661F")
         private val HUD_COUNTER_GOLD = Color.valueOf("FFCB05")
         private val HUD_DISABLED_TINT = Color(0.74f, 0.79f, 0.84f, 1f)
+        private val HUD_SELECTED_GOLD = Color.valueOf("FFC83D")
+        private val HUD_COIN_SHADOW = Color(0.005f, 0.035f, 0.08f, 0.55f)
+        private val HUD_COIN_BEZEL = Color.valueOf("07527D")
+        private val HUD_COIN_BUTTON_RIM = Color.valueOf("D89F35")
+        private val HUD_LEVEL_GLOW = Color(0.04f, 0.63f, 1f, 0.2f)
+        private val HUD_LEVEL_BORDER = Color.valueOf("128DE5")
+        private val HUD_LEVEL_INTERIOR = Color.valueOf("061C38")
+        private val HUD_SELECTION_GLOW = Color(1f, 0.74f, 0.12f, 0.34f)
+        private val HUD_CYAN = Color.valueOf("19C7FF")
+        private val HUD_ACTIVE_TINT = Color(0.8f, 1f, 0.82f, 1f)
+        private val HUD_BUTTON_FILL = Color.valueOf("102943")
+        private val HUD_POPUP_ACCENT = Color.valueOf("8EDFFF")
+        private val HUD_POPUP_ERROR = Color.valueOf("FF7777")
         private val HINT_BADGE_CENTER = Color.valueOf("F22D24")
         val LABEL_DISABLED = Color.valueOf("87949D")
         val BUTTON_COLOR = Color.valueOf("247F79")
@@ -1062,10 +1110,7 @@ class GameHud(
         val BUTTON_DISABLED = Color.valueOf("E1E7EC")
         val PANEL_COLOR = Color.valueOf("FFFFFF")
         val STATUS_PANEL_COLOR = Color.valueOf("F6F9FB")
-        private val TOP_BAR_BACKDROP_COLOR = Color(0.02f, 0.1f, 0.19f, 0.2f)
-        private val TOP_BAR_SHADOW_COLOR = Color(0.01f, 0.05f, 0.1f, 0.12f)
         private val BUTTON_PRESSED_COLOR = Color.valueOf("E5F0F0")
-        private val PRESSED_ICON_TINT = Color(0.42f, 0.66f, 0.63f, 1f)
         val VICTORY_RED = Color(0.92f, 0.18f, 0.26f, 1f)
     }
 }

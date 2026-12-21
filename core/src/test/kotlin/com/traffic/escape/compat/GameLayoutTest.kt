@@ -5,6 +5,7 @@ import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.ui.DecorationBounds
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameHudLayout
+import com.traffic.escape.compat.ui.GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.RoadEnvironmentLayout
 import com.traffic.escape.compat.ui.WorldProjection
@@ -53,11 +54,12 @@ class GameLayoutTest {
             val layout = GameLayout.create(width, height)
             val controls = GameControlsLayout.create(width, height)
             val hud = GameHudLayout.create(layout, controls)
+            val boardOffset = height * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
             val board = DecorationBounds(
                 layout.boardLeft,
-                layout.boardBottom,
+                layout.boardBottom - boardOffset,
                 layout.boardRight,
-                layout.boardTop
+                layout.boardTop - boardOffset
             )
             val projection = WorldProjection.fit(
                 WorldProjection.sceneBounds(layout),

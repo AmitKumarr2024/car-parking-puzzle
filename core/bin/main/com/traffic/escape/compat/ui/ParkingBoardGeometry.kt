@@ -39,6 +39,9 @@ data class BoardAccessApron(
 )
 
 object ParkingBoardGeometry {
+    fun accessApronDepth(layout: GameLayout): Float =
+        layout.cellSize * ACCESS_APRON_DEPTH_CELL_RATIO
+
     fun surfaceBounds(layout: GameLayout): DecorationBounds = DecorationBounds(
         layout.boardLeft,
         layout.boardBottom,
@@ -129,7 +132,7 @@ object ParkingBoardGeometry {
     fun accessAprons(level: LevelDefinition, layout: GameLayout): List<BoardAccessApron> {
         val roadMetrics = RoadEnvironmentLayout.roadMetrics(layout)
         val halfRoadSurfaceWidth = roadMetrics.roadWidth / 2f + roadMetrics.curbWidth
-        val apronDepth = layout.cellSize * ACCESS_APRON_DEPTH_CELL_RATIO
+        val apronDepth = accessApronDepth(layout)
         return level.parkingAccesses.distinct().map { exit ->
             val bounds = when (exit.side) {
                 ExitSide.LEFT, ExitSide.RIGHT -> {
@@ -192,5 +195,5 @@ object ParkingBoardGeometry {
 
     private const val BOARD_DEPTH_X_CELL_RATIO = 0.035f
     private const val BOARD_DEPTH_Y_CELL_RATIO = 0.14f
-    private const val ACCESS_APRON_DEPTH_CELL_RATIO = 0.36f
+    private const val ACCESS_APRON_DEPTH_CELL_RATIO = 0.02f
 }

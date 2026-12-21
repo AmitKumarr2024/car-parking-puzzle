@@ -222,10 +222,11 @@ class CityDecorationLayoutTest {
                         "Direct road surfaces must have measurable road and curb widths."
                     )
                     val controls = com.traffic.escape.compat.ui.GameControlsLayout.create(width, height)
-                    val hudBounds = GameHudLayout.create(layout, controls).reservedBounds.map {
+                    val hudBounds = GameHudLayout.create(layout, controls).roadClearanceBounds.map {
                         DecorationBounds(it.left, it.bottom, it.right, it.top)
                     }
-                    val controlBounds = listOf(controls.pause, controls.undo, controls.hint).map {
+                    val controlBounds = listOf(controls.pause, controls.restart) + controls.footerButtons
+                    val projectedControlBounds = controlBounds.map {
                         DecorationBounds(it.left, it.bottom, it.right, it.top)
                     }
                     val buildings = decorations.filter { it.path.startsWith("city/buildings/") }
@@ -245,7 +246,7 @@ class CityDecorationLayoutTest {
                         }.filterNot(CityDecorationPlacement::isBackground).all { decoration ->
                             val projectedBounds = projection.project(decoration.bounds)
                             hudBounds.none(projectedBounds::intersects) &&
-                                controlBounds.none(projectedBounds::intersects)
+                                projectedControlBounds.none(projectedBounds::intersects)
                         },
                         "Foreground landscaping must remain clear of the gameplay header and controls."
                     )
@@ -266,7 +267,7 @@ class CityDecorationLayoutTest {
                         assertTrue(
                             decoration.isBackground ||
                                 (hudBounds.none(projectedBounds::intersects) &&
-                                    controlBounds.none(projectedBounds::intersects) &&
+                                    projectedControlBounds.none(projectedBounds::intersects) &&
                                     !projectedBounds.intersects(restartBounds)),
                             "Foreground landscaping must remain clear of the HUD and controls."
                         )
@@ -305,7 +306,7 @@ class CityDecorationLayoutTest {
                                 "Projected building entrances must remain on-screen."
                             )
                             assertTrue(hudBounds.none(projectedEntrance::intersects))
-                            assertTrue(controlBounds.none(projectedEntrance::intersects))
+                            assertTrue(projectedControlBounds.none(projectedEntrance::intersects))
                             assertTrue(!projectedEntrance.intersects(restartBounds))
                             assertTrue(!entrance.intersects(boardBounds), "Entrance paths must stay off the board.")
                             assertTrue(
@@ -349,7 +350,11 @@ class CityDecorationLayoutTest {
                             }
                         }
                         assertTrue(
-                            controlBounds.none { control -> decoration.entrancePaths.any(control::intersects) },
+                            projectedControlBounds.none { control ->
+                                decoration.entrancePaths.any { entrance ->
+                                    projection.project(entrance).intersects(control)
+                                }
+                            },
                             "Entrances must stay clear of gameplay controls."
                         )
                     }

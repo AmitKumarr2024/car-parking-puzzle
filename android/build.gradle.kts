@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.Sync
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -75,7 +76,7 @@ val copyEnvironmentAssets by tasks.registering(Copy::class) {
     }
     into(packagedEnvironmentAssets)
 }
-val copyUiAssets by tasks.registering(Copy::class) {
+val copyUiAssets by tasks.registering(Sync::class) {
     from(rootProject.file("assets")) {
         include(
             "ui/brand/splash-scene.jpg",
@@ -90,17 +91,24 @@ val copyUiAssets by tasks.registering(Copy::class) {
             "ui/buttons/restart-button.png",
             "ui/buttons/hint-button.png",
             "ui/buttons/pause-button.png",
-            "ui/hud/gameplay-pause-button.png",
+            "ui/hud/gameplay-top-hud.png",
             "ui/hud/gameplay-background.png",
-            "ui/hud/gameplay-laurel-left.png",
-            "ui/hud/gameplay-laurel-right.png",
-            "ui/hud/gameplay-moves-panel.png",
-            "ui/hud/gameplay-level-panel.png",
-            "ui/hud/gameplay-cars-panel.png",
-            "ui/hud/gameplay-restart-button.png",
             "ui/hud/gameplay-undo-button.png",
             "ui/hud/gameplay-hint-button.png",
             "ui/hud/gameplay-hint-message-panel.png",
+            "ui/hud/gameplay-coin-panel.png",
+            "ui/hud/gameplay-coin-icon.png",
+            "ui/hud/gameplay-plus-button.png",
+            "ui/hud/gameplay-popup-panel.png",
+            "ui/hud/gameplay-popup-icon-frame.png",
+            "ui/hud/gameplay-popup-close.png",
+            "ui/hud/gameplay-popup-cost-row.png",
+            "ui/hud/gameplay-popup-available-row.png",
+            "ui/hud/gameplay-popup-use-button.png",
+            "ui/hud/gameplay-footer-undo.png",
+            "ui/hud/gameplay-footer-clear-path.png",
+            "ui/hud/gameplay-footer-slow-motion.png",
+            "ui/hud/gameplay-footer-hint.png",
             "ui/buttons/resume-button.png",
             "ui/buttons/home-button.png",
             "ui/buttons/back-button.png",

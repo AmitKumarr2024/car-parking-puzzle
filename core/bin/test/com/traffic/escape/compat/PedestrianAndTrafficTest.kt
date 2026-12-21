@@ -586,6 +586,7 @@ class PedestrianAndTrafficTest {
         val metrics = RoadEnvironmentLayout.roadMetrics(layout)
         val roadSurfaceHalfWidth = metrics.roadWidth / 2f + metrics.curbWidth
         val greenLaneDepth = RoadEnvironmentLayout.roadCenterlineOffset(layout) - roadSurfaceHalfWidth
+        val centerDistance = greenLaneDepth / 2f
         val crossingWidth = roadSurfaceHalfWidth * 2f
         val boardBounds = DecorationBounds(layout.boardLeft, layout.boardBottom, layout.boardRight, layout.boardTop)
         markings.forEach { crossing ->
@@ -610,24 +611,41 @@ class PedestrianAndTrafficTest {
             assertEquals(crossingWidth, crossing.roadWidth, 0.01f)
             assertEquals(greenLaneDepth, crossing.stripeScale, 0.01f)
             val expectedCenter = when (crossing.exit.side) {
-                ExitSide.LEFT -> layout.boardLeft - greenLaneDepth / 2f to
+                ExitSide.LEFT -> layout.boardLeft - centerDistance to
                     layout.boardTop - (crossing.exit.position + 0.5f) * layout.cellSize
-                ExitSide.RIGHT -> layout.boardRight + greenLaneDepth / 2f to
+                ExitSide.RIGHT -> layout.boardRight + centerDistance to
                     layout.boardTop - (crossing.exit.position + 0.5f) * layout.cellSize
                 ExitSide.TOP -> layout.boardLeft + (crossing.exit.position + 0.5f) * layout.cellSize to
-                    layout.boardTop + greenLaneDepth / 2f
+                    layout.boardTop + centerDistance
                 ExitSide.BOTTOM -> layout.boardLeft + (crossing.exit.position + 0.5f) * layout.cellSize to
-                    layout.boardBottom - greenLaneDepth / 2f
+                    layout.boardBottom - centerDistance
             }
             assertEquals(expectedCenter.first, crossing.centerX, 0.01f)
             assertEquals(expectedCenter.second, crossing.centerY, 0.01f)
             val zebraBounds = RoadSurfaceGeometry.crossingBounds(crossing)
             assertTrue(crossing.centerX in zebraBounds.left..zebraBounds.right)
             assertTrue(crossing.centerY in zebraBounds.bottom..zebraBounds.top)
-            assertTrue(!zebraBounds.intersects(boardBounds), "The ${crossing.exit.side} crossing must not enter parking.")
+            val halfExtent = RoadSurfaceGeometry.crossingHalfExtent(
+                crossing.roadWidth,
+                crossing.stripeScale
+            )
+            val distanceFromBoard = when (crossing.exit.side) {
+                ExitSide.LEFT -> layout.boardLeft - crossing.centerX
+                ExitSide.RIGHT -> crossing.centerX - layout.boardRight
+                ExitSide.TOP -> crossing.centerY - layout.boardTop
+                ExitSide.BOTTOM -> layout.boardBottom - crossing.centerY
+            }
+            assertTrue(distanceFromBoard - halfExtent in -0.01f..greenLaneDepth * 0.02f)
+            assertTrue(
+                greenLaneDepth - (distanceFromBoard + halfExtent) <= greenLaneDepth * 0.02f
+            )
+            assertTrue(
+                !zebraBounds.intersects(boardBounds),
+                "The ${crossing.exit.side} crossing must meet the parking opening without entering the grid."
+            )
             assertTrue(
                 RoadEnvironmentLayout.perimeterRoadSurfaceBounds(layout).none(zebraBounds::intersects),
-                "The ${crossing.exit.side} crossing must stay in the green lane, off the perimeter road."
+                "The ${crossing.exit.side} crossing must meet the road edge without crossing into the lane."
             )
         }
         assertEquals(ExitSide.entries.size, routes.size)
