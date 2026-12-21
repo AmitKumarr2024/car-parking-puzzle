@@ -15,12 +15,17 @@ import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.UUID
 import com.traffic.escape.compat.audio.AudioCue
 import com.traffic.escape.compat.audio.GameAudioManager
 import com.traffic.escape.compat.audio.MusicTrack
 import com.traffic.escape.compat.dev.DeveloperScreenUiConfig
 import com.traffic.escape.compat.dev.DeveloperUiConfigContext
-import com.traffic.escape.compat.data.LevelProgressRepository
+import com.traffic.escape.compat.data.BoosterInventoryRepository
+import com.traffic.escape.compat.data.BoosterType
+import com.traffic.escape.compat.data.CoinPurchase
+import com.traffic.escape.compat.data.CoinSpendResult
+import com.traffic.escape.compat.data.CoinWalletRepository
 import com.traffic.escape.compat.engine.ClearanceTimer
 import com.traffic.escape.compat.engine.LevelVictoryTrigger
 import com.traffic.escape.compat.engine.MoveCounter
@@ -29,6 +34,7 @@ import com.traffic.escape.compat.engine.PuzzleEngine
 import com.traffic.escape.compat.engine.TapExitController
 import com.traffic.escape.compat.engine.TapExitResult
 import com.traffic.escape.compat.engine.VehicleMovementController
+import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardState
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
@@ -37,8 +43,9 @@ import com.traffic.escape.compat.settings.UiSettingsRepository
 import com.traffic.escape.compat.model.Move
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.Vehicle
-import com.traffic.escape.compat.solver.BfsSolver
-import com.traffic.escape.compat.solver.SolverResult
+import com.traffic.escape.compat.solver.HintPlan
+import com.traffic.escape.compat.solver.HintPlanner
+import com.traffic.escape.compat.solver.HintUnavailableReason
 import com.traffic.escape.compat.ui.BoardRenderer
 import com.traffic.escape.compat.ui.CarSpriteCatalog
 import com.traffic.escape.compat.ui.CityDecorationLayout
@@ -51,11 +58,13 @@ import com.traffic.escape.compat.ui.ExitDriveSafety
 import com.traffic.escape.compat.ui.ExitMotion
 import com.traffic.escape.compat.ui.DrivePose
 import com.traffic.escape.compat.ui.GameHud
+import com.traffic.escape.compat.ui.GameHudLayout
 import com.traffic.escape.compat.ui.GameFont
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameControl
 import com.traffic.escape.compat.ui.GameUiLayout
+import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.SCREEN_FADE_DURATION_SECONDS
 import com.traffic.escape.compat.ui.VehicleCollisionShake
 import com.traffic.escape.compat.ui.VehicleSpriteLayout
@@ -73,6 +82,9 @@ import com.traffic.escape.compat.ui.VehicleVisualType
 import com.traffic.escape.compat.ui.VehicleHint
 import com.traffic.escape.compat.ui.VehicleHintDirection
 import com.traffic.escape.compat.ui.screenFadeOverlayAlpha
+import com.traffic.escape.compat.ui.AccessibilityControlRole
+import com.traffic.escape.compat.ui.ScreenAccessibilityControl
+import com.traffic.escape.compat.ui.ScreenAccessibilityRegistry
 
 internal fun needsViewportRefresh(
     viewportWidth: Int,
@@ -80,23 +92,6 @@ internal fun needsViewportRefresh(
     graphicsWidth: Int,
     graphicsHeight: Int
 ): Boolean = viewportWidth != graphicsWidth || viewportHeight != graphicsHeight
-
-internal class BlockedExitFailureCounter(private val attemptLimit: Int = 3) {
-    private var blockedAttempts = 0
-
-    init {
-        require(attemptLimit > 0)
-    }
-
-    fun recordBlockedExit(): Boolean {
-        blockedAttempts++
-        return blockedAttempts >= attemptLimit
-    }
-
-    fun reset() {
-        blockedAttempts = 0
-    }
-}
 
 internal class HintBudget(private val capacity: Int = GameHud.MAX_HINTS_PER_LEVEL) {
     var remaining: Int = capacity
@@ -117,6 +112,35 @@ internal class HintBudget(private val capacity: Int = GameHud.MAX_HINTS_PER_LEVE
     }
 }
 
+internal const val SLOW_MOTION_EFFECT_SCALE = 0.35f
+
+internal fun visualEffectDelta(delta: Float, slowMotionActive: Boolean): Float {
+    require(delta >= 0f && delta.isFinite())
+    return if (slowMotionActive) delta * SLOW_MOTION_EFFECT_SCALE else delta
+}
+
+internal fun clearPathStepMessage(
+    remainingMoves: Int,
+    vehicleId: String,
+    direction: ExitSide,
+    move: Move
+): String {
+    require(remainingMoves > 0)
+    val directionText = when (direction) {
+        ExitSide.LEFT -> "left"
+        ExitSide.RIGHT -> "right"
+        ExitSide.TOP -> "up"
+        ExitSide.BOTTOM -> "down"
+    }
+    val instruction = if (move.escapes) {
+        "move $vehicleId $directionText to the exit"
+    } else {
+        val distance = kotlin.math.abs(move.deltaCells)
+        "move $vehicleId $directionText $distance ${if (distance == 1) "space" else "spaces"}"
+    }
+    return "Clear Path ($remainingMoves moves): $instruction"
+}
+
 class GameScreen(
     private val level: LevelDefinition,
     private val carTextures: Map<String, Texture>,
@@ -125,13 +149,15 @@ class GameScreen(
     private val pedestrianFrames: PedestrianFrameSet,
     private val audioManager: GameAudioManager,
     private val uiTextures: Map<String, Texture>,
-    private val progress: LevelProgressRepository,
+    private val boosterInventory: BoosterInventoryRepository,
+    private val coinWallet: CoinWalletRepository,
     private val optimalMoveCount: Int,
     private val preparedScenes: List<PreparedCityScene>,
     private val onPauseRequest: () -> Unit,
     private val onVictory: (LevelCompletionStats) -> Unit,
-    private val onFailure: () -> Unit,
-    private val uiSettings: UiSettingsRepository
+    private val uiSettings: UiSettingsRepository,
+    private var dailyRunId: String = UUID.randomUUID().toString(),
+    private val onVehicleExited: (String) -> Unit = {}
 ) : ScreenAdapter() {
     private val engine = PuzzleEngine(level)
     private val moveCounter = MoveCounter()
@@ -139,7 +165,6 @@ class GameScreen(
     private val vehicleMovementController = VehicleMovementController(engine)
     private val victoryTrigger = LevelVictoryTrigger()
     private val clearanceTimer = ClearanceTimer()
-    private val blockedExitFailureCounter = BlockedExitFailureCounter()
     private val hintBudget = HintBudget()
     private var nextCollisionAttemptId = 0L
     private var lastCollisionFeedbackAttemptId: Long? = null
@@ -168,6 +193,7 @@ class GameScreen(
         vehicle.id to RenderPosition(0f, 0f)
     }.toMutableMap()
     private val hiddenVehicleIds = mutableSetOf<String>()
+    private val notifiedVehicleExitIds = mutableSetOf<String>()
     private val exitDrives = linkedMapOf<String, ActiveExit>()
     private val activeExitRenderOrder = mutableListOf<ActiveExit>()
     private val activeExitSafetyDrives = mutableListOf<ActiveExitDrive>()
@@ -186,7 +212,11 @@ class GameScreen(
     private var hintText: String? = null
     private var vehicleHint: VehicleHint? = null
     private var hintTimer = 0f
+    private var clearPathActive = false
+    private var clearPathDirty = false
+    private var slowMotionRemaining = 0f
     private var victoryNotificationPending = false
+    private var experiencedObstructionOrRollback = false
     private var screenFadeElapsed = 0f
     private val transitionShade = Color(0f, 0f, 0f, 1f)
     private var pressedControl: GameControl? = null
@@ -332,6 +362,8 @@ class GameScreen(
             hint = vehicleHint,
             selectedVehicleId = vehicleMovementController.activeVehicleId
         )
+        effectsRenderer.decorativeEffectsEnabled =
+            uiSettings.settings.particleEffectsEnabled && !uiSettings.isReducedMotionEnabled()
         effectsRenderer.draw(
             layout = layout,
             driveMotions = activeExitMotions
@@ -351,8 +383,10 @@ class GameScreen(
         pedestrianRenderer.drawDialogue()
         batch.projectionMatrix = uiViewport.camera.combined
         shapes.projectionMatrix = uiViewport.camera.combined
+        val reducedMotion = uiSettings.isReducedMotionEnabled()
+        hud.setDecorativeMotionEnabled(!reducedMotion)
         hud.draw(
-            level.title,
+            level.id,
             moveCounter.moves,
             layout,
             controls,
@@ -369,8 +403,14 @@ class GameScreen(
             hud.drawWinOverlay(completionStats(), layout, uiLayout)
             effectsRenderer.drawVictoryCelebration(uiLayout)
         }
+        publishGameplayAccessibility()
         screenFadeElapsed = (screenFadeElapsed + dt).coerceAtMost(SCREEN_FADE_DURATION_SECONDS)
-        val fadeAlpha = screenFadeOverlayAlpha(screenFadeElapsed)
+        val fadeAlpha = if (reducedMotion) {
+            0f
+        } else {
+            screenFadeOverlayAlpha(screenFadeElapsed)
+        }
+
         if (fadeAlpha > 0f) {
             transitionShade.a = fadeAlpha
             shapes.begin(ShapeRenderer.ShapeType.Filled)
@@ -382,6 +422,62 @@ class GameScreen(
             victoryNotificationPending = false
             onVictory(completionStats())
         }
+    }
+
+    private fun publishGameplayAccessibility() {
+        val controlsForHud = GameHudLayout.create(layout, controls)
+        val accessibleControls = mutableListOf<ScreenAccessibilityControl>()
+        if (winVisible) {
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Level complete. ${engine.clearedVehicleCount(state)} of ${engine.vehicles.size} cars cleared.",
+                bounds = UiBounds(layout.boardLeft, layout.boardBottom, layout.boardWidth, layout.boardHeight),
+                role = AccessibilityControlRole.TEXT
+            )
+        } else {
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Pause game",
+                bounds = controlsForHud.pauseButton
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Restart level",
+                bounds = controlsForHud.restartButton
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Undo last move",
+                bounds = controlsForHud.undoButton,
+                enabled = canUndoLastMove()
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Request hint, ${hintBudget.remaining} remaining",
+                bounds = controlsForHud.hintButton,
+                enabled = hintBudget.remaining > 0
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Level ${com.traffic.escape.compat.ui.formatLevelNumber(level.id)}. " +
+                    "${moveCounter.moves} moves. ${engine.clearedVehicleCount(state)} of " +
+                    "${engine.vehicles.size} vehicles cleared.",
+                bounds = controlsForHud.statusPanel,
+                role = AccessibilityControlRole.TEXT
+            )
+            accessibleControls += ScreenAccessibilityControl(
+                label = "Puzzle board. Tap a vehicle, then drag it along its lane to clear the exit.",
+                bounds = UiBounds(layout.boardLeft, layout.boardBottom, layout.boardWidth, layout.boardHeight),
+                role = AccessibilityControlRole.TEXT
+            )
+            hintText?.let { message ->
+                val hintBounds = com.traffic.escape.compat.ui.hintMessageBounds(layout)
+                accessibleControls += ScreenAccessibilityControl(
+                    label = "Hint: $message",
+                    bounds = hintBounds,
+                    role = AccessibilityControlRole.TEXT
+                )
+            }
+        }
+        ScreenAccessibilityRegistry.publish(
+            accessibleControls,
+            uiViewport.worldWidth,
+            uiViewport.worldHeight
+        )
     }
 
     private fun drawGameplayBackground() {
@@ -415,6 +511,7 @@ class GameScreen(
     override fun dispose() {
         gameInput?.cancelGesture()
         vehicleMovementController.reset()
+        exitDrives.keys.toList().forEach(audioManager::stopVehicleDrivingSound)
         hintGeneration++
         hintExecutor.shutdownNow()
         if (::font.isInitialized) font.dispose()
@@ -425,6 +522,7 @@ class GameScreen(
     }
 
     private fun updateAnimation(delta: Float) {
+        val stateBeforeUpdate = state
         collisionShake.advance(delta)
         elasticObstacleResponse.advance(delta)
         if (!screenPaused) {
@@ -445,7 +543,9 @@ class GameScreen(
             val active = activeExitRenderOrder[activeIndex]
             val vehicleId = active.vehicleId
             if (active.sequence.hasReturnedToParking) {
+                experiencedObstructionOrRollback = true
                 state = tapExitController.cancelExit(state, vehicleId)
+                moveCounter.restore((moveCounter.moves - 1).coerceAtLeast(0))
                 effectsRenderer.clearExitVehicle(vehicleId)
                 collisionShake.clearVehicle(vehicleId)
                 removeActiveExit(active)
@@ -476,7 +576,10 @@ class GameScreen(
                 collisionShake.clearVehicle(vehicleId)
                 state = tapExitController.completeExit(state, vehicleId)
                 undoHistory.clear()
-                progress.addCoins(COINS_PER_CLEARED_CAR)
+                if (notifiedVehicleExitIds.add(vehicleId)) {
+                    audioManager.play(AudioCue.VEHICLE_EXIT)
+                    onVehicleExited("$dailyRunId-exit-$vehicleId")
+                }
                 removeActiveExit(active)
                 continue
             }
@@ -488,13 +591,22 @@ class GameScreen(
                 hasActiveDepartures = activeExitRenderOrder.isNotEmpty()
             )
         ) {
-            audioManager.play(AudioCue.LEVEL_COMPLETE)
+            clearPathActive = false
+            clearPathDirty = false
+            vehicleHint = null
+            hintText = null
+            hintTimer = 0f
+            audioManager.play(AudioCue.VICTORY)
             audioManager.playMusic(MusicTrack.VICTORY)
             victoryNotificationPending = true
         }
-        effectsRenderer.update(delta, activeExitMotions, winVisible)
+        val effectDelta = visualEffectDelta(delta, slowMotionRemaining > 0f)
+        effectsRenderer.update(effectDelta, activeExitMotions, winVisible)
+        slowMotionRemaining = (slowMotionRemaining - delta).coerceAtLeast(0f)
+        if (state != stateBeforeUpdate && clearPathActive) clearPathDirty = true
+        refreshClearPathIfReady()
         hintTimer = (hintTimer - delta).coerceAtLeast(0f)
-        if (hintTimer == 0f) {
+        if (hintTimer == 0f && !clearPathActive) {
             hintText = null
             vehicleHint = null
         }
@@ -514,7 +626,8 @@ class GameScreen(
     private fun completionStats() = LevelCompletionStats(
         moves = moveCounter.moves,
         elapsedTimeMillis = clearanceTimer.elapsedMillis(),
-        carsCleared = engine.clearedVehicleCount(state)
+        carsCleared = engine.clearedVehicleCount(state),
+        withoutObstructionOrRollback = !experiencedObstructionOrRollback
     )
 
     private fun renderedPositions(): Map<String, RenderPosition> {
@@ -543,14 +656,17 @@ class GameScreen(
     }
 
     private fun resetLevel() {
+        dailyRunId = UUID.randomUUID().toString()
+        notifiedVehicleExitIds.clear()
+        experiencedObstructionOrRollback = false
         hintGeneration++
         hintSearchState = null
         hintBudget.refill()
+        exitDrives.keys.toList().forEach(audioManager::stopVehicleDrivingSound)
         state = engine.initialState
         undoHistory.clear()
         vehicleMovementController.reset()
         moveCounter.reset()
-        blockedExitFailureCounter.reset()
         nextCollisionAttemptId = 0L
         lastCollisionFeedbackAttemptId = null
         clearanceTimer.reset()
@@ -567,6 +683,9 @@ class GameScreen(
         hintText = null
         vehicleHint = null
         hintTimer = 0f
+        clearPathActive = false
+        clearPathDirty = false
+        slowMotionRemaining = 0f
         effectsRenderer.reset()
     }
 
@@ -575,6 +694,12 @@ class GameScreen(
     }
 
     private fun requestHint() {
+        if (winVisible || engine.isLevelComplete(state)) {
+            hintText = "Level already cleared"
+            vehicleHint = null
+            hintTimer = HINT_DISPLAY_SECONDS
+            return
+        }
         if (exitDrives.isNotEmpty() || vehicleMovementController.activeVehicleId != null) {
             hintText = "Wait for cars to stop"
             vehicleHint = null
@@ -587,8 +712,57 @@ class GameScreen(
             hintTimer = HINT_DISPLAY_SECONDS
             return
         }
-        if (!hintBudget.consume()) {
-            hintText = "No hints remaining"
+        clearPathActive = false
+        clearPathDirty = false
+        requestHintPlan(HintPurpose.SINGLE_HINT)
+    }
+
+    fun activateClearPathBooster() {
+        if (winVisible || engine.isLevelComplete(state)) {
+            hintText = "Level already cleared"
+            vehicleHint = null
+            hintTimer = HINT_DISPLAY_SECONDS
+            return
+        }
+        if (exitDrives.isNotEmpty() || vehicleMovementController.activeVehicleId != null) {
+            hintText = "Wait for cars to stop"
+            vehicleHint = null
+            hintTimer = HINT_DISPLAY_SECONDS
+            return
+        }
+        if (clearPathActive) {
+            clearPathDirty = true
+            refreshClearPathIfReady()
+            return
+        }
+        requestHintPlan(HintPurpose.CLEAR_PATH)
+    }
+
+    fun activateSlowMotionBooster() {
+        if (slowMotionRemaining > 0f) {
+            hintText = "Slow Motion is already active"
+            hintTimer = HINT_DISPLAY_SECONDS
+            return
+        }
+        if (!boosterInventory.consume(BoosterType.SLOW_MOTION)) {
+            when (coinWallet.spend(CoinPurchase.SLOW_MOTION, UUID.randomUUID().toString())) {
+                CoinSpendResult.SPENT, CoinSpendResult.ALREADY_PROCESSED -> Unit
+                CoinSpendResult.INSUFFICIENT_FUNDS -> {
+                    hintText = "Need ${coinWallet.cost(CoinPurchase.SLOW_MOTION)} coins for Slow Motion"
+                    hintTimer = HINT_DISPLAY_SECONDS
+                    return
+                }
+            }
+        }
+        slowMotionRemaining = SLOW_MOTION_DURATION_SECONDS
+        audioManager.play(AudioCue.BOOSTER_ACTIVATION)
+        hintText = "Visual effects slowed for 8 seconds"
+        hintTimer = HINT_DISPLAY_SECONDS
+    }
+
+    private fun requestHintPlan(purpose: HintPurpose) {
+        if (hintSearchState == state) {
+            hintText = "Finding hint..."
             vehicleHint = null
             hintTimer = HINT_DISPLAY_SECONDS
             return
@@ -597,48 +771,96 @@ class GameScreen(
         val requestedState = state
         hintSearchState = requestedState
         vehicleHint = null
-        hintText = "Finding hint..."
+        hintText = if (purpose == HintPurpose.CLEAR_PATH) "Finding clear path..." else "Finding hint..."
         hintTimer = HINT_DISPLAY_SECONDS
         hintExecutor.execute {
-            val result = BfsSolver().solve(level, requestedState)
+            val result = HintPlanner().plan(level, requestedState)
             Gdx.app.postRunnable {
                 if (generation != hintGeneration) return@postRunnable
                 if (hintSearchState == requestedState) hintSearchState = null
-                if (screenPaused || winVisible || requestedState != state) return@postRunnable
-                hintText = when (result) {
-                    is SolverResult.Solved -> {
-                        val move = result.solution.firstOrNull()
-                        if (move == null) {
-                            "Level already cleared"
-                        } else {
-                            val vehicle = engine.vehicles.first { it.id == move.vehicleId }
-                            val direction = if (move.escapes) {
-                                engine.exitForMove(requestedState, move)?.side
-                                    ?: VehicleHintDirection.forMove(vehicle.orientation, move.deltaCells)
-                            } else {
-                                VehicleHintDirection.forMove(vehicle.orientation, move.deltaCells)
-                            }
-                            vehicleHint = VehicleHint(move.vehicleId, direction)
-                            val directionText = when (direction) {
-                                ExitSide.LEFT -> "left"
-                                ExitSide.RIGHT -> "right"
-                                ExitSide.TOP -> "up"
-                                ExitSide.BOTTOM -> "down"
-                            }
-                            if (move.escapes) {
-                                "Move ${move.vehicleId} $directionText to the exit"
-                            } else {
-                                "Move ${move.vehicleId} $directionText ${kotlin.math.abs(move.deltaCells)} spaces"
-                            }
-                        }
-                    }
-                    is SolverResult.Unsolvable -> "No solution found"
-                    is SolverResult.SearchLimitExceeded -> "Hint search limit reached"
-                    is SolverResult.InvalidLevel -> "Hint unavailable"
+                if (screenPaused || winVisible || requestedState != state) {
+                    if (clearPathActive) clearPathDirty = true
+                    return@postRunnable
                 }
                 hintTimer = HINT_DISPLAY_SECONDS
+                when (result) {
+                    is HintPlan.Suggested -> {
+                        val activatingClearPath = purpose == HintPurpose.CLEAR_PATH && !clearPathActive
+                        if (purpose == HintPurpose.SINGLE_HINT) {
+                            if (hintBudget.remaining > 0) {
+                                hintBudget.consume()
+                            } else {
+                                when (coinWallet.spend(CoinPurchase.HINT, UUID.randomUUID().toString())) {
+                                    CoinSpendResult.SPENT, CoinSpendResult.ALREADY_PROCESSED -> Unit
+                                    CoinSpendResult.INSUFFICIENT_FUNDS -> {
+                                        hintText = "Need ${coinWallet.cost(CoinPurchase.HINT)} coins for a hint"
+                                        vehicleHint = null
+                                        return@postRunnable
+                                    }
+                                }
+                            }
+                        }
+                        if (activatingClearPath &&
+                            !boosterInventory.consume(BoosterType.CLEAR_PATH)
+                        ) {
+                            when (coinWallet.spend(CoinPurchase.CLEAR_PATH, UUID.randomUUID().toString())) {
+                                CoinSpendResult.SPENT, CoinSpendResult.ALREADY_PROCESSED -> Unit
+                                CoinSpendResult.INSUFFICIENT_FUNDS -> {
+                                    hintText = "Need ${coinWallet.cost(CoinPurchase.CLEAR_PATH)} coins for Clear Path"
+                                    vehicleHint = null
+                                    return@postRunnable
+                                }
+                            }
+                        }
+                        if (purpose == HintPurpose.CLEAR_PATH) {
+                            clearPathActive = true
+                            if (activatingClearPath) audioManager.play(AudioCue.BOOSTER_ACTIVATION)
+                        }
+                        vehicleHint = VehicleHint(result.move.vehicleId, result.direction)
+                        hintText = if (purpose == HintPurpose.CLEAR_PATH) {
+                            clearPathStepMessage(
+                                result.remainingMoves,
+                                result.move.vehicleId,
+                                result.direction,
+                                result.move
+                            )
+                        } else {
+                            clearPathStepMessage(
+                                result.remainingMoves,
+                                result.move.vehicleId,
+                                result.direction,
+                                result.move
+                            ).removePrefix("Clear Path (${result.remainingMoves} moves): ")
+                                .replaceFirstChar(Char::uppercase)
+                        }
+                    }
+                    HintPlan.AlreadySolved -> {
+                        clearPathActive = false
+                        clearPathDirty = false
+                        hintText = "Level already cleared"
+                    }
+                    is HintPlan.Unavailable -> {
+                        if (purpose == HintPurpose.CLEAR_PATH) {
+                            clearPathActive = false
+                            clearPathDirty = false
+                        }
+                        hintText = when (result.reason) {
+                            HintUnavailableReason.UNSOLVABLE -> "No solution found"
+                            HintUnavailableReason.SEARCH_LIMIT -> "Hint search limit reached"
+                            HintUnavailableReason.INVALID_BOARD -> "Hint unavailable"
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private fun refreshClearPathIfReady() {
+        if (!clearPathActive || !clearPathDirty || hintSearchState != null ||
+            exitDrives.isNotEmpty() || vehicleMovementController.activeVehicleId != null || winVisible
+        ) return
+        clearPathDirty = false
+        requestHintPlan(HintPurpose.CLEAR_PATH)
     }
 
     private fun completeVehicleMotion(completion: com.traffic.escape.compat.engine.VehicleMotionCompletion) {
@@ -649,10 +871,14 @@ class GameScreen(
                         applied,
                         state,
                         moveCounter.moves,
-                        exitRequested = completion.exitRequested
+                        exitRequested = completion.exitRequested,
+                        isValidState = engine::isValidState
                     )
                     state = applied.state
-                    if (!completion.exitRequested) moveCounter.record(applied)
+                    if (!completion.exitRequested) {
+                        moveCounter.record(applied)
+                        audioManager.play(AudioCue.VEHICLE_MOVED)
+                    }
                 }
                 is com.traffic.escape.compat.engine.MoveResult.Failure -> {
                     error("Vehicle movement controller generated an illegal move: ${applied.reason}")
@@ -665,13 +891,16 @@ class GameScreen(
     }
 
     private fun canUndoLastMove(): Boolean =
-        undoHistory.canUndo &&
-            exitDrives.isEmpty() &&
-            !winVisible
+        undoIsAllowed(
+            hasValidHistory = undoHistory.peekLast()?.state?.let(engine::isValidState) == true,
+            hasActiveExit = exitDrives.isNotEmpty(),
+            hasActiveMovement = vehicleMovementController.activeVehicleId != null,
+            levelComplete = winVisible
+        )
 
     private fun undoLastMove() {
         if (!canUndoLastMove()) return
-        val previous = checkNotNull(undoHistory.takeLast())
+        val previous = undoHistory.takeLast(engine::isValidState) ?: return
         hintGeneration++
         hintSearchState = null
         state = previous.state
@@ -720,19 +949,16 @@ class GameScreen(
                     ),
                     cellSize = layout.cellSize
                 )
+                audioManager.startVehicleDrivingSound(vehicleId)
                 exitDrives[vehicleId] = active
                 activeExitRenderOrder += active
                 activeExitSafetyDrives += active.safetyDrive
                 activeExitMotions += active.motion
-                audioManager.play(AudioCue.TARGET_EXIT)
             }
             is TapExitResult.Blocked -> {
+                experiencedObstructionOrRollback = true
                 collisionShake.start(vehicleId)
                 audioManager.play(AudioCue.INVALID_MOVE)
-                if (blockedExitFailureCounter.recordBlockedExit()) {
-                    onFailure()
-                    return
-                }
                 hintText = "Blocked by another vehicle"
                 vehicleHint = null
                 hintTimer = COLLISION_FEEDBACK_SECONDS
@@ -748,6 +974,7 @@ class GameScreen(
         impact: com.traffic.escape.compat.engine.VehicleMotionImpact,
         attemptId: Long
     ) {
+        experiencedObstructionOrRollback = true
         if (lastCollisionFeedbackAttemptId == attemptId) return
         lastCollisionFeedbackAttemptId = attemptId
         collisionShake.startImpact(
@@ -756,7 +983,7 @@ class GameScreen(
             impact.normalX,
             impact.normalY
         )
-        hintText = "Path blocked"
+        hintText = "Blocked by another vehicle"
         vehicleHint = null
         hintTimer = COLLISION_FEEDBACK_SECONDS
         impact.curbId?.let { curbSide ->
@@ -772,7 +999,7 @@ class GameScreen(
                 elasticObstacleResponse.start(segmentId, impact.normalX, impact.normalY)
             }
         }
-        audioManager.play(AudioCue.INVALID_MOVE)
+        audioManager.play(AudioCue.VEHICLE_BUMP)
     }
 
     private fun maximumVehicleSpeed(vehicle: Vehicle): Float =
@@ -975,6 +1202,7 @@ class GameScreen(
     }
 
     private fun removeActiveExit(active: ActiveExit) {
+        audioManager.stopVehicleDrivingSound(active.vehicleId)
         exitDrives.remove(active.vehicleId)
         activeExitRenderOrder.remove(active)
         activeExitSafetyDrives.remove(active.safetyDrive)
@@ -1011,9 +1239,14 @@ class GameScreen(
         const val GAMEPLAY_BACKGROUND_PATH = "ui/hud/gameplay-background.png"
         const val PARKING_BOARD_VERTICAL_SHIFT_RATIO = 0.025f
         const val DRIVE_SPEED_CELLS_PER_SECOND = 6f
-        const val COINS_PER_CLEARED_CAR = 10
         const val HINT_DISPLAY_SECONDS = 5f
-        const val COLLISION_FEEDBACK_SECONDS = 1.6f
+        const val COLLISION_FEEDBACK_SECONDS = 2.2f
         const val DRAG_START_THRESHOLD_CELLS = 0.08f
+        const val SLOW_MOTION_DURATION_SECONDS = 8f
+    }
+
+    private enum class HintPurpose {
+        SINGLE_HINT,
+        CLEAR_PATH
     }
 }

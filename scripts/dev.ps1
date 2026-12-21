@@ -115,6 +115,8 @@ function Start-WorkflowService {
             OutputQueue = $queue
             OutputReader = $outputReader
             StopFile = $StopFile
+            Ready = $false
+            LastOutput = $null
             Stopped = $false
         }
     } catch {
@@ -130,51 +132,6 @@ function Start-WorkflowService {
         $process.Dispose()
         throw
     }
-}
-
-function Receive-WorkflowServiceOutput {
-    param([Parameter(Mandatory = $true)][object]$Service)
-
-    $line = $null
-    while ($Service.OutputQueue.TryDequeue([ref]$line)) {
-        Write-Host $line
-        $line = $null
-    }
-}
-
-function Test-LogcatMetadataReady {
-    param([Parameter(Mandatory = $true)][string]$MetadataFile)
-
-    if (-not (Test-Path -LiteralPath $MetadataFile -PathType Leaf)) {
-        return $false
-    }
-
-    try {
-        $metadata = Get-Content -LiteralPath $MetadataFile -Raw | ConvertFrom-Json
-        $processId = [int]$metadata.ProcessId
-        $startTimeTicks = ConvertTo-WorkflowStartTimeUtcTicks -Metadata $metadata
-        $serialFromMetadata = [string]$metadata.Serial
-        $arguments = [string]$metadata.Arguments
-        $executablePath = [string]$metadata.ExecutablePath
-        if ($processId -le 0 -or $startTimeTicks -le 0 -or
-            [string]::IsNullOrWhiteSpace($serialFromMetadata) -or
-            [string]::IsNullOrWhiteSpace($executablePath) -or
-            $arguments -ne "-s $serialFromMetadata logcat -v threadtime") {
-            throw 'Logcat ownership metadata is missing valid process identity fields.'
-        }
-        $identity = Get-WorkflowProcessIdentity -ProcessId $processId `
-            -ExpectedStartTimeUtcTicks $startTimeTicks -ExpectedExecutablePath $executablePath
-        if ($identity.Status -ne 'Match') {
-            throw "Logcat process identity is not valid (status: $($identity.Status))."
-        }
-        if ($deviceSerial -and $serialFromMetadata -ne $deviceSerial) {
-            throw 'Logcat started for a different Android device.'
-        }
-    } catch {
-        throw "Could not verify Logcat readiness: $($_.Exception.Message)"
-    }
-
-    return $true
 }
 
 function Stop-WorkflowOwnedLogcat {
@@ -406,37 +363,6 @@ function Clear-StaleWorkflowStopMarkers {
     }
 }
 
-function Test-AssetSyncMetadataReady {
-    param([Parameter(Mandatory = $true)][string]$ReadyFile)
-
-    if (-not (Test-Path -LiteralPath $ReadyFile -PathType Leaf)) {
-        return $false
-    }
-
-    try {
-        $metadata = Get-Content -LiteralPath $ReadyFile -Raw | ConvertFrom-Json
-        $processId = [int]$metadata.ProcessId
-        $startTimeTicks = ConvertTo-WorkflowStartTimeUtcTicks -Metadata $metadata
-        $executablePath = [string]$metadata.ExecutablePath
-        $stopFile = [string]$metadata.StopFile
-        if ($processId -ne $syncService.Process.Id -or
-            [Math]::Abs($startTimeTicks - $syncService.ProcessStartTimeUtcTicks) -gt [TimeSpan]::TicksPerSecond -or
-            $executablePath -ine $syncService.ProcessPath -or
-            $stopFile -ine $syncService.StopFile) {
-            throw 'Asset-sync ownership metadata does not match the started service.'
-        }
-        $identity = Get-WorkflowProcessIdentity -ProcessId $processId `
-            -ExpectedStartTimeUtcTicks $startTimeTicks -ExpectedExecutablePath $executablePath
-        if ($identity.Status -ne 'Match') {
-            throw "Asset-sync process identity is not valid (status: $($identity.Status))."
-        }
-    } catch {
-        throw "Could not verify asset-sync readiness: $($_.Exception.Message)"
-    }
-
-    return $true
-}
-
 function Stop-WorkflowService {
     param([Parameter(Mandatory = $true)][object]$Service)
 
@@ -538,8 +464,7 @@ try {
     $services.Add($syncService)
 
     $startupTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    while (-not ((Test-Path -LiteralPath $logcatProcessIdFile -PathType Leaf) -and
-            (Test-Path -LiteralPath $assetSyncReadyFile -PathType Leaf))) {
+    while ($true) {
         if ($shutdownSignal.IsSet) {
             throw 'Shutdown requested while development services were starting.'
         }
@@ -551,16 +476,37 @@ try {
                 throw "$($service.Name) exited during startup with code $($service.Process.ExitCode)."
             }
         }
-        if ($startupTimer.Elapsed.TotalSeconds -ge 30) {
-            throw 'Timed out waiting for Logcat and asset synchronization to become ready.'
+        $readinessDecision = Get-WorkflowStartupReadinessDecision `
+            -LogcatService $logcatService `
+            -AssetSyncService $syncService `
+            -AssetSyncReadyFile $assetSyncReadyFile `
+            -ElapsedSeconds $startupTimer.Elapsed.TotalSeconds
+        if ($readinessDecision -eq 'Ready') {
+            break
+        }
+        if ($readinessDecision -eq 'TimedOut') {
+            $logcatStatus = if ($logcatService.Ready) {
+                'reported a verified live stream'
+            } else {
+                "has not reported LOGCAT_READY (last output: $($logcatService.LastOutput))"
+            }
+            $assetStatus = if (Test-Path -LiteralPath $assetSyncReadyFile -PathType Leaf) {
+                'published its readiness metadata'
+            } else {
+                "has not published readiness metadata (last output: $($syncService.LastOutput))"
+            }
+            throw "Timed out waiting for Logcat and asset synchronization to become ready. Logcat $logcatStatus; asset sync $assetStatus."
         }
         Start-Sleep -Milliseconds 200
     }
     $startupTimer.Stop()
-    if (-not (Test-LogcatMetadataReady -MetadataFile $logcatProcessIdFile)) {
-        throw 'Logcat did not publish valid process ownership metadata.'
+    $logcatServiceIdentity = Get-WorkflowProcessIdentity -ProcessId $logcatService.Process.Id `
+        -ExpectedStartTimeUtcTicks $logcatService.ProcessStartTimeUtcTicks `
+        -ExpectedExecutablePath $logcatService.ProcessPath
+    if ($logcatServiceIdentity.Status -ne 'Match') {
+        throw "Logcat supervisor process identity is not valid (status: $($logcatServiceIdentity.Status))."
     }
-    if (-not (Test-AssetSyncMetadataReady -ReadyFile $assetSyncReadyFile)) {
+    if (-not (Test-AssetSyncMetadataReady -ReadyFile $assetSyncReadyFile -SyncService $syncService)) {
         throw 'Asset synchronization did not publish valid process ownership metadata.'
     }
 

@@ -114,7 +114,9 @@ class BoardRenderer(
             )
         }
         batch.end()
-        selectedVehicleId?.let { drawSelectionHighlight(level, layout, positions, it) }
+        selectedVehicleId?.let {
+            drawSelectionHighlight(level, layout, positions, it, level.targetVehicleId)
+        }
         hint?.takeIf { it.vehicleId !in hiddenVehicleIds }?.let { vehicleHint ->
             val vehicle = level.vehicles.firstOrNull { it.id == vehicleHint.vehicleId } ?: return@let
             val position = positions[vehicle.id] ?: return@let
@@ -126,22 +128,28 @@ class BoardRenderer(
         level: LevelDefinition,
         layout: GameLayout,
         positions: Map<String, RenderPosition>,
-        vehicleId: String
+        vehicleId: String,
+        targetVehicleId: String
     ) {
         val vehicle = level.vehicles.firstOrNull { it.id == vehicleId } ?: return
         val position = positions[vehicleId] ?: return
         val horizontal = vehicle.orientation == Orientation.HORIZONTAL
         val cell = layout.cellSize
-        val left = layout.boardLeft + position.column * cell
-        val top = layout.boardTop - position.row * cell
-        val width = (if (horizontal) vehicle.length else 1) * cell
-        val height = (if (horizontal) 1 else vehicle.length) * cell
-        val inset = cell * SELECTION_HIGHLIGHT_INSET_RATIO
+        val footprintWidth = (if (horizontal) vehicle.length else 1) * cell
+        val footprintHeight = (if (horizontal) 1 else vehicle.length) * cell
+        val centerX = layout.boardLeft + position.column * cell + footprintWidth / 2f
+        val centerY = layout.boardTop - position.row * cell - footprintHeight / 2f
+        val spriteFit = VehicleSpriteLayout.visibleFitForVehicle(vehicle, targetVehicleId, cell)
 
         shapes.projectionMatrix = projection
         shapes.begin(ShapeRenderer.ShapeType.Line)
         shapes.color = selectionHighlightColor
-        shapes.rect(left + inset, top - height + inset, width - inset * 2f, height - inset * 2f)
+        shapes.rect(
+            centerX - spriteFit.width / 2f,
+            centerY - spriteFit.height / 2f,
+            spriteFit.width,
+            spriteFit.height
+        )
         shapes.end()
     }
 
@@ -253,7 +261,23 @@ class BoardRenderer(
         val width = (if (horizontal) vehicle.length else 1) * cell
         val height = (if (horizontal) 1 else vehicle.length) * cell
         val bottom = top - height
-        drawHintFrame(left, bottom, width, height, cell)
+        val frameWidth = if (horizontal) {
+            minOf(width * HINT_FRAME_LONG_AXIS_RATIO, cell * HINT_FRAME_MAX_LENGTH_CELLS)
+        } else {
+            cell * HINT_FRAME_SHORT_AXIS_RATIO
+        }
+        val frameHeight = if (horizontal) {
+            cell * HINT_FRAME_SHORT_AXIS_RATIO
+        } else {
+            minOf(height * HINT_FRAME_LONG_AXIS_RATIO, cell * HINT_FRAME_MAX_LENGTH_CELLS)
+        }
+        drawHintFrame(
+            left + (width - frameWidth) / 2f,
+            bottom + (height - frameHeight) / 2f,
+            frameWidth,
+            frameHeight,
+            cell
+        )
         val (dx, dy) = when (direction) {
             ExitSide.LEFT -> -1f to 0f
             ExitSide.RIGHT -> 1f to 0f
@@ -525,7 +549,6 @@ class BoardRenderer(
     var projection: com.badlogic.gdx.math.Matrix4 = com.badlogic.gdx.math.Matrix4()
 
     private companion object {
-        const val SELECTION_HIGHLIGHT_INSET_RATIO = 0.04f
         const val CURB_THICKNESS_RATIO = 0.12f
         const val CURB_END_RADIUS_RATIO = 0.45f
         const val CURB_MARKING_THICKNESS_RATIO = 0.018f
@@ -545,6 +568,9 @@ class BoardRenderer(
         const val HINT_ARROW_OUTLINE_SHAFT_WIDTH = 0.25f
         const val HINT_ARROW_OUTLINE_HEAD_LENGTH = 0.31f
         const val HINT_ARROW_OUTLINE_HEAD_WIDTH = 0.56f
+        const val HINT_FRAME_LONG_AXIS_RATIO = 0.35f
+        const val HINT_FRAME_SHORT_AXIS_RATIO = 0.28f
+        const val HINT_FRAME_MAX_LENGTH_CELLS = 1.1f
         const val HINT_FRAME_OUTER_INSET = 0.15f
         const val HINT_FRAME_OUTER_THICKNESS = 0.1f
         const val HINT_FRAME_INNER_INSET = 0.05f

@@ -2,13 +2,16 @@ package com.traffic.escape.compat.screens
 
 enum class ScreenRoute {
     HOME,
+    DAILY_CHALLENGES,
+    LIVE_EVENTS,
+    AWARDS,
     LEVELS,
     TUTORIAL,
     ABOUT,
     GAMEPLAY,
     PAUSE,
     VICTORY,
-    FAILED,
+    PACK_UNLOCK,
     SETTINGS,
     LOADING
 }

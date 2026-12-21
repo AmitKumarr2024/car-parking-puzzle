@@ -94,6 +94,14 @@ data class PedestrianRoute(
         }
 }
 
+enum class PedestrianMovementState {
+        WALKING,
+        APPROACHING_CROSSING,
+        WAITING_FOR_VEHICLE,
+        CROSSING,
+        RESUMING_WALK
+}
+
 class PedestrianWalker(
     val route: PedestrianRoute,
     initialCharacterIndex: Int,
@@ -112,6 +120,8 @@ class PedestrianWalker(
     private var positionY = 0f
 
     var characterIndex: Int = Math.floorMod(initialCharacterIndex, PedestrianAssetCatalog.characterIds.size)
+        private set
+    var movementState: PedestrianMovementState = PedestrianMovementState.WALKING
         private set
     val animationDirection: PedestrianDirection
         get() = animator.direction
@@ -159,7 +169,7 @@ class PedestrianWalker(
         animator.advanceDistance(travelledDistance, gaitCycleLength)
     }
 
-    internal fun update(delta: Float, blocksPosition: (Float, Float) -> Boolean) {
+    internal fun update(delta: Float, blocksPosition: (Float, Float) -> Boolean): Boolean {
         require(delta >= 0f)
         var remaining = speed * delta
         var travelledDistance = 0f
@@ -177,13 +187,18 @@ class PedestrianWalker(
                 characterIndex = previousCharacter
                 updatePosition()
                 faceTravelDirection()
-                break
+                return true
             }
             travelledDistance += step
             remaining -= step
         }
         faceTravelDirection()
         animator.advanceDistance(travelledDistance, gaitCycleLength)
+        return false
+    }
+
+    internal fun transitionTo(state: PedestrianMovementState) {
+        movementState = state
     }
 
     private fun advanceDistance(amount: Float) {
@@ -263,7 +278,10 @@ data class PedestrianVehicleObstacle(
     val cellSize: Float
 )
 
-class PedestrianSystem(walkers: List<PedestrianWalker>) {
+class PedestrianSystem(
+    walkers: List<PedestrianWalker>,
+    private val crossings: List<PedestrianCrossingMarking> = emptyList()
+) {
     private val walkers = walkers.toTypedArray()
 
     var isPaused: Boolean = false
@@ -276,26 +294,56 @@ class PedestrianSystem(walkers: List<PedestrianWalker>) {
     fun update(delta: Float, vehicleObstacles: List<PedestrianVehicleObstacle> = emptyList()) {
         require(delta >= 0f)
         if (isPaused) return
-        if (vehicleObstacles.isEmpty()) {
-            walkers.forEach { it.update(delta) }
-            return
-        }
         walkers.forEach { walker ->
-            walker.update(delta) { x, y ->
-                val halfWidth = walker.route.spriteWidth / 2f
-                val halfHeight = walker.route.spriteHeight / 2f
-                vehicleObstacles.any { obstacle ->
-                    DriveCollision.overlapsRectangle(
-                        obstacle.pose,
-                        obstacle.vehicle,
-                        obstacle.cellSize,
-                        x - halfWidth,
-                        y - halfHeight,
-                        x + halfWidth,
-                        y + halfHeight
-                    )
+            val wasWaiting = walker.movementState == PedestrianMovementState.WAITING_FOR_VEHICLE
+            val blocked = if (vehicleObstacles.isEmpty()) {
+                walker.update(delta)
+                false
+            } else {
+                walker.update(delta) { x, y ->
+                    val halfWidth = walker.route.spriteWidth / 2f
+                    val halfHeight = walker.route.spriteHeight / 2f
+                    vehicleObstacles.any { obstacle ->
+                        val safetyMargin = obstacle.cellSize * WALKER_STOP_CLEARANCE_CELL_RATIO
+                        DriveCollision.overlapsRectangle(
+                            obstacle.pose,
+                            obstacle.vehicle,
+                            obstacle.cellSize,
+                            x - halfWidth - safetyMargin,
+                            y - halfHeight - safetyMargin,
+                            x + halfWidth + safetyMargin,
+                            y + halfHeight + safetyMargin
+                        )
+                    }
                 }
             }
+            val onCrossing = crossings.any { crossing ->
+                crossing.exit in walker.route.crossingExits &&
+                    crossing.overlapsWalker(
+                    walker.x,
+                    walker.y,
+                    walker.route.spriteWidth,
+                    walker.route.spriteHeight
+                    )
+            }
+            val approachingCrossing = !onCrossing && crossings.any { crossing ->
+                crossing.exit in walker.route.crossingExits &&
+                    crossing.isNearWalker(
+                    walker.x,
+                    walker.y,
+                    walker.route.spriteWidth,
+                    walker.route.spriteHeight
+                    )
+            }
+            walker.transitionTo(
+                when {
+                    blocked -> PedestrianMovementState.WAITING_FOR_VEHICLE
+                    wasWaiting -> PedestrianMovementState.RESUMING_WALK
+                    onCrossing -> PedestrianMovementState.CROSSING
+                    approachingCrossing -> PedestrianMovementState.APPROACHING_CROSSING
+                    else -> PedestrianMovementState.WALKING
+                }
+            )
         }
     }
 
@@ -356,6 +404,7 @@ class PedestrianSystem(walkers: List<PedestrianWalker>) {
     private companion object {
         const val WARNING_MARGIN_CELL_RATIO = 0.55f
         const val BLOCKING_MARGIN_CELL_RATIO = 0.02f
+        const val WALKER_STOP_CLEARANCE_CELL_RATIO = 0.1f
     }
 
     val size: Int
@@ -395,16 +444,33 @@ data class PedestrianCrossingMarking(
             )
         )
     }
+
+    fun isNearWalker(x: Float, y: Float, width: Float, height: Float): Boolean {
+        require(width > 0f && height > 0f)
+        val approachDistance = max(width, height) * 2f
+        return DecorationBounds(
+            bounds.left - approachDistance,
+            bounds.bottom - approachDistance,
+            bounds.right + approachDistance,
+            bounds.top + approachDistance
+        ).intersects(
+            DecorationBounds(
+                x - width / 2f,
+                y - height / 2f,
+                x + width / 2f,
+                y + height / 2f
+            )
+        )
+    }
 }
 
 object PedestrianLayout {
     private const val ROUTE_CLEARANCE = 0.05f
 
-    private data class CrossingWalkEndpoints(
-        val exit: Exit,
-        val inner: Pair<Float, Float>,
-        val outer: Pair<Float, Float>
-    )
+    internal fun activeRoutes(level: LevelDefinition, routes: List<PedestrianRoute>): List<PedestrianRoute> {
+        val populationLimit = level.pedestrianNavigation?.populationLimit ?: routes.size
+        return routes.take(populationLimit)
+    }
 
     fun crossingMarkings(
         level: LevelDefinition,
@@ -505,59 +571,48 @@ object PedestrianLayout {
                 }
             if (sideCrossings.isEmpty()) return@mapNotNull null
 
-            val walksHorizontally = side == ExitSide.LEFT || side == ExitSide.RIGHT
-            val spriteHalfExtent = if (walksHorizontally) spriteWidth / 2f else spriteHeight / 2f
-            val innerDistance = spriteHalfExtent + layout.cellSize * ROUTE_CLEARANCE
-            val greenLaneDepth = sideCrossings.first().stripeScale
-            val outerDistance = greenLaneDepth - spriteHalfExtent - layout.cellSize * ROUTE_CLEARANCE
-            if (outerDistance <= innerDistance) return@mapNotNull null
-            val endpoints = sideCrossings.map { crossing ->
-                val outwardX = when (side) {
-                    ExitSide.LEFT -> -1f
-                    ExitSide.RIGHT -> 1f
-                    ExitSide.TOP, ExitSide.BOTTOM -> 0f
-                }
-                val outwardY = when (side) {
-                    ExitSide.TOP -> 1f
-                    ExitSide.BOTTOM -> -1f
-                    ExitSide.LEFT, ExitSide.RIGHT -> 0f
-                }
-                val boardEdgeX = when (side) {
-                    ExitSide.LEFT -> layout.boardLeft
-                    ExitSide.RIGHT -> layout.boardRight
-                    ExitSide.TOP, ExitSide.BOTTOM -> crossing.centerX
-                }
-                val boardEdgeY = when (side) {
-                    ExitSide.TOP -> layout.boardTop
-                    ExitSide.BOTTOM -> layout.boardBottom
-                    ExitSide.LEFT, ExitSide.RIGHT -> crossing.centerY
-                }
-                fun pointAt(distance: Float) =
-                    boardEdgeX + outwardX * distance to boardEdgeY + outwardY * distance
-                CrossingWalkEndpoints(
-                    exit = crossing.exit,
-                    inner = pointAt(innerDistance),
-                    outer = pointAt(outerDistance)
-                )
+            val walksVertically = side == ExitSide.LEFT || side == ExitSide.RIGHT
+            val walkingHalfExtent = if (walksVertically) spriteHeight / 2f else spriteWidth / 2f
+            val laneHalfExtent = if (walksVertically) spriteWidth / 2f else spriteHeight / 2f
+            val clearance = layout.cellSize * ROUTE_CLEARANCE
+            if (sideCrossings.first().stripeScale / 2f <= laneHalfExtent + clearance) {
+                return@mapNotNull null
             }
-            val waypoints = mutableListOf(endpoints.first().inner)
-            endpoints.forEachIndexed { index, opening ->
-                waypoints += opening.outer
-                waypoints += opening.inner
-                if (index < endpoints.lastIndex) waypoints += endpoints[index + 1].inner
+
+            val routeStart = if (walksVertically) {
+                layout.boardBottom + walkingHalfExtent + clearance
+            } else {
+                layout.boardLeft + walkingHalfExtent + clearance
             }
-            if (waypoints.last() != waypoints.first()) waypoints += waypoints.first()
+            val routeEnd = if (walksVertically) {
+                layout.boardTop - walkingHalfExtent - clearance
+            } else {
+                layout.boardRight - walkingHalfExtent - clearance
+            }
+            if (routeEnd <= routeStart) return@mapNotNull null
+
+            val fixedCoordinate = if (walksVertically) {
+                sideCrossings.first().centerX
+            } else {
+                sideCrossings.first().centerY
+            }
+            fun pointAt(distance: Float) = if (walksVertically) {
+                fixedCoordinate to distance
+            } else {
+                distance to fixedCoordinate
+            }
+            val routePoints = listOf(pointAt(routeStart), pointAt(routeEnd), pointAt(routeStart))
 
             val route = PedestrianRoute(
-                startX = waypoints.first().first,
-                startY = waypoints.first().second,
-                endX = waypoints.last().first,
-                endY = waypoints.last().second,
+                startX = routePoints.first().first,
+                startY = routePoints.first().second,
+                endX = routePoints.last().first,
+                endY = routePoints.last().second,
                 spriteWidth = spriteWidth,
                 spriteHeight = spriteHeight,
-                waypoints = waypoints,
+                waypoints = routePoints,
                 loops = true,
-                crossingExits = endpoints.map { it.exit }.toSet()
+                crossingExits = sideCrossings.map { it.exit }.toSet()
             )
             if (isClearOfRestrictedBounds(route, restricted) &&
                 isClearOnScreen(route, layout, ui, projection)
@@ -668,15 +723,18 @@ class PedestrianRenderer(
             GameControlsLayout.create(layout.screenWidth, layout.screenHeight)
         ).reservedBounds
         val routes = PedestrianLayout.create(level, layout, ui, decorations, projection)
+        val activeRoutes = PedestrianLayout.activeRoutes(level, routes)
+        val crossings = PedestrianLayout.crossingMarkings(level, layout, projection)
         system = PedestrianSystem(
-            routes.mapIndexed { index, route ->
+            activeRoutes.mapIndexed { index, route ->
                 PedestrianWalker(
                     route = route,
                     initialCharacterIndex = index,
                     speed = max(18f, layout.cellSize * 0.42f),
                     initialDistance = route.length * index / max(1, routes.size)
                 )
-            }
+            },
+            crossings
         )
         depthOrder = IntArray(system.size)
     }
@@ -723,12 +781,14 @@ class PedestrianRenderer(
             val characterFrames = frames[characterId]
                 ?: error("No frame regions are loaded for pedestrian '$characterId'.")
             val region = characterFrames[walker.animationDirection.rowIndex][walker.frameIndex]
+            val spriteWidth = walker.route.spriteWidth * PEDESTRIAN_DRAW_SCALE
+            val spriteHeight = walker.route.spriteHeight * PEDESTRIAN_DRAW_SCALE
             batch.draw(
                 region,
-                walker.x - walker.route.spriteWidth / 2f,
-                walker.y - walker.route.spriteHeight / 2f,
-                walker.route.spriteWidth,
-                walker.route.spriteHeight
+                walker.x - spriteWidth / 2f,
+                walker.y - spriteHeight / 2f,
+                spriteWidth,
+                spriteHeight
             )
         }
         batch.setColor(1f, 1f, 1f, 1f)
@@ -760,7 +820,7 @@ class PedestrianRenderer(
     private fun drawThoughtBubbleDialogue(walker: PedestrianWalker) {
         val paddingX = cellSize * THOUGHT_BUBBLE_PADDING_X_RATIO
         val maxBubbleWidth = ThoughtBubbleGeometry.maxWidth(screenWidth, screenHeight)
-        val headTop = walker.y + walker.route.spriteHeight / 2f
+        val headTop = walker.y + walker.route.spriteHeight * PEDESTRIAN_DRAW_SCALE / 2f
         val projectedHead = worldProjection?.project(walker.x, headTop)
             ?: WorldPoint(walker.x, headTop)
         val maxTextWidth = (maxBubbleWidth - paddingX * 2f).coerceAtLeast(1f)
@@ -844,6 +904,7 @@ class PedestrianRenderer(
         const val THOUGHT_BUBBLE_PADDING_X_RATIO = 0.22f
         const val THOUGHT_DOT_SEGMENTS = 20
         const val THOUGHT_TEXT_SCALE = 0.72f
+        const val PEDESTRIAN_DRAW_SCALE = 1.5f
         val DIALOGUE_TEXT = Color.BLACK
     }
 }

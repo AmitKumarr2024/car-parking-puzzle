@@ -1,5 +1,7 @@
 package com.traffic.escape.compat
 
+import com.badlogic.gdx.files.FileHandle
+import com.traffic.escape.compat.data.LevelRepository
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
@@ -15,6 +17,7 @@ import com.traffic.escape.compat.ui.PedestrianAnimator
 import com.traffic.escape.compat.ui.PedestrianAssetCatalog
 import com.traffic.escape.compat.ui.PedestrianDirection
 import com.traffic.escape.compat.ui.PedestrianLayout
+import com.traffic.escape.compat.ui.PedestrianMovementState
 import com.traffic.escape.compat.ui.PedestrianCrossingMarking
 import com.traffic.escape.compat.ui.PedestrianRoute
 import com.traffic.escape.compat.ui.PedestrianSystem
@@ -28,6 +31,7 @@ import com.traffic.escape.compat.ui.RoadSurfaceGeometry
 import com.traffic.escape.compat.ui.WorldProjection
 import com.traffic.escape.compat.ui.DriveCollision
 import com.traffic.escape.compat.ui.DrivePose
+import java.io.File
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -160,6 +164,45 @@ class PedestrianAndTrafficTest {
         walker.update(1f)
         assertEquals(9f, walker.x, 0.001f)
         assertEquals(10f, walker.y, 0.001f)
+        assertEquals(PedestrianDirection.LEFT, walker.animationDirection)
+    }
+
+    @Test
+    fun `north sidewalk patrol walks right then returns left without stopping`() {
+        val board = BoardSize(12, 12)
+        val exits = listOf(Exit(ExitSide.TOP, 1), Exit(ExitSide.TOP, 10))
+        val level = LevelDefinition(
+            id = "north-patrol-test",
+            title = "North Patrol Test",
+            board = board,
+            exits = exits,
+            targetVehicleId = "left",
+            vehicles = listOf(
+                Vehicle("left", Orientation.VERTICAL, 2, 1, 1, ExitSide.TOP),
+                Vehicle("right", Orientation.VERTICAL, 2, 1, 10, ExitSide.TOP)
+            )
+        )
+        val layout = GameLayout.create(400f, 800f, board)
+        val route = PedestrianLayout.create(
+            level,
+            layout,
+            GameUiLayout.create(layout, 1f),
+            emptyList()
+        ).single { it.crossingExits == exits.toSet() }
+        val firstLeg = route.points[0] to route.points[1]
+        val walker = PedestrianWalker(route, initialCharacterIndex = 0, speed = 10f)
+        val startX = walker.x
+
+        assertTrue(firstLeg.second.first > firstLeg.first.first)
+        assertEquals(firstLeg.first.second, firstLeg.second.second, 0.001f)
+        assertEquals(PedestrianDirection.RIGHT, walker.animationDirection)
+        assertTrue(route.points.zipWithNext().any { (start, end) ->
+            end.first < start.first && abs(end.second - start.second) < 0.001f
+        })
+
+        walker.update(route.length / 20f + 0.1f)
+
+        assertTrue(walker.x > startX)
         assertEquals(PedestrianDirection.LEFT, walker.animationDirection)
     }
 
@@ -325,6 +368,102 @@ class PedestrianAndTrafficTest {
         assertTrue(system.isCrossingOccupied(crossing))
         system.update(2f)
         assertTrue(!system.isCrossingOccupied(crossing))
+    }
+
+    @Test
+    fun `pedestrians approach yield resume and finish a zebra crossing`() {
+        val exit = Exit(ExitSide.RIGHT, 4)
+        val crossing = PedestrianCrossingMarking(
+            exit = exit,
+            centerX = 100f,
+            centerY = 50f,
+            tangentX = 1f,
+            tangentY = 0f,
+            roadWidth = 20f,
+            stripeScale = 20f
+        )
+        val route = PedestrianRoute(
+            startX = 100f,
+            startY = 0f,
+            endX = 100f,
+            endY = 200f,
+            spriteWidth = 12f,
+            spriteHeight = 16f,
+            crossingExits = setOf(exit)
+        )
+        val walker = PedestrianWalker(route, initialCharacterIndex = 0, speed = 100f, initialDistance = 20f)
+        val system = PedestrianSystem(listOf(walker), listOf(crossing))
+        val vehicle = Vehicle("car", Orientation.HORIZONTAL, 2, 0, 0)
+        val obstacle = PedestrianVehicleObstacle(DrivePose(100f, 50f, -90f), vehicle, 30f)
+
+        system.update(0.1f)
+        assertEquals(PedestrianMovementState.APPROACHING_CROSSING, walker.movementState)
+
+        system.update(0.5f, listOf(obstacle))
+        assertEquals(PedestrianMovementState.WAITING_FOR_VEHICLE, walker.movementState)
+        assertTrue(walker.y < crossing.centerY)
+
+        system.update(0.1f)
+        assertEquals(PedestrianMovementState.RESUMING_WALK, walker.movementState)
+        assertTrue(system.isCrossingOccupied(crossing))
+        system.update(0.1f)
+        assertEquals(PedestrianMovementState.CROSSING, walker.movementState)
+        system.update(0.5f)
+        assertTrue(!system.isCrossingOccupied(crossing))
+        system.update(0.5f)
+        assertEquals(PedestrianMovementState.WALKING, walker.movementState)
+    }
+
+    @Test
+    fun `all production levels connect each exit crossing to a looping pedestrian corridor`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val levels = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
+        assertEquals(130, levels.size)
+
+        levels.forEach { level ->
+            val layout = GameLayout.create(720f, 1600f, level.board)
+            val projection = WorldProjection.fit(
+                WorldProjection.sceneBounds(layout),
+                WorldProjection.safeViewport(layout.screenWidth, layout.screenHeight)
+            )
+            val decorations = CityDecorationLayout.create(level, layout, projection)
+            val ui = GameUiLayout.create(layout, 1f)
+            val crossings = PedestrianLayout.crossingMarkings(level, layout, projection)
+            val routes = PedestrianLayout.create(level, layout, ui, decorations, projection)
+            val routedExits = routes.flatMap { it.crossingExits }.toSet()
+
+            assertEquals(level.exits.distinct().toSet(), crossings.map { it.exit }.toSet(), level.id)
+            assertEquals(level.exits.distinct().toSet(), routedExits, level.id)
+            routes.forEach { route ->
+                assertTrue(route.loops, "${level.id} has a non-looping pedestrian route.")
+                assertTrue(!route.bounds.intersects(
+                    DecorationBounds(layout.boardLeft, layout.boardBottom, layout.boardRight, layout.boardTop)
+                ), "${level.id} pedestrian route enters the parking slots.")
+                val walker = PedestrianWalker(route, 0, speed = 20f)
+                val system = PedestrianSystem(listOf(walker), crossings)
+                val start = walker.x to walker.y
+                system.update(route.length / 20f)
+                assertEquals(start.first, walker.x, 0.01f, level.id)
+                assertEquals(start.second, walker.y, 0.01f, level.id)
+                assertTrue(walker.movementState != PedestrianMovementState.WAITING_FOR_VEHICLE, level.id)
+
+                val visitedCrossings = mutableSetOf<Exit>()
+                val clearedCrossings = mutableSetOf<Exit>()
+                repeat(600) {
+                    system.update(route.length / (20f * 300f))
+                    route.crossingExits.forEach { exit ->
+                        val crossing = crossings.single { it.exit == exit }
+                        if (system.isCrossingOccupied(crossing)) {
+                            visitedCrossings += exit
+                        } else if (exit in visitedCrossings) {
+                            clearedCrossings += exit
+                        }
+                    }
+                }
+                assertEquals(route.crossingExits, visitedCrossings, "${level.id} walker missed a crossing.")
+                assertEquals(route.crossingExits, clearedCrossings, "${level.id} walker did not clear a crossing.")
+            }
+        }
     }
 
     @Test
@@ -507,21 +646,20 @@ class PedestrianAndTrafficTest {
                 val crossing = markings.single { it.exit == exit }
                 val crossingSegment = route.points.zipWithNext().firstOrNull { (start, end) ->
                     if (side == ExitSide.LEFT || side == ExitSide.RIGHT) {
-                        kotlin.math.abs(start.second - crossing.centerY) < 0.01f &&
-                            kotlin.math.abs(end.second - crossing.centerY) < 0.01f &&
-                            crossing.centerX in minOf(start.first, end.first)..maxOf(start.first, end.first)
-                    } else {
                         kotlin.math.abs(start.first - crossing.centerX) < 0.01f &&
                             kotlin.math.abs(end.first - crossing.centerX) < 0.01f &&
                             crossing.centerY in minOf(start.second, end.second)..maxOf(start.second, end.second)
+                    } else {
+                        kotlin.math.abs(start.second - crossing.centerY) < 0.01f &&
+                            kotlin.math.abs(end.second - crossing.centerY) < 0.01f &&
+                            crossing.centerX in minOf(start.first, end.first)..maxOf(start.first, end.first)
                     }
                 }
                 assertTrue(crossingSegment != null, "Walker route misses zebra crossing $exit.")
-                val (start, end) = requireNotNull(crossingSegment)
                 assertTrue(
                     crossing.overlapsWalker(
-                        (start.first + end.first) / 2f,
-                        (start.second + end.second) / 2f,
+                        crossing.centerX,
+                        crossing.centerY,
                         route.spriteWidth,
                         route.spriteHeight
                     ),

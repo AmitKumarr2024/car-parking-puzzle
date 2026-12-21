@@ -7,6 +7,7 @@ import com.traffic.escape.compat.engine.BoardValidator
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
+import com.traffic.escape.compat.model.LevelDifficulty
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.PedestrianAnchor
@@ -17,11 +18,20 @@ import com.traffic.escape.compat.model.PedestrianRouteDefinition
 import com.traffic.escape.compat.model.Vehicle
 
 class LevelRepository {
-    fun loadAll(directory: FileHandle): List<LevelDefinition> =
-        directory.list(".json")
+    fun loadAll(directory: FileHandle): List<LevelDefinition> {
+        val levels = directory.list(".json")
             .map(::load)
-            .sortedWith(compareBy<LevelDefinition> { it.id.substringAfterLast('-').toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.id })
-            .also { require(it.isNotEmpty()) { "No level JSON files were found in '${directory.path()}'." } }
+        require(levels.isNotEmpty()) { "No level JSON files were found in '${directory.path()}'." }
+        val duplicateIds = levels.groupBy { it.id }.filterValues { it.size > 1 }.keys
+        require(duplicateIds.isEmpty()) {
+            "Duplicate level IDs in '${directory.path()}': ${duplicateIds.sorted().joinToString()}."
+        }
+        return levels.sortedWith(
+            compareBy<LevelDefinition> {
+                it.id.substringAfterLast('-').toIntOrNull() ?: Int.MAX_VALUE
+            }.thenBy { it.id }
+        )
+    }
 
     fun load(file: FileHandle): LevelDefinition = parse(file.readString("UTF-8"))
 
@@ -31,12 +41,13 @@ class LevelRepository {
         require(schemaVersion in MIN_SUPPORTED_SCHEMA_VERSION..SUPPORTED_SCHEMA_VERSION) {
             "Unsupported level schema version $schemaVersion."
         }
+        val levelId = root.requiredString("levelId")
         val boardJson = root.requiredObject("board")
         val exits = if (schemaVersion == 1) {
             listOf(
                 root.requiredObject("exit").let {
                     Exit(
-                        side = enumValueOf<ExitSide>(it.requiredString("side")),
+                        side = it.requiredEnum("side", levelId),
                         index = it.requiredInt("index")
                     )
                 }
@@ -44,14 +55,14 @@ class LevelRepository {
         } else {
             boardJson.requiredArray("exits").map { item ->
                 Exit(
-                    side = enumValueOf<ExitSide>(item.requiredString("side")),
+                    side = item.requiredEnum("side", levelId),
                     index = item.requiredInt("position")
                 )
             }
         }
         require(exits.isNotEmpty()) { "Level must contain at least one exit." }
         val level = LevelDefinition(
-            id = root.requiredString("levelId"),
+            id = levelId,
             title = root.requiredString("title"),
             board = boardJson.let {
                 BoardSize(
@@ -64,14 +75,14 @@ class LevelRepository {
             vehicles = root.requiredArray("vehicles").map { item ->
                 Vehicle(
                     id = item.requiredString("id"),
-                    orientation = enumValueOf<Orientation>(item.requiredString("orientation")),
+                    orientation = item.requiredEnum("orientation", levelId),
                     length = item.requiredInt("length"),
                     row = item.requiredInt("row"),
                     column = item.requiredInt("column"),
                     frontSide = if (schemaVersion >= 3) {
-                        enumValueOf<ExitSide>(item.requiredString("frontSide"))
+                        item.requiredEnum("frontSide", levelId)
                     } else {
-                        when (enumValueOf<Orientation>(item.requiredString("orientation"))) {
+                        when (item.requiredEnum<Orientation>("orientation", levelId)) {
                             Orientation.HORIZONTAL -> ExitSide.RIGHT
                             Orientation.VERTICAL -> ExitSide.TOP
                         }
@@ -82,7 +93,12 @@ class LevelRepository {
             schemaVersion = schemaVersion,
             optimalMoveCount = if (schemaVersion >= 3) root.requiredInt("optimalMoves") else null,
             pedestrianNavigation = if (schemaVersion >= 4) {
-                parsePedestrianNavigation(root.requiredObject("pedestrianNavigation"))
+                parsePedestrianNavigation(root.requiredObject("pedestrianNavigation"), levelId)
+            } else {
+                null
+            },
+            difficulty = if (schemaVersion >= 6) {
+                root.requiredEnum<LevelDifficulty>("difficulty", levelId)
             } else {
                 null
             }
@@ -94,7 +110,7 @@ class LevelRepository {
         return level
     }
 
-    private fun parsePedestrianNavigation(json: JsonValue): PedestrianNavigationConfig =
+    private fun parsePedestrianNavigation(json: JsonValue, levelId: String): PedestrianNavigationConfig =
         PedestrianNavigationConfig(
             populationLimit = json.requiredInt("populationLimit"),
             randomSeed = json.requiredLong("randomSeed"),
@@ -102,31 +118,38 @@ class LevelRepository {
             maximumSpeedCellsPerSecond = json.requiredFloat("maximumSpeedCellsPerSecond"),
             spawnIntervalSeconds = json.requiredFloat("spawnIntervalSeconds"),
             walkableAreas = json.requiredArray("walkableAreas")
-                .map { enumValueOf<PedestrianArea>(it.asString()) }
+                .map { parseEnum<PedestrianArea>("walkableAreas", it.asString(), levelId) }
                 .toSet(),
             crossings = json.requiredArray("crossings").map { item ->
                 PedestrianCrossing(
                     id = item.requiredString("id"),
-                    side = enumValueOf<ExitSide>(item.requiredString("side")),
+                    side = item.requiredEnum("side", levelId),
                     fraction = item.requiredFloat("fraction")
                 )
             },
             routes = json.requiredArray("routes").map { item ->
                 PedestrianRouteDefinition(
                     id = item.requiredString("id"),
-                    spawn = item.requiredObject("spawn").let(::parsePedestrianAnchor),
-                    destination = item.requiredObject("destination").let(::parsePedestrianAnchor),
+                    spawn = parsePedestrianAnchor(item.requiredObject("spawn"), levelId),
+                    destination = parsePedestrianAnchor(item.requiredObject("destination"), levelId),
                     crossings = item.requiredArray("crossings").map { it.asString() }
                 )
             }
         )
 
-    private fun parsePedestrianAnchor(json: JsonValue): PedestrianAnchor =
+    private fun parsePedestrianAnchor(json: JsonValue, levelId: String): PedestrianAnchor =
         PedestrianAnchor(
-            area = enumValueOf<PedestrianArea>(json.requiredString("area")),
-            side = enumValueOf<ExitSide>(json.requiredString("side")),
+            area = json.requiredEnum("area", levelId),
+            side = json.requiredEnum("side", levelId),
             fraction = json.requiredFloat("fraction")
         )
+
+    private inline fun <reified T : Enum<T>> JsonValue.requiredEnum(name: String, levelId: String): T =
+        parseEnum(name, requiredString(name), levelId)
+
+    private inline fun <reified T : Enum<T>> parseEnum(field: String, value: String, levelId: String): T =
+        enumValues<T>().firstOrNull { it.name == value }
+            ?: throw IllegalArgumentException("Level '$levelId' has invalid '$field' value '$value'.")
 
     private fun JsonValue.requiredObject(name: String): JsonValue =
         get(name)?.takeIf { it.isObject } ?: throw IllegalArgumentException("Missing or invalid object '$name'.")
@@ -161,6 +184,6 @@ class LevelRepository {
 
     private companion object {
         const val MIN_SUPPORTED_SCHEMA_VERSION = 1
-        const val SUPPORTED_SCHEMA_VERSION = 5
+        const val SUPPORTED_SCHEMA_VERSION = 6
     }
 }

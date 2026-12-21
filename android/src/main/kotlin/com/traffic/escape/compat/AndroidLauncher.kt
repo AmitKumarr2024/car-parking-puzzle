@@ -3,27 +3,101 @@ package com.traffic.escape.compat
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
+import com.traffic.escape.compat.settings.ReducedMotionPreference
 import com.traffic.escape.compat.screens.AboutAction
 import com.traffic.escape.compat.screens.AboutActionHandler
+import com.traffic.escape.compat.ui.ScreenAccessibilityRegistry
 
 class AndroidLauncher : AndroidApplication(), AboutActionHandler {
+    private var backInvokedCallback: OnBackInvokedCallback? = null
+    private lateinit var dailyRewardAds: AndroidDailyRewardAds
+    private var accessibilityHost: AndroidAccessibilityHost? = null
+    @Volatile
+    private var systemAnimationsReduced = false
+    private val reducedMotionPreference = ReducedMotionPreference { systemAnimationsReduced }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        refreshReducedMotionPreference()
         val configuration = AndroidApplicationConfiguration().apply {
             useImmersiveMode = true
         }
-        initialize(
+        dailyRewardAds = AndroidDailyRewardAds(this)
+        val gameView = initializeForView(
             TrafficEscapeGame(
                 this,
                 BuildConfig.DEBUG,
                 BuildConfig.VERSION_NAME,
-                BuildConfig.DEVELOPER_CREDIT
+                BuildConfig.DEVELOPER_CREDIT,
+                dailyRewardAds,
+                reducedMotionPreference = reducedMotionPreference
             ),
             configuration
         )
+        val content = AndroidAccessibilityHost(this).also { accessibilityHost = it }
+        content.addView(
+            gameView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(content)
+        ScreenAccessibilityRegistry.setChangeListener {
+            runOnUiThread { accessibilityHost?.notifyAccessibilityTreeChanged() }
+        }
+        dailyRewardAds.start()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback = OnBackInvokedCallback {
+                Gdx.app.postRunnable {
+                    if (Gdx.input.inputProcessor?.keyDown(Input.Keys.BACK) != true) {
+                        Gdx.app.exit()
+                    }
+                }
+            }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    it
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        ScreenAccessibilityRegistry.setChangeListener(null)
+        accessibilityHost = null
+        if (::dailyRewardAds.isInitialized) dailyRewardAds.onHostDestroyed()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            backInvokedCallback = null
+        }
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshReducedMotionPreference()
+        if (::dailyRewardAds.isInitialized) dailyRewardAds.onHostResume()
+    }
+
+    private fun refreshReducedMotionPreference() {
+        systemAnimationsReduced = listOf(
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            Settings.Global.TRANSITION_ANIMATION_SCALE,
+            Settings.Global.WINDOW_ANIMATION_SCALE
+        ).any { setting ->
+            Settings.Global.getFloat(contentResolver, setting, 1f) <= 0f
+        }
     }
 
     override fun launch(action: AboutAction, onUnavailable: () -> Unit) {

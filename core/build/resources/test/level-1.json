@@ -36,7 +36,7 @@
     { "id": "v-6-east", "orientation": "VERTICAL", "length": 3, "row": 7, "column": 4, "frontSide": "BOTTOM" }
   ],
   "pedestrianNavigation": {
-    "populationLimit": 3,
+    "populationLimit": 1,
     "randomSeed": 442,
     "minimumSpeedCellsPerSecond": 0.35,
     "maximumSpeedCellsPerSecond": 0.45,

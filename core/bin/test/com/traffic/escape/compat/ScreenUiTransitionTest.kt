@@ -1,14 +1,17 @@
 package com.traffic.escape.compat
 
 import com.traffic.escape.compat.ui.SCREEN_FADE_DURATION_SECONDS
+import com.traffic.escape.compat.ui.LOADING_PROGRESS_START_DELAY_SECONDS
 import com.traffic.escape.compat.ui.coverImageBounds
+import com.traffic.escape.compat.ui.loadingProgressShouldAdvance
 import com.traffic.escape.compat.ui.screenFadeOverlayAlpha
 import com.traffic.escape.compat.screens.splashShouldTransition
-import com.traffic.escape.compat.screens.levelLoadingPercentage
 import com.traffic.escape.compat.screens.levelLoadingShouldComplete
-import com.traffic.escape.compat.screens.MINIMUM_LEVEL_LOADING_SECONDS
 import com.traffic.escape.compat.screens.smoothLevelLoadingProgress
+import com.traffic.escape.compat.screens.smoothStartupProgress
+import com.traffic.escape.compat.screens.startupLoadingOverallProgress
 import com.traffic.escape.compat.screens.startupLoadingShouldComplete
+import com.traffic.escape.compat.screens.StartupLoadingProgress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -25,10 +28,12 @@ class ScreenUiTransitionTest {
     }
 
     @Test
-    fun `splash stays visible until artwork is ready and two seconds have elapsed`() {
-        assertFalse(splashShouldTransition(1.99f))
+    fun `splash stays visible long enough to see the settled artwork`() {
+        assertFalse(splashShouldTransition(2.3f))
+        assertFalse(splashShouldTransition(4.49f))
         assertFalse(splashShouldTransition(3f, splashArtworkReady = false))
-        assertTrue(splashShouldTransition(2f))
+        assertFalse(splashShouldTransition(4.5f, splashArtworkReady = false))
+        assertTrue(splashShouldTransition(4.5f))
     }
 
     @Test
@@ -42,26 +47,55 @@ class ScreenUiTransitionTest {
     }
 
     @Test
-    fun `loading screen cannot complete until assets and minimum display time are ready`() {
-        assertFalse(startupLoadingShouldComplete(1f, assetsReady = false))
-        assertFalse(startupLoadingShouldComplete(0.64f, assetsReady = true))
-        assertTrue(startupLoadingShouldComplete(0.65f, assetsReady = true))
+    fun `startup progress uses weighted completed work and never completes early`() {
+        assertEquals(0f, startupLoadingOverallProgress(StartupLoadingProgress(0f, 0f, 0f)))
+        assertEquals(
+            0.2f,
+            startupLoadingOverallProgress(StartupLoadingProgress(0.5f, 0f, 0f)),
+            0.0001f
+        )
+        assertEquals(
+            0.8f,
+            startupLoadingOverallProgress(StartupLoadingProgress(1f, 1f, 0f)),
+            0.0001f
+        )
+        assertEquals(
+            1f,
+            startupLoadingOverallProgress(StartupLoadingProgress(1.2f, 1f, 1f)),
+            0.0001f
+        )
+        assertEquals(
+            0.99f,
+            startupLoadingOverallProgress(StartupLoadingProgress(1f, 1f, 1f, "load error")),
+            0.0001f
+        )
+        assertFalse(loadingProgressShouldAdvance(0f))
+        assertFalse(loadingProgressShouldAdvance(LOADING_PROGRESS_START_DELAY_SECONDS - 0.01f))
+        assertTrue(loadingProgressShouldAdvance(LOADING_PROGRESS_START_DELAY_SECONDS))
+        assertEquals(0f, smoothStartupProgress(0f, 1f, 0f))
+        assertEquals(0.1f, smoothStartupProgress(0f, 0.8f, 0.1f), 0.0001f)
+        assertEquals(0.1f, smoothStartupProgress(0f, 1f, 1f), 0.0001f)
+        assertEquals(0.4f, smoothStartupProgress(0.4f, 0.2f, 0.1f), 0.0001f)
+        assertFalse(startupLoadingShouldComplete(10f, StartupLoadingProgress(1f, 1f, 0f)))
+        assertFalse(startupLoadingShouldComplete(10f, StartupLoadingProgress(1f, 1f, 1f, "load error")))
+        assertFalse(startupLoadingShouldComplete(0.44f, StartupLoadingProgress(1f, 1f, 1f)))
+        assertTrue(startupLoadingShouldComplete(0.45f, StartupLoadingProgress(1f, 1f, 1f)))
     }
 
     @Test
-    fun `level loading percentage follows bounded monotonic preparation progress`() {
-        assertEquals(0.4f, smoothLevelLoadingProgress(0f, 1f, 0.1f), 0.0001f)
+    fun `level loading progress advances from empty at a bounded rate`() {
+        assertEquals(0f, smoothLevelLoadingProgress(0f, 1f, 0f))
+        assertEquals(0.1f, smoothLevelLoadingProgress(0f, 1f, 0.1f), 0.0001f)
         assertEquals(0.4f, smoothLevelLoadingProgress(0.4f, 0.2f, 0.1f), 0.0001f)
-        assertEquals(1f, smoothLevelLoadingProgress(0.4f, 1f, 1f))
-        assertEquals(0, levelLoadingPercentage(-0.1f))
-        assertEquals(57, levelLoadingPercentage(0.565f))
-        assertEquals(100, levelLoadingPercentage(1.1f))
+        assertEquals(0.5f, smoothLevelLoadingProgress(0.4f, 1f, 1f))
+        assertEquals(0.1f, smoothLevelLoadingProgress(0f, 1f, 0.25f))
+        assertEquals(0.1f, smoothLevelLoadingProgress(0f, 1f, 1f))
     }
 
     @Test
-    fun `level loading waits for preparation and a short visible progress interval`() {
-        assertFalse(levelLoadingShouldComplete(MINIMUM_LEVEL_LOADING_SECONDS, prepared = false))
-        assertFalse(levelLoadingShouldComplete(MINIMUM_LEVEL_LOADING_SECONDS - 0.01f, prepared = true))
-        assertTrue(levelLoadingShouldComplete(MINIMUM_LEVEL_LOADING_SECONDS, prepared = true))
+    fun `level loading reaches visible completion before transition`() {
+        assertFalse(levelLoadingShouldComplete(prepared = false, visibleProgress = 1f))
+        assertFalse(levelLoadingShouldComplete(prepared = true, visibleProgress = 0.99f))
+        assertTrue(levelLoadingShouldComplete(prepared = true, visibleProgress = 1f))
     }
 }

@@ -14,6 +14,7 @@ import com.traffic.escape.compat.ui.WorldProjection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class VehicleTouchGeometryTest {
     @Test
@@ -82,6 +83,30 @@ class VehicleTouchGeometryTest {
                 emptyCell.y
             )
         )
+    }
+
+    @Test
+    fun `visible vehicle bounds exclude unused logical footprint space`() {
+        val engine = PuzzleEngine(level())
+        val layout = GameLayout.create(720f, 1600f, engine.level.board)
+
+        listOf("horizontal", "vertical").forEach { vehicleId ->
+            val vehicle = engine.vehicles.single { it.id == vehicleId }
+            val visibleFit = VehicleSpriteLayout.visibleFitForVehicle(
+                vehicle,
+                engine.level.targetVehicleId,
+                layout.cellSize
+            )
+            val footprintWidth =
+                (if (vehicle.orientation == Orientation.HORIZONTAL) vehicle.length else 1) *
+                    layout.cellSize
+            val footprintHeight =
+                (if (vehicle.orientation == Orientation.VERTICAL) vehicle.length else 1) *
+                    layout.cellSize
+
+            assertTrue(visibleFit.width < footprintWidth)
+            assertTrue(visibleFit.height < footprintHeight)
+        }
     }
 
     @Test

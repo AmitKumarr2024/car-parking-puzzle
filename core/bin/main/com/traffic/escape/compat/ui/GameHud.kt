@@ -18,6 +18,12 @@ internal fun formatHintBadgeCount(count: Int): String {
     return if (safeCount > 99) "99+" else safeCount.toString()
 }
 
+internal fun formatLevelNumber(levelId: String): String {
+    val number = levelId.substringAfterLast('-', missingDelimiterValue = "").toIntOrNull()
+    require(number != null && number > 0) { "Level ID '$levelId' must end with a positive level number." }
+    return number.toString().padStart(2, '0')
+}
+
 data class GameHudLayout(
     val statusPanel: UiBounds,
     val topBar: UiBounds,
@@ -119,6 +125,59 @@ internal fun fitHudTextScale(
     return min(widthScale, heightScale)
 }
 
+internal const val HUD_COUNTER_PULSE_SECONDS = 0.34f
+
+internal fun nextCounterPulse(
+    previous: Int?,
+    current: Int,
+    remaining: Float,
+    delta: Float,
+    motionEnabled: Boolean
+): Float = when {
+    !motionEnabled -> 0f
+    previous == null -> 0f
+    previous != current -> HUD_COUNTER_PULSE_SECONDS
+    else -> max(0f, remaining - delta.coerceAtLeast(0f))
+}
+
+internal fun wrapHintMessage(
+    text: String,
+    maxWidth: Float,
+    measureWidth: (String) -> Float
+): List<String> {
+    require(maxWidth > 0f) { "Hint message width must be positive." }
+    val words = text.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    if (words.isEmpty()) return emptyList()
+
+    val lines = mutableListOf<String>()
+    var line = ""
+    words.forEach { word ->
+        val candidate = if (line.isEmpty()) word else "$line $word"
+        if (line.isNotEmpty() && measureWidth(candidate) > maxWidth) {
+            lines += line
+            line = word
+        } else {
+            line = candidate
+        }
+    }
+    lines += line
+    return lines
+}
+
+private const val HINT_MESSAGE_PANEL_WIDTH_RATIO = 0.74f
+private const val HINT_MESSAGE_PANEL_ASPECT_RATIO = 3f
+
+internal fun hintMessageBounds(screen: GameLayout): UiBounds {
+    val width = min(screen.screenWidth * HINT_MESSAGE_PANEL_WIDTH_RATIO, screen.screenHeight * 0.35f)
+    val height = width / HINT_MESSAGE_PANEL_ASPECT_RATIO
+    return UiBounds(
+        (screen.screenWidth - width) / 2f,
+        screen.screenHeight * 0.17f,
+        width,
+        height
+    )
+}
+
 class GameHud(
     private val batch: SpriteBatch,
     private val shapes: ShapeRenderer,
@@ -141,11 +200,16 @@ class GameHud(
     private var movesPulse = 0f
     private var carsPulse = 0f
     private var hintsPulse = 0f
+    private var decorativeMotionEnabled = true
     private val developerConfig: DeveloperScreenUiConfig?
         get() = DeveloperUiConfigContext.current?.screen("gameplay")
 
+    fun setDecorativeMotionEnabled(enabled: Boolean) {
+        decorativeMotionEnabled = enabled
+    }
+
     fun draw(
-        levelTitle: String,
+        levelId: String,
         moves: Int,
         screen: GameLayout,
         controls: GameControlsLayout,
@@ -161,33 +225,68 @@ class GameHud(
         this.uiScale = (uiScale * (developerConfig?.fontScale ?: 1f)).coerceIn(0.5f, 2f)
         updateCounterAnimations(delta, moves, carsCleared, hintsRemaining)
         val hud = layoutFor(screen, controls)
-        drawReferenceHud(hud, levelTitle, moves, carsCleared, totalCars, undoEnabled, pressedControl, hintsRemaining)
+        drawReferenceHud(
+            hud,
+            formatLevelNumber(levelId),
+            moves,
+            carsCleared,
+            totalCars,
+            undoEnabled,
+            pressedControl,
+            hintsRemaining
+        )
         if (hint != null) {
-            val hintPanelWidth = min(screen.screenWidth * 0.92f, screen.screenHeight * 0.45f)
-            val hintBounds = UiBounds(
-                (screen.screenWidth - hintPanelWidth) / 2f,
-                screen.screenHeight * 0.17f,
-                hintPanelWidth,
-                hintPanelWidth / 3f
-            )
+            val hintBounds = hintMessageBounds(screen)
             drawHudSprite(HINT_MESSAGE_PANEL_PATH, hintBounds)
-            drawBoldFittedText(
-                hint,
-                hintBounds.left + hintBounds.width * 0.65f,
-                hintBounds.bottom + hintBounds.height * 0.6f,
-                Color.WHITE,
-                hintBounds.width * 0.62f,
-                preferredScale = 1.65f,
-                maxHeight = hintBounds.height * 0.48f,
-                boldness = 0.9f
-            )
+            drawHintMessage(hint, hintBounds)
         }
         flushText()
     }
 
+    private fun drawHintMessage(message: String, bounds: UiBounds) {
+        val maxWidth = bounds.width * HINT_MESSAGE_TEXT_WIDTH_RATIO
+        val originalScaleX = font.data.scaleX
+        val originalScaleY = font.data.scaleY
+        font.data.setScale(
+            originalScaleX * HINT_MESSAGE_FONT_SCALE * uiScale,
+            originalScaleY * HINT_MESSAGE_FONT_SCALE * uiScale
+        )
+        val lines = try {
+            wrapHintMessage(message, maxWidth) { candidate ->
+                layout.setText(font, candidate)
+                layout.width
+            }
+        } finally {
+            font.data.setScale(originalScaleX, originalScaleY)
+        }
+        if (lines.isEmpty()) return
+
+        val maxTextHeight = bounds.height * HINT_MESSAGE_TEXT_HEIGHT_RATIO
+        val lineAdvance = min(
+            font.data.lineHeight * originalScaleY * HINT_MESSAGE_FONT_SCALE * uiScale,
+            maxTextHeight / lines.size
+        )
+        val centerX = bounds.left + bounds.width * HINT_MESSAGE_CENTER_X_RATIO
+        val centerY = bounds.bottom + bounds.height * HINT_MESSAGE_CENTER_Y_RATIO
+        val firstBaseline = centerY + lineAdvance * (lines.size - 1) / 2f
+        val lineMaxHeight = maxTextHeight / lines.size
+        lines.forEachIndexed { index, line ->
+            drawBoldFittedText(
+                line,
+                centerX,
+                firstBaseline - lineAdvance * index,
+                Color.WHITE,
+                maxWidth,
+                preferredScale = HINT_MESSAGE_FONT_SCALE,
+                maxHeight = lineMaxHeight,
+                boldness = HINT_MESSAGE_BOLDNESS
+            )
+        }
+    }
+
     private fun drawReferenceHud(
         hud: GameHudLayout,
-        levelTitle: String,
+        levelNumber: String,
         moves: Int,
         carsCleared: Int,
         totalCars: Int,
@@ -211,12 +310,8 @@ class GameHud(
             HINT_BUTTON_PATH,
             hud.hintButton,
             pressedControl == GameControl.Hint,
-            if (hintsRemaining > 0) Color.WHITE else HUD_DISABLED_TINT,
-            animationScale = if (hintsRemaining > 0) {
-                1f + (sin(animationTime * 2.8f).toFloat() + 1f) * HINT_IDLE_PULSE_SCALE
-            } else {
-                1f
-            }
+            Color.WHITE,
+            animationScale = 1f + (sin(animationTime * 2.8f).toFloat() + 1f) * HINT_IDLE_PULSE_SCALE
         )
         drawDynamicCounter(
             moves.toString(),
@@ -227,10 +322,6 @@ class GameHud(
             movesPulse,
             preferredScale = 2f
         )
-        val levelNumber = levelTitle.trim().substringAfterLast(' ').toIntOrNull()
-            ?.toString()
-            ?.padStart(2, '0')
-            ?: levelTitle.trim().uppercase()
         drawDynamicCounter(
             levelNumber,
             hud.levelPanel,
@@ -335,7 +426,7 @@ class GameHud(
             hud.hintButton,
             "HINT",
             HudGlyph.Hint,
-            hintsRemaining > 0,
+            true,
             pressedControl == GameControl.Hint
         )
         drawHintCountBadge(hud.hintButton, hintsRemaining)
@@ -343,23 +434,34 @@ class GameHud(
 
     private fun updateCounterAnimations(delta: Float, moves: Int, carsCleared: Int, hintsRemaining: Int) {
         val elapsed = delta.coerceAtLeast(0f)
-        animationTime += elapsed
-        movesPulse = counterPulse(previousMoves, moves, movesPulse, elapsed).also { previousMoves = moves }
-        carsPulse = counterPulse(previousCarsCleared, carsCleared, carsPulse, elapsed)
+        animationTime = if (decorativeMotionEnabled) animationTime + elapsed else 0f
+        movesPulse = nextCounterPulse(
+            previousMoves,
+            moves,
+            movesPulse,
+            elapsed,
+            decorativeMotionEnabled
+        ).also { previousMoves = moves }
+        carsPulse = nextCounterPulse(
+            previousCarsCleared,
+            carsCleared,
+            carsPulse,
+            elapsed,
+            decorativeMotionEnabled
+        )
             .also { previousCarsCleared = carsCleared }
-        hintsPulse = counterPulse(previousHintCount, hintsRemaining, hintsPulse, elapsed)
+        hintsPulse = nextCounterPulse(
+            previousHintCount,
+            hintsRemaining,
+            hintsPulse,
+            elapsed,
+            decorativeMotionEnabled
+        )
             .also { previousHintCount = hintsRemaining }
     }
 
-    private fun counterPulse(previous: Int?, current: Int, remaining: Float, delta: Float): Float =
-        when {
-            previous == null -> 0f
-            previous != current -> COUNTER_PULSE_SECONDS
-            else -> max(0f, remaining - delta)
-        }
-
     private fun counterScale(remaining: Float): Float {
-        val progress = (remaining / COUNTER_PULSE_SECONDS).coerceIn(0f, 1f)
+        val progress = (remaining / HUD_COUNTER_PULSE_SECONDS).coerceIn(0f, 1f)
         return 1f + COUNTER_PULSE_SCALE * progress * progress
     }
 
@@ -394,7 +496,11 @@ class GameHud(
         shapes.color = HINT_BADGE_CENTER
         shapes.circle(centerX, centerY, radius, 40)
         shapes.end()
-        val idlePulse = 1f + (sin(animationTime * 2.8f).toFloat() + 1f) * 0.01f
+        val idlePulse = if (decorativeMotionEnabled) {
+            1f + (sin(animationTime * 2.8f).toFloat() + 1f) * 0.01f
+        } else {
+            1f
+        }
         val countText = formatHintBadgeCount(count)
         val preferredScale = when (countText.length) {
             1 -> 1.8f
@@ -930,9 +1036,14 @@ class GameHud(
         private const val STAR_PATH = "ui/icons/star-gold.png"
         private const val LAUREL_LEFT_PATH = "ui/hud/gameplay-laurel-left.png"
         private const val LAUREL_RIGHT_PATH = "ui/hud/gameplay-laurel-right.png"
-        private const val COUNTER_PULSE_SECONDS = 0.34f
         private const val COUNTER_PULSE_SCALE = 0.2f
         private const val HINT_IDLE_PULSE_SCALE = 0.025f
+        private const val HINT_MESSAGE_FONT_SCALE = 0.95f
+        private const val HINT_MESSAGE_TEXT_WIDTH_RATIO = 0.68f
+        private const val HINT_MESSAGE_TEXT_HEIGHT_RATIO = 0.62f
+        private const val HINT_MESSAGE_CENTER_X_RATIO = 0.65f
+        private const val HINT_MESSAGE_CENTER_Y_RATIO = 0.53f
+        private const val HINT_MESSAGE_BOLDNESS = 0.3f
         private const val HUD_PRESS_SCALE = 0.94f
         private const val HUD_VALUE_SCALE = 1.3f
         private const val HUD_VALUE_HEIGHT_RATIO = 0.36f

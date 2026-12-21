@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 6,
+  "levelId": "level-123",
+  "title": "Hard Grid 23",
+  "difficulty": "HARD",
+  "optimalMoves": 15,
+  "board": {
+    "rows": 6,
+    "columns": 10,
+    "exits": [
+      {
+        "side": "RIGHT",
+        "position": 3
+      },
+      {
+        "side": "LEFT",
+        "position": 5
+      },
+      {
+        "side": "BOTTOM",
+        "position": 5
+      },
+      {
+        "side": "LEFT",
+        "position": 4
+      },
+      {
+        "side": "TOP",
+        "position": 3
+      },
+      {
+        "side": "RIGHT",
+        "position": 1
+      },
+      {
+        "side": "BOTTOM",
+        "position": 6
+      },
+      {
+        "side": "BOTTOM",
+        "position": 7
+      },
+      {
+        "side": "RIGHT",
+        "position": 0
+      }
+    ]
+  },
+  "targetVehicleId": "v0",
+  "vehicles": [
+    {
+      "id": "v0",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 3,
+      "column": 3,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v1",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 5,
+      "column": 1,
+      "frontSide": "LEFT"
+    },
+    {
+      "id": "v2",
+      "orientation": "VERTICAL",
+      "length": 3,
+      "row": 1,
+      "column": 5,
+      "frontSide": "BOTTOM"
+    },
+    {
+      "id": "v3",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 4,
+      "column": 0,
+      "frontSide": "LEFT"
+    },
+    {
+      "id": "v4",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 5,
+      "column": 4,
+      "frontSide": "LEFT"
+    },
+    {
+      "id": "v5",
+      "orientation": "VERTICAL",
+      "length": 2,
+      "row": 4,
+      "column": 3,
+      "frontSide": "TOP"
+    },
+    {
+      "id": "v6",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 1,
+      "column": 8,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v7",
+      "orientation": "VERTICAL",
+      "length": 3,
+      "row": 0,
+      "column": 6,
+      "frontSide": "BOTTOM"
+    },
+    {
+      "id": "v8",
+      "orientation": "VERTICAL",
+      "length": 3,
+      "row": 2,
+      "column": 7,
+      "frontSide": "BOTTOM"
+    },
+    {
+      "id": "v9",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 0,
+      "column": 0,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v10",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 3,
+      "column": 0,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v11",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 1,
+      "column": 0,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v12",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 5,
+      "column": 6,
+      "frontSide": "LEFT"
+    }
+  ],
+  "pedestrianNavigation": {
+    "populationLimit": 3,
+    "randomSeed": 200123,
+    "minimumSpeedCellsPerSecond": 0.35,
+    "maximumSpeedCellsPerSecond": 0.45,
+    "spawnIntervalSeconds": 2.8,
+    "walkableAreas": [
+      "SIDEWALK",
+      "PARKING_CORRIDOR"
+    ],
+    "crossings": [
+      {
+        "id": "west-midblock",
+        "side": "LEFT",
+        "fraction": 0.35
+      },
+      {
+        "id": "east-midblock",
+        "side": "RIGHT",
+        "fraction": 0.65
+      }
+    ],
+    "routes": [
+      {
+        "id": "market-loop",
+        "spawn": {
+          "area": "SIDEWALK",
+          "side": "TOP",
+          "fraction": 0.12
+        },
+        "destination": {
+          "area": "SIDEWALK",
+          "side": "BOTTOM",
+          "fraction": 0.88
+        },
+        "crossings": [
+          "west-midblock",
+          "east-midblock"
+        ]
+      }
+    ]
+  }
+}

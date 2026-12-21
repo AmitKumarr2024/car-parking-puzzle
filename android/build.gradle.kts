@@ -20,6 +20,11 @@ val packagedPedestrianAssets = layout.buildDirectory.dir("generated/pedestrianAs
 val packagedAudioAssets = layout.buildDirectory.dir("generated/audioAssets")
 val packagedFontAssets = layout.buildDirectory.dir("generated/fontAssets")
 val packagedCarAssets = layout.buildDirectory.dir("generated/carAssets")
+val releaseAdMobAppId = providers.gradleProperty("ADMOB_APP_ID").orElse("").get()
+val releaseRewardedAdUnitId = providers.gradleProperty("ADMOB_REWARDED_AD_UNIT_ID").orElse("").get()
+
+fun buildConfigLiteral(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 val copyRoadAssets by tasks.registering(Copy::class) {
     from(rootProject.file("assets")) {
@@ -76,6 +81,8 @@ val copyUiAssets by tasks.registering(Copy::class) {
             "ui/brand/splash-scene.jpg",
             "ui/brand/home-parking-scene.png",
             "ui/brand/home-title.png",
+            "ui/home-hud/*.png",
+            "ui/clouds/animated-cloud.png",
             "ui/buttons/home-info-button.png",
             "ui/buttons/home-settings-button.png",
             "ui/brand/splash-puzzle.png",
@@ -103,6 +110,8 @@ val copyUiAssets by tasks.registering(Copy::class) {
             "ui/pause/pause-restart-button.png",
             "ui/pause/pause-settings-button.png",
             "ui/pause/pause-home-button.png",
+            "ui/pause/pause-boosters-button.png",
+            "ui/pause/pause-coin-button.png",
             "ui/buttons/home-play-button.png",
             "ui/buttons/home-play-arrow.png",
             "ui/buttons/home-levels-button.png",
@@ -113,6 +122,7 @@ val copyUiAssets by tasks.registering(Copy::class) {
             "ui/buttons/play-button.png",
             "ui/hud/counter-bar.png",
             "ui/icons/settings-icon.png",
+            "ui/icons/coin-icon.png",
             "ui/icons/star-gold.png",
             "ui/icons/star-silver.png",
             "ui/icons/star-outline.png",
@@ -157,12 +167,28 @@ val copyUiAssets by tasks.registering(Copy::class) {
             "ui/about/about-rate-button.png",
             "ui/about/about-share-button.png",
             "ui/about/about-contact-button.png",
+            "ui/tutorial/*.png",
             "ui/level-select/*.png",
             "ui/level-cards/level-card-locked.png",
             "ui/level-cards/level-card-unlocked-01.png",
             "ui/level-cards/level-card-unlocked-02.png",
             "ui/panels/level-complete-panel.png",
-            "ui/badges/victory-badge.png"
+            "ui/badges/victory-badge.png",
+            "ui/victory/*.png",
+            "ui/loading/logo.png",
+            "ui/loading/parking-board.png",
+            "ui/loading/progress-frame.png",
+            "ui/loading/tip-frame.png",
+            "ui/loading/car-blue.png",
+            "ui/loading/lightbulb.png",
+            "ui/loading/foliage.png",
+            "ui/loading/traffic-cone.png",
+            "ui/loading/ambient-glow.png",
+            "ui/startup/*.png",
+            "ui/splash/*.png",
+            "ui/awards/*.png",
+            "ui/daily-challenges/*.png",
+            "ui/live-events/*.png"
         )
     }
     into(packagedUiAssets)
@@ -197,12 +223,19 @@ val copyPedestrianAssets by tasks.registering(Copy::class) {
 val copyAudioAssets by tasks.registering(Copy::class) {
     from(rootProject.file("assets")) {
         include(
+            "audio/music/Main menu music.mp3",
             "audio/music/Gameplay background music.mp3",
             "audio/music/Victory music.mp3",
             "audio/sfx/Button click.mp3",
+            "audio/sfx/Car movement.mp3",
             "audio/sfx/Invalid move.mp3",
+            "audio/sfx/car acceleration.mp3",
+            "audio/sfx/Car collision.mp3",
             "audio/sfx/Car exit.mp3",
-            "audio/sfx/Level complete.mp3"
+            "audio/sfx/Level complete.mp3",
+            "audio/sfx/Star reward.mp3",
+            "audio/sfx/Coin collection.mp3",
+            "audio/sfx/Hint activation.mp3"
         )
     }
     into(packagedAudioAssets)
@@ -230,6 +263,28 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("String", "DEVELOPER_CREDIT", "\"dailyseeto.com\"")
+        manifestPlaceholders["admobAppId"] = ""
+    }
+
+    buildTypes {
+        getByName("debug") {
+            manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+            buildConfigField(
+                "String",
+                "ADMOB_APP_ID",
+                buildConfigLiteral("ca-app-pub-3940256099942544~3347511713")
+            )
+            buildConfigField(
+                "String",
+                "ADMOB_REWARDED_AD_UNIT_ID",
+                buildConfigLiteral("ca-app-pub-3940256099942544/5224354917")
+            )
+        }
+        getByName("release") {
+            manifestPlaceholders["admobAppId"] = releaseAdMobAppId
+            buildConfigField("String", "ADMOB_APP_ID", buildConfigLiteral(releaseAdMobAppId))
+            buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", buildConfigLiteral(releaseRewardedAdUnitId))
+        }
     }
 
     compileOptions {
@@ -259,6 +314,8 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation("com.badlogicgames.gdx:gdx-backend-android:1.14.2")
+    implementation("com.google.android.gms:play-services-ads:24.9.0")
+    implementation("com.google.android.ump:user-messaging-platform:4.0.0")
 
     nativeConfigurations.forEach { (abi, configuration) ->
         add(configuration.name, "com.badlogicgames.gdx:gdx-platform:1.14.2:natives-$abi")

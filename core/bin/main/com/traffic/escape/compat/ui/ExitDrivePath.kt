@@ -118,10 +118,12 @@ object DriveCollision {
         val secondLongY = kotlin.math.sin(secondAngle).toFloat()
         val secondWideX = -secondLongY
         val secondWideY = secondLongX
-        val firstHalfLength = firstVehicle.length * cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
-        val firstHalfWidth = cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
-        val secondHalfLength = secondVehicle.length * cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
-        val secondHalfWidth = cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
+        val firstFit = VehicleSpriteLayout.fitForVehicle(firstVehicle, firstVehicle.id, cellSize)
+        val secondFit = VehicleSpriteLayout.fitForVehicle(secondVehicle, secondVehicle.id, cellSize)
+        val firstHalfLength = firstFit.height / 2f
+        val firstHalfWidth = firstFit.width / 2f
+        val secondHalfLength = secondFit.height / 2f
+        val secondHalfWidth = secondFit.width / 2f
         val dx = secondPose.x - firstPose.x
         val dy = secondPose.y - firstPose.y
 
@@ -167,8 +169,9 @@ object DriveCollision {
         val angle = Math.toRadians((pose.rotationDegrees + 90f).toDouble())
         val longAxis = kotlin.math.cos(angle).toFloat() to kotlin.math.sin(angle).toFloat()
         val wideAxis = -longAxis.second to longAxis.first
-        val halfLength = vehicle.length * cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
-        val halfWidth = cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
+        val fit = VehicleSpriteLayout.fitForVehicle(vehicle, vehicle.id, cellSize)
+        val halfLength = fit.height / 2f
+        val halfWidth = fit.width / 2f
         val halfBoardWidth = (right - left) / 2f
         val halfBoardHeight = (top - bottom) / 2f
         val centerX = (left + right) / 2f
@@ -214,7 +217,6 @@ object DriveCollision {
         return distance >= firstRadius + secondRadius
     }
 
-    private const val VEHICLE_INSET_RATIO = 0.075f
 }
 
 class ExitDrivePath private constructor(
@@ -315,9 +317,9 @@ class ExitDrivePath private constructor(
             return corridorCache[other]?.corridor
         }
         val shared = SharedCorridor(
-            thisStartDistance = minOf(sharedStart, queueDistanceToNetwork),
+            thisStartDistance = sharedStart,
             thisEndDistance = totalDistance,
-            otherStartDistance = minOf(otherSharedStart, other.queueDistanceToNetwork),
+            otherStartDistance = otherSharedStart,
             otherEndDistance = other.totalDistance
         )
         val result = CorridorResult(shared)
@@ -368,7 +370,6 @@ class ExitDrivePath private constructor(
         private const val HUD_CLEARANCE_CELLS = 0.2f
         private const val TURN_RADIUS_CELL_RATIO = 0.45f
         private const val ORIENTATION_SMOOTHING_CELLS = 0.25f
-        private const val VEHICLE_INSET_RATIO = 0.075f
         private const val DIRECTION_EPSILON = 0.0001f
 
         private fun interpolatedPoseAt(
@@ -596,9 +597,9 @@ class ExitDrivePath private constructor(
             val hudBounds = GameHudLayout.create(layout, controls).reservedBounds.map { bounds ->
                 DecorationBounds(bounds.left, bounds.bottom, bounds.right, bounds.top)
             }
-            val halfLength = vehicle.length * layout.cellSize *
-                (1f - 2f * VEHICLE_INSET_RATIO) / 2f
-            val halfWidth = layout.cellSize * (1f - 2f * VEHICLE_INSET_RATIO) / 2f
+            val fit = VehicleSpriteLayout.fitForVehicle(vehicle, vehicle.id, layout.cellSize)
+            val halfLength = fit.height / 2f
+            val halfWidth = fit.width / 2f
             val vehicleRadius = projection.projectedBoundsRadius(halfLength, halfWidth)
             val roadRadiusWorld = metrics.roadWidth / 2f + metrics.curbWidth +
                 metrics.sidewalkWidth + layout.cellSize * HUD_CLEARANCE_CELLS
@@ -1009,11 +1010,12 @@ data class ActiveExitDrive(
     val vehicleId: String,
     val vehicle: Vehicle,
     val sequence: ExitDriveSequence,
-    val pedestrianCrossing: PedestrianCrossingMarking? = null
+    val pedestrianCrossing: PedestrianCrossingMarking? = null,
+    var crossingWaitSeconds: Float = 0f
 )
 
 object ExitDriveSafety {
-    private const val VEHICLE_COLLISION_HALF_LENGTH_RATIO = 0.425f
+    const val MAX_CROSSING_WAIT_SECONDS = 6f
 
     fun advance(
         drives: List<ActiveExitDrive>,
@@ -1021,18 +1023,32 @@ object ExitDriveSafety {
         cellSize: Float,
         shouldYield: (ActiveExitDrive, DrivePose) -> Boolean = { _, _ -> false }
     ): List<ActiveExitDrive> {
-        require(deltaSeconds >= 0f)
+        require(deltaSeconds >= 0f && deltaSeconds.isFinite())
         val yieldingDrives = mutableListOf<ActiveExitDrive>()
-        var index = 0
-        while (index < drives.size) {
-            val drive = drives[index]
+        val candidateDistances = drives.map { drive ->
             val sequence = drive.sequence
-            if (sequence.isComplete) {
-                index++
-                continue
-            }
+            if (sequence.isComplete) return@map sequence.distanceTravelled
             var candidateDistance = sequence.previewDistance(deltaSeconds)
-            if (!sequence.isReturningToParking &&
+            val blockedAtCrossing = !sequence.isReturningToParking &&
+                (shouldYieldAtCrossing(drive, sequence.pose, cellSize, shouldYield) ||
+                    shouldYieldAtCrossing(
+                        drive,
+                        sequence.path.poseAt(candidateDistance),
+                        cellSize,
+                        shouldYield
+                    ))
+            if (blockedAtCrossing) {
+                candidateDistance = sequence.distanceTravelled
+                yieldingDrives += drive
+                drive.crossingWaitSeconds += deltaSeconds
+                if (drive.crossingWaitSeconds >= MAX_CROSSING_WAIT_SECONDS) {
+                    sequence.startReturnToParking()
+                    drive.crossingWaitSeconds = 0f
+                }
+            } else if (!sequence.isReturningToParking) {
+                drive.crossingWaitSeconds = 0f
+            }
+            if (sequence.isReturningToParking &&
                 (shouldYieldAtCrossing(drive, sequence.pose, cellSize, shouldYield) ||
                     shouldYieldAtCrossing(
                         drive,
@@ -1042,70 +1058,180 @@ object ExitDriveSafety {
                     ))
             ) {
                 candidateDistance = sequence.distanceTravelled
-                yieldingDrives += drive
             }
-            if (sequence.isReturningToParking &&
-                shouldYieldAtCrossing(
-                    drive,
-                    sequence.path.poseAt(candidateDistance),
-                    cellSize,
-                    shouldYield
-                )
-            ) {
-                candidateDistance = sequence.distanceTravelled
-            }
-            if (!sequence.isReturningToParking) {
-                var otherIndex = 0
-                while (otherIndex < drives.size) {
-                    if (otherIndex != index) {
-                        val other = drives[otherIndex]
-                        val shared = sequence.path.sharedCorridor(other.sequence.path, cellSize)
-                        val thisLeads = sequence.path.queueDistanceToNetwork <
-                            other.sequence.path.queueDistanceToNetwork ||
-                            (sequence.path.queueDistanceToNetwork ==
-                                other.sequence.path.queueDistanceToNetwork &&
-                                drive.vehicleId < other.vehicleId)
-                        if (shared != null && !thisLeads && !other.sequence.isComplete &&
-                            !other.sequence.isReturningToParking &&
-                            other.sequence.distanceTravelled <= shared.otherEndDistance
-                        ) {
-                            val stoppingGap =
-                                (drive.vehicle.length + other.vehicle.length) * cellSize *
-                                    VEHICLE_COLLISION_HALF_LENGTH_RATIO +
-                                    maxOf(sequence.path.roadWidth, other.sequence.path.roadWidth) / 2f
-                            val safeStopDistance =
-                                (shared.thisStartDistance - stoppingGap).coerceAtLeast(0f)
-                            candidateDistance = minOf(
-                                candidateDistance,
-                                maxOf(sequence.distanceTravelled, safeStopDistance)
-                            )
-                        }
-                    }
-                    otherIndex++
-                }
-            }
-            val candidatePoseAfterYield = sequence.path.poseAt(candidateDistance)
-            var collision = false
-            var otherIndex = 0
-            while (otherIndex < drives.size && !collision) {
-                if (otherIndex != index && !drives[otherIndex].sequence.isComplete) {
-                    val other = drives[otherIndex]
-                    collision = DriveCollision.overlaps(
-                        candidatePoseAfterYield,
-                        drive.vehicle,
-                        other.sequence.pose,
-                        other.vehicle,
-                        cellSize
+            if (sequence.isReturningToParking) drive.crossingWaitSeconds = 0f
+            candidateDistance
+        }.toMutableList()
+
+        for (driveIndex in drives.indices) {
+            val drive = drives[driveIndex]
+            if (drive.sequence.isComplete || drive.sequence.isReturningToParking) continue
+            for (otherIndex in drives.indices) {
+                if (otherIndex == driveIndex) continue
+                val other = drives[otherIndex]
+                if (other.sequence.isComplete || other.sequence.isReturningToParking) continue
+                val shared = drive.sequence.path.sharedCorridor(other.sequence.path, cellSize)
+                    ?: continue
+                val driveHeading =
+                    drive.sequence.path.poseAt(shared.thisStartDistance).rotationDegrees
+                val otherHeading =
+                    other.sequence.path.poseAt(shared.otherStartDistance).rotationDegrees
+                val sameDirection = kotlin.math.cos(
+                    Math.toRadians((driveHeading - otherHeading).toDouble())
+                ) > 0.0
+                val thisLeads = leads(drive, other, sameDirection, shared, driveIndex, otherIndex)
+                val driveFit = VehicleSpriteLayout.fitForVehicle(drive.vehicle, drive.vehicle.id, cellSize)
+                val otherFit = VehicleSpriteLayout.fitForVehicle(other.vehicle, other.vehicle.id, cellSize)
+                if (sameDirection && thisLeads) {
+                    val leaderProgress =
+                        candidateDistances[driveIndex] - shared.thisStartDistance
+                    val safeFollowerDistance = (
+                        shared.otherStartDistance + leaderProgress -
+                            (driveFit.height + otherFit.height) * 0.6f - cellSize * 0.1f
+                        ).coerceIn(0f, other.sequence.path.totalDistance)
+                    candidateDistances[otherIndex] = minOf(
+                        candidateDistances[otherIndex],
+                        maxOf(other.sequence.distanceTravelled, safeFollowerDistance)
+                    )
+                } else if (!sameDirection && !thisLeads &&
+                    other.sequence.distanceTravelled <= shared.otherEndDistance
+                ) {
+                    val stoppingGap =
+                        (driveFit.height + otherFit.height) / 2f +
+                            maxOf(drive.sequence.path.roadWidth, other.sequence.path.roadWidth) / 2f
+                    val safeStopDistance = (shared.thisStartDistance - stoppingGap).coerceAtLeast(0f)
+                    candidateDistances[driveIndex] = minOf(
+                        candidateDistances[driveIndex],
+                        maxOf(drive.sequence.distanceTravelled, safeStopDistance)
                     )
                 }
-                otherIndex++
             }
-            if (!collision) {
-                sequence.advanceToDistance(candidateDistance)
+        }
+
+        var changed = true
+        var pass = 0
+        while (changed && pass < drives.size) {
+            changed = false
+            for (firstIndex in drives.indices) {
+                val first = drives[firstIndex]
+                if (first.sequence.isComplete) continue
+                for (secondIndex in firstIndex + 1 until drives.size) {
+                    val second = drives[secondIndex]
+                    if (second.sequence.isComplete) continue
+                    val firstCandidate = candidateDistances[firstIndex]
+                    val secondCandidate = candidateDistances[secondIndex]
+                    val firstCandidatePose = first.sequence.path.poseAt(firstCandidate)
+                    val secondCandidatePose = second.sequence.path.poseAt(secondCandidate)
+                    if (!DriveCollision.overlaps(
+                            firstCandidatePose,
+                            first.vehicle,
+                            secondCandidatePose,
+                            second.vehicle,
+                            cellSize
+                        )
+                    ) {
+                        continue
+                    }
+
+                    val firstCanAdvance = !DriveCollision.overlaps(
+                        firstCandidatePose,
+                        first.vehicle,
+                        second.sequence.pose,
+                        second.vehicle,
+                        cellSize
+                    )
+                    val secondCanAdvance = !DriveCollision.overlaps(
+                        secondCandidatePose,
+                        second.vehicle,
+                        first.sequence.pose,
+                        first.vehicle,
+                        cellSize
+                    )
+                    val shared = first.sequence.path.sharedCorridor(second.sequence.path, cellSize)
+                    val sameDirection = if (shared != null) {
+                        val firstHeading =
+                            first.sequence.path.poseAt(shared.thisStartDistance).rotationDegrees
+                        val secondHeading =
+                            second.sequence.path.poseAt(shared.otherStartDistance).rotationDegrees
+                        kotlin.math.cos(
+                            Math.toRadians((firstHeading - secondHeading).toDouble())
+                        ) > 0.0
+                    } else {
+                        kotlin.math.cos(
+                            Math.toRadians(
+                                (first.sequence.pose.rotationDegrees - second.sequence.pose.rotationDegrees)
+                                    .toDouble()
+                            )
+                        ) > 0.0
+                    }
+                    val firstLeads = leads(
+                        first,
+                        second,
+                        sameDirection,
+                        shared,
+                        firstIndex,
+                        secondIndex
+                    )
+                    when {
+                        firstCanAdvance && (!secondCanAdvance || firstLeads) -> {
+                            if (candidateDistances[secondIndex] != second.sequence.distanceTravelled) {
+                                candidateDistances[secondIndex] = second.sequence.distanceTravelled
+                                changed = true
+                            }
+                        }
+                        secondCanAdvance -> {
+                            if (candidateDistances[firstIndex] != first.sequence.distanceTravelled) {
+                                candidateDistances[firstIndex] = first.sequence.distanceTravelled
+                                changed = true
+                            }
+                        }
+                        else -> {
+                            if (candidateDistances[firstIndex] != first.sequence.distanceTravelled) {
+                                candidateDistances[firstIndex] = first.sequence.distanceTravelled
+                                changed = true
+                            }
+                            if (candidateDistances[secondIndex] != second.sequence.distanceTravelled) {
+                                candidateDistances[secondIndex] = second.sequence.distanceTravelled
+                                changed = true
+                            }
+                        }
+                    }
+                }
             }
-            index++
+            pass++
+        }
+
+        drives.forEachIndexed { index, drive ->
+            if (!drive.sequence.isComplete) {
+                drive.sequence.advanceToDistance(candidateDistances[index])
+            }
         }
         return yieldingDrives
+    }
+
+    private fun leads(
+        first: ActiveExitDrive,
+        second: ActiveExitDrive,
+        sameDirection: Boolean,
+        shared: ExitDrivePath.SharedCorridor?,
+        firstOrder: Int,
+        secondOrder: Int
+    ): Boolean {
+        if (sameDirection && shared != null) {
+            val progressDifference =
+                (first.sequence.distanceTravelled - shared.thisStartDistance) -
+                    (second.sequence.distanceTravelled - shared.otherStartDistance)
+            if (kotlin.math.abs(progressDifference) > 0.001f) return progressDifference > 0f
+        }
+        val distanceOrder = first.sequence.path.queueDistanceToNetwork.compareTo(
+            second.sequence.path.queueDistanceToNetwork
+        )
+        return when {
+            !sameDirection && firstOrder != secondOrder -> firstOrder < secondOrder
+            distanceOrder == 0 -> first.vehicleId < second.vehicleId
+            sameDirection -> distanceOrder > 0
+            else -> distanceOrder < 0
+        }
     }
 
     private fun shouldYieldAtCrossing(

@@ -15,6 +15,20 @@ import kotlin.test.assertTrue
 
 class GameLayoutTest {
     @Test
+    fun `gameplay safe area stays inside portrait screen edges`() {
+        listOf(320f to 568f, 360f to 800f, 720f to 1600f).forEach { (width, height) ->
+            val safeArea = GameLayout.create(width, height).gameplayBounds
+
+            assertTrue(safeArea.left >= 0f && safeArea.right <= width)
+            assertTrue(safeArea.bottom >= 0f && safeArea.top <= height)
+            assertTrue(safeArea.left >= width * 0.02f)
+            assertTrue(safeArea.right <= width * 0.98f)
+            assertTrue(safeArea.bottom >= height * 0.04f)
+            assertTrue(safeArea.top <= height * 0.96f)
+        }
+    }
+
+    @Test
     fun `default rectangular board fits and stays centered in portrait`() {
         listOf(320f to 720f, 400f to 800f, 720f to 1600f).forEach { (width, height) ->
             val layout = GameLayout.create(width, height)

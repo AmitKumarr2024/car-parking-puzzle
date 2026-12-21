@@ -1,12 +1,20 @@
 package com.traffic.escape.compat
 
+import com.badlogic.gdx.files.FileHandle
+import com.traffic.escape.compat.data.LevelRepository
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.Vehicle
+import com.traffic.escape.compat.engine.PuzzleEngine
+import com.traffic.escape.compat.engine.TapExitController
+import com.traffic.escape.compat.engine.TapExitResult
+import com.traffic.escape.compat.solver.BfsSolver
+import com.traffic.escape.compat.solver.SolverResult
 import com.traffic.escape.compat.ui.ActiveExitDrive
+import com.traffic.escape.compat.ui.CityDecorationLayout
 import com.traffic.escape.compat.ui.DriveCollision
 import com.traffic.escape.compat.ui.DrivePose
 import com.traffic.escape.compat.ui.ExitDrivePath
@@ -14,16 +22,22 @@ import com.traffic.escape.compat.ui.ExitDrivePhase
 import com.traffic.escape.compat.ui.ExitDriveSafety
 import com.traffic.escape.compat.ui.ExitDriveSequence
 import com.traffic.escape.compat.ui.GameLayout
+import com.traffic.escape.compat.ui.GameUiLayout
 import com.traffic.escape.compat.ui.PedestrianLayout
+import com.traffic.escape.compat.ui.PedestrianSystem
+import com.traffic.escape.compat.ui.PedestrianVehicleObstacle
+import com.traffic.escape.compat.ui.PedestrianWalker
 import com.traffic.escape.compat.ui.RoadNetworkLayout
 import com.traffic.escape.compat.ui.TransformedSpriteBounds
 import com.traffic.escape.compat.ui.VehicleSpriteLayout
 import com.traffic.escape.compat.ui.WorldProjection
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class ExitDrivePathTest {
@@ -82,6 +96,67 @@ class ExitDrivePathTest {
     }
 
     @Test
+    fun `exit rolls back after prolonged crossing blockage and permits a retry`() {
+        val board = BoardSize(8, 8)
+        val level = level(board, ExitSide.RIGHT)
+        val engine = PuzzleEngine(level)
+        val controller = TapExitController(engine)
+        val vehicle = level.vehicles.single()
+        val started = assertIs<TapExitResult.Started>(controller.tap(engine.initialState, vehicle.id))
+        val layout = GameLayout.create(400f, 800f, board)
+        val path = ExitDrivePath.create(
+            level,
+            layout,
+            started.exit,
+            vehicle,
+            engine.initialState.positions.single()
+        )
+        val crossing = PedestrianLayout.crossingMarkings(level, layout).single()
+        val crossingDistance = (0..10_000)
+            .map { path.totalDistance * it / 10_000f }
+            .first { crossing.overlapsVehicle(path.poseAt(it), vehicle, layout.cellSize) }
+        val sequence = ExitDriveSequence(path, layout.cellSize * 4f)
+        sequence.advanceToDistance(crossingDistance)
+        val drive = ActiveExitDrive(vehicle.id, vehicle, sequence, crossing)
+        val departingState = controller.markDeparting(engine.initialState, vehicle.id)
+        var crossingOccupied = true
+
+        repeat((ExitDriveSafety.MAX_CROSSING_WAIT_SECONDS * 60f).toInt() + 1) {
+            ExitDriveSafety.advance(listOf(drive), 1f / 60f, layout.cellSize) { _, _ ->
+                crossingOccupied
+            }
+        }
+
+        assertTrue(sequence.isReturningToParking)
+        val heldDistance = sequence.distanceTravelled
+        repeat(30) {
+            ExitDriveSafety.advance(listOf(drive), 1f / 60f, layout.cellSize) { _, _ ->
+                crossingOccupied
+            }
+        }
+        assertEquals(heldDistance, sequence.distanceTravelled)
+
+        crossingOccupied = false
+        repeat(6_000) {
+            if (!sequence.hasReturnedToParking) {
+                ExitDriveSafety.advance(listOf(drive), 1f / 60f, layout.cellSize)
+            }
+        }
+        assertTrue(sequence.hasReturnedToParking)
+        val restoredState = controller.cancelExit(departingState, vehicle.id)
+        assertTrue(engine.isValidState(restoredState))
+        assertEquals(engine.occupiedCells(engine.initialState), engine.occupiedCells(restoredState))
+        var retryState = restoredState
+        repeat(3) {
+            assertIs<TapExitResult.Started>(controller.tap(retryState, vehicle.id))
+            val retryDepartingState = controller.markDeparting(retryState, vehicle.id)
+            retryState = controller.cancelExit(retryDepartingState, vehicle.id)
+            assertTrue(engine.isValidState(retryState))
+            assertEquals(engine.occupiedCells(engine.initialState), engine.occupiedCells(retryState))
+        }
+    }
+
+    @Test
     fun `pedestrians do not affect a vehicle after it clears the zebra crossing`() {
         val board = BoardSize(8, 8)
         val level = level(board, ExitSide.RIGHT)
@@ -115,6 +190,183 @@ class ExitDrivePathTest {
         assertTrue(impacts.isEmpty())
         assertFalse(sequence.isReturningToParking)
         assertTrue(sequence.distanceTravelled > afterCrossingDistance)
+    }
+
+    @Test
+    fun `every production solution exit waits for and clears its pedestrian crossing`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val levels = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
+        assertEquals(130, levels.size)
+
+        levels.forEach { level ->
+            val engine = PuzzleEngine(level)
+            val solution = assertIs<SolverResult.Solved>(BfsSolver().solve(level), level.id).solution
+            val layout = GameLayout.create(720f, 1600f, level.board)
+            val projection = WorldProjection.fit(
+                WorldProjection.sceneBounds(layout),
+                WorldProjection.safeViewport(layout.screenWidth, layout.screenHeight)
+            )
+            val crossings = PedestrianLayout.crossingMarkings(level, layout, projection)
+            val routes = PedestrianLayout.create(
+                level,
+                layout,
+                GameUiLayout.create(layout, 1f),
+                CityDecorationLayout.create(level, layout, projection),
+                projection
+            )
+            var state = engine.initialState
+
+            solution.forEach { move ->
+                val vehicle = level.vehicles.single { it.id == move.vehicleId }
+                val exit = engine.exitForMove(state, move)
+                if (exit != null) {
+                    val crossing = crossings.single { it.exit == exit }
+                    val route = routes.single { exit in it.crossingExits }
+                    val verticalRoute = exit.side == ExitSide.LEFT || exit.side == ExitSide.RIGHT
+                    val crossingCoordinate = if (verticalRoute) crossing.centerY else crossing.centerX
+                    val routeStartCoordinate = if (verticalRoute) route.startY else route.startX
+                    val walker = PedestrianWalker(
+                        route,
+                        initialCharacterIndex = 0,
+                        speed = layout.cellSize * 0.4f,
+                        initialDistance = crossingCoordinate - routeStartCoordinate
+                    )
+                    val pedestrians = PedestrianSystem(listOf(walker), crossings)
+                    assertTrue(pedestrians.isCrossingOccupied(crossing), "${level.id}/$exit")
+
+                    val startPosition = state.positions[engine.vehicles.indexOf(vehicle)]
+                    val path = ExitDrivePath.create(level, layout, exit, vehicle, startPosition, projection)
+                    val crossingDistance = (0..10_000)
+                        .map { path.totalDistance * it / 10_000f }
+                        .first { crossing.overlapsVehicle(path.poseAt(it), vehicle, layout.cellSize) }
+                    val sequence = ExitDriveSequence(path, layout.cellSize * 4f)
+                    sequence.advanceToDistance(crossingDistance)
+                    val drive = ActiveExitDrive(vehicle.id, vehicle, sequence, crossing)
+                    var observedWait = false
+                    var observedClearance = false
+
+                    for (frame in 0 until 3_600) {
+                        val wasOccupied = pedestrians.isCrossingOccupied(crossing)
+                        val previousDistance = sequence.distanceTravelled
+                        ExitDriveSafety.advance(
+                            listOf(drive),
+                            1f / 60f,
+                            layout.cellSize
+                        ) { _, _ -> pedestrians.isCrossingOccupied(crossing) }
+                        if (wasOccupied && sequence.distanceTravelled == previousDistance) {
+                            observedWait = true
+                        }
+                        if (!pedestrians.isCrossingOccupied(crossing)) observedClearance = true
+
+                        val obstacles = if (
+                            !sequence.isReturningToParking &&
+                            crossing.overlapsVehicle(sequence.pose, vehicle, layout.cellSize) &&
+                            !pedestrians.isCrossingOccupied(crossing)
+                        ) {
+                            listOf(PedestrianVehicleObstacle(sequence.pose, vehicle, layout.cellSize))
+                        } else {
+                            emptyList()
+                        }
+                        pedestrians.update(1f / 60f, obstacles)
+                        if (sequence.isComplete) break
+                    }
+
+                    assertTrue(observedWait, "${level.id}/$exit vehicle did not yield.")
+                    assertTrue(observedClearance, "${level.id}/$exit pedestrian did not clear.")
+                    assertTrue(sequence.isComplete, "${level.id}/$exit vehicle did not resume and finish.")
+                    assertTrue(!sequence.isReturningToParking, "${level.id}/$exit rolled back unexpectedly.")
+                }
+                state = assertIs<com.traffic.escape.compat.engine.MoveResult.Success>(
+                    engine.applyMove(state, move),
+                    "${level.id}/${move.vehicleId}"
+                ).state
+            }
+        }
+    }
+
+    @Test
+    fun `multiple simultaneously available exits clear without deadlock on every production level`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val levels = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
+        var supportedLevels = 0
+
+        levels.forEach { level ->
+            val engine = PuzzleEngine(level)
+            val solution = assertIs<SolverResult.Solved>(BfsSolver().solve(level), level.id).solution
+            val layout = GameLayout.create(720f, 1600f, level.board)
+            val projection = WorldProjection.fit(
+                WorldProjection.sceneBounds(layout),
+                WorldProjection.safeViewport(layout.screenWidth, layout.screenHeight)
+            )
+            var state = engine.initialState
+            var checked = false
+
+            solution.forEach { move ->
+                if (!checked) {
+                    val available = engine.exitMoves(state).distinctBy { it.vehicleId }
+                    if (available.size > 1) {
+                        supportedLevels++
+                        checked = true
+                        val drives = available.map { exitMove ->
+                            val vehicle = level.vehicles.single { it.id == exitMove.vehicleId }
+                            val exit = requireNotNull(engine.exitForMove(state, exitMove))
+                            val startPosition = state.positions[engine.vehicles.indexOf(vehicle)]
+                            val path = ExitDrivePath.create(
+                                level,
+                                layout,
+                                exit,
+                                vehicle,
+                                startPosition,
+                                projection
+                            )
+                            ActiveExitDrive(
+                                vehicle.id,
+                                vehicle,
+                                ExitDriveSequence(path, layout.cellSize * 4f)
+                            )
+                        }
+
+                        for (frame in 0 until 6_000) {
+                            ExitDriveSafety.advance(drives, 1f / 60f, layout.cellSize)
+                            drives.indices.forEach { firstIndex ->
+                                for (secondIndex in firstIndex + 1 until drives.size) {
+                                    val first = drives[firstIndex]
+                                    val second = drives[secondIndex]
+                                    if (!first.sequence.isComplete && !second.sequence.isComplete) {
+                                        assertFalse(
+                                            DriveCollision.overlaps(
+                                                first.sequence.pose,
+                                                first.vehicle,
+                                                second.sequence.pose,
+                                                second.vehicle,
+                                                layout.cellSize
+                                            ),
+                                            "${level.id} departure collision: ${first.vehicleId}/${second.vehicleId}"
+                                        )
+                                    }
+                                }
+                            }
+                            if (drives.all { it.sequence.isComplete }) break
+                        }
+                        assertTrue(
+                            drives.all { it.sequence.isComplete },
+                            "${level.id} simultaneously available exits did not finish: " +
+                                drives.joinToString { drive ->
+                                    "${drive.vehicleId}=${drive.sequence.distanceTravelled}/" +
+                                        "${drive.sequence.path.totalDistance}, " +
+                                        "returning=${drive.sequence.isReturningToParking}"
+                                }
+                        )
+                    }
+                }
+                state = assertIs<com.traffic.escape.compat.engine.MoveResult.Success>(
+                    engine.applyMove(state, move),
+                    "${level.id}/${move.vehicleId}"
+                ).state
+            }
+        }
+
+        assertTrue(supportedLevels > 0, "No production level exercised simultaneous exit requests.")
     }
 
     @Test
@@ -528,13 +780,31 @@ class ExitDrivePathTest {
             }
         }
 
+        val nextLeft = drives[0].sequence.path.poseAt(drives[0].sequence.previewDistance(1f / 60f))
+        val nextRight = drives[1].sequence.path.poseAt(drives[1].sequence.previewDistance(1f / 60f))
+        val blockedLeader = DriveCollision.overlaps(
+            nextLeft,
+            drives[0].vehicle,
+            drives[1].sequence.pose,
+            drives[1].vehicle,
+            layout.cellSize
+        )
+        val blockedFollower = DriveCollision.overlaps(
+            nextRight,
+            drives[1].vehicle,
+            drives[0].sequence.pose,
+            drives[0].vehicle,
+            layout.cellSize
+        )
         assertTrue(
             drives.all { it.sequence.isComplete },
             drives.joinToString {
                 "${it.vehicleId}=${it.sequence.distanceTravelled}/${it.sequence.path.totalDistance}," +
-                    "queue=${it.sequence.path.queueDistanceToNetwork}"
+                    "queue=${it.sequence.path.queueDistanceToNetwork},pose=${it.sequence.pose}"
             } +
-                "; corridor=${drives[0].sequence.path.sharedCorridor(drives[1].sequence.path, layout.cellSize)}"
+                "; corridor=${drives[0].sequence.path.sharedCorridor(drives[1].sequence.path, layout.cellSize)}" +
+                "; next-collision=${DriveCollision.overlaps(nextLeft, drives[0].vehicle, nextRight, drives[1].vehicle, layout.cellSize)}" +
+                "; blocked-leader=$blockedLeader,blocked-follower=$blockedFollower"
         )
     }
 
@@ -634,7 +904,205 @@ class ExitDrivePathTest {
             }
         }
 
-        assertTrue(drives.all { it.sequence.isComplete })
+        assertTrue(
+            drives.all { it.sequence.isComplete },
+            drives.joinToString {
+                "${it.vehicleId}=${it.sequence.distanceTravelled}/${it.sequence.path.totalDistance}," +
+                    "returning=${it.sequence.isReturningToParking},pose=${it.sequence.pose}"
+            }
+        )
+    }
+
+    @Test
+    fun `production level departures do not deadlock when started in quick succession`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val level = com.traffic.escape.compat.data.LevelRepository().load(
+            com.badlogic.gdx.files.FileHandle(java.io.File(source.toURI()))
+        )
+        val layout = GameLayout.create(720f, 1600f, level.board)
+        val projection = WorldProjection.fit(
+            WorldProjection.sceneBounds(layout),
+            WorldProjection.safeViewport(layout.screenWidth, layout.screenHeight)
+        )
+        val pending = level.vehicles.map { vehicle ->
+            val exitPosition = if (vehicle.orientation == Orientation.HORIZONTAL) {
+                vehicle.row
+            } else {
+                vehicle.column
+            }
+            val exit = level.exits.single {
+                it.side == vehicle.frontSide && it.position == exitPosition
+            }
+            ActiveExitDrive(
+                vehicle.id,
+                vehicle,
+                ExitDriveSequence(
+                    ExitDrivePath.create(
+                        level,
+                        layout,
+                        exit,
+                        vehicle,
+                        vehicle.initialPosition(),
+                        projection
+                    ),
+                    layout.cellSize * 6f
+                )
+            )
+        }
+        val active = mutableListOf<ActiveExitDrive>()
+        var nextDeparture = 0
+
+        for (frame in 0 until 30_000) {
+            if (nextDeparture < pending.size && frame >= nextDeparture * 30) {
+                active += pending[nextDeparture]
+                nextDeparture++
+            }
+            if (nextDeparture == pending.size && active.all { it.sequence.isComplete }) break
+            ExitDriveSafety.advance(active, 1f / 60f, layout.cellSize)
+        }
+
+        val stalled = active.filterNot { it.sequence.isComplete }
+        val conflicts = stalled.indices.flatMap { firstIndex ->
+            (firstIndex + 1 until stalled.size).mapNotNull { secondIndex ->
+                val first = stalled[firstIndex]
+                val second = stalled[secondIndex]
+                val firstBlocked = DriveCollision.overlaps(
+                    first.sequence.previewPose(1f / 60f),
+                    first.vehicle,
+                    second.sequence.pose,
+                    second.vehicle,
+                    layout.cellSize
+                )
+                val secondBlocked = DriveCollision.overlaps(
+                    second.sequence.previewPose(1f / 60f),
+                    second.vehicle,
+                    first.sequence.pose,
+                    first.vehicle,
+                    layout.cellSize
+                )
+                if (firstBlocked || secondBlocked) {
+                    "${first.vehicleId}->${
+                        if (firstBlocked) second.vehicleId else ""
+                    };${second.vehicleId}->${
+                        if (secondBlocked) first.vehicleId else ""
+                    }"
+                } else {
+                    null
+                }
+            }
+        }
+        assertTrue(
+            active.size == level.vehicles.size && active.all { it.sequence.isComplete },
+            active.joinToString {
+                "${it.vehicleId}=${it.sequence.distanceTravelled}/${it.sequence.path.totalDistance}," +
+                    "pose=${it.sequence.pose}"
+            } + "; immediate-conflicts=$conflicts"
+        )
+    }
+
+    @Test
+    fun `vehicle traffic holds a blocked departure and resumes without returning it to parking`() {
+        val board = BoardSize(8, 8)
+        val row = board.rows / 2
+        val leader = Vehicle(
+            "a-leader",
+            Orientation.HORIZONTAL,
+            2,
+            row,
+            1,
+            ExitSide.RIGHT,
+            skinId = "sedan.red"
+        )
+        val blocker = Vehicle(
+            "b-blocker",
+            Orientation.HORIZONTAL,
+            2,
+            row,
+            3,
+            ExitSide.RIGHT,
+            skinId = "sedan.red"
+        )
+        val exit = Exit(ExitSide.RIGHT, row)
+        val level = LevelDefinition(
+            id = "stalled-departure-traffic",
+            title = "Stalled Departure Traffic",
+            board = board,
+            exits = listOf(exit),
+            targetVehicleId = leader.id,
+            vehicles = listOf(leader, blocker),
+            schemaVersion = 3
+        )
+        val layout = GameLayout.create(400f, 800f, board)
+        val crossing = PedestrianLayout.crossingMarkings(level, layout).single()
+        val paths = listOf(leader, blocker).map { vehicle ->
+            ExitDrivePath.create(level, layout, exit, vehicle, vehicle.initialPosition())
+        }
+        val crossingDistance = (0..10_000)
+            .map { paths.last().totalDistance * it / 10_000f }
+            .first { crossing.overlapsVehicle(paths.last().poseAt(it), blocker, layout.cellSize) }
+        val drives = listOf(leader, blocker).mapIndexed { index, vehicle ->
+            ActiveExitDrive(
+                vehicle.id,
+                vehicle,
+                ExitDriveSequence(
+                    paths[index],
+                    layout.cellSize * 4f
+                ),
+                crossing
+            )
+        }
+        drives.last().sequence.advanceToDistance(crossingDistance)
+
+        var blockedTraffic = true
+        var previousLeaderDistance = drives.first().sequence.distanceTravelled
+        var stationaryFrames = 0
+        var frame = 0
+        while (stationaryFrames < 120 && frame < 2_000) {
+            ExitDriveSafety.advance(drives, 1f / 60f, layout.cellSize) { drive, _ ->
+                blockedTraffic && drive.vehicleId == blocker.id
+            }
+            val currentLeaderDistance = drives.first().sequence.distanceTravelled
+            stationaryFrames = if (kotlin.math.abs(currentLeaderDistance - previousLeaderDistance) < 0.0001f) {
+                stationaryFrames + 1
+            } else {
+                0
+            }
+            previousLeaderDistance = currentLeaderDistance
+            frame++
+        }
+
+        assertTrue(stationaryFrames >= 120)
+        assertFalse(drives.any { it.sequence.isReturningToParking })
+        assertFalse(
+            DriveCollision.overlaps(
+                drives[0].sequence.pose,
+                drives[0].vehicle,
+                drives[1].sequence.pose,
+                drives[1].vehicle,
+                layout.cellSize
+            ),
+            drives.joinToString {
+                "${it.vehicleId}=${it.sequence.distanceTravelled}/${it.sequence.path.totalDistance}," +
+                    "pose=${it.sequence.pose}"
+            }
+        )
+
+        blockedTraffic = false
+        for (nextFrame in 0 until 20_000) {
+            if (drives.all { it.sequence.isComplete }) break
+            ExitDriveSafety.advance(drives, 1f / 60f, layout.cellSize) { drive, _ ->
+                blockedTraffic && drive.vehicleId == blocker.id
+            }
+        }
+
+        assertTrue(
+            drives.all { it.sequence.isComplete },
+            drives.joinToString {
+                "${it.vehicleId}=${it.sequence.distanceTravelled}/${it.sequence.path.totalDistance}," +
+                    "returning=${it.sequence.isReturningToParking},pose=${it.sequence.pose}"
+            } + "; corridor=${paths[0].sharedCorridor(paths[1], layout.cellSize)}"
+        )
+        assertFalse(drives.any { it.sequence.isReturningToParking })
     }
 
     private fun level(board: BoardSize, side: ExitSide): LevelDefinition {

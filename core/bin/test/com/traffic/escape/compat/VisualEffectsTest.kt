@@ -12,6 +12,7 @@ import com.traffic.escape.compat.ui.ExitEffectCleanup
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.MovementEffectTiming
 import com.traffic.escape.compat.ui.VehicleOwnedEffect
+import com.traffic.escape.compat.ui.VictoryConfettiSystem
 import com.traffic.escape.compat.ui.VictoryEffectTimeline
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,6 +20,44 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VisualEffectsTest {
+    @Test
+    fun `victory confetti fires one staggered burst from both cannons`() {
+        val confetti = VictoryConfettiSystem(maximumParticles = 64)
+        confetti.update(0.01f, 400f, 800f)
+        assertEquals(12, confetti.activeParticleCount)
+        assertTrue(confetti.particles.take(6).all { it.active && it.x < 20f && it.velocityX > 0f })
+        assertTrue(confetti.particles.drop(6).take(6).all { it.active && it.x > 380f && it.velocityX < 0f })
+
+        repeat(30) { confetti.update(0.01f, 400f, 800f) }
+        assertTrue(confetti.hasFinishedLaunch)
+        assertEquals(48, confetti.activeParticleCount)
+        repeat(30) { confetti.update(0.01f, 400f, 800f) }
+        assertEquals(48, confetti.activeParticleCount)
+        assertTrue(confetti.activeParticleCount <= 64)
+    }
+
+    @Test
+    fun `victory confetti reaches the top then falls and expires`() {
+        val confetti = VictoryConfettiSystem(maximumParticles = 40)
+        repeat(35) { confetti.update(0.05f, 400f, 800f) }
+        assertTrue(confetti.particles.any { !it.ambient && it.highestY >= 800f })
+        assertTrue(confetti.activeParticleCount in 1..40)
+        repeat(80) { confetti.update(0.05f, 400f, 800f) }
+        assertFalse(confetti.particles.any { it.active && !it.ambient })
+        confetti.reset()
+        assertEquals(0, confetti.activeParticleCount)
+    }
+
+    @Test
+    fun `victory confetti adds sparse ambient particles that fall from above the screen`() {
+        val confetti = VictoryConfettiSystem(maximumParticles = 64)
+        repeat(10) { confetti.update(0.1f, 400f, 800f) }
+
+        val ambient = confetti.particles.firstOrNull { it.active && it.ambient }
+        assertTrue(ambient != null)
+        assertTrue(ambient!!.y in 0f..800f)
+    }
+
     @Test
     fun `vehicle effect center follows horizontal and vertical vehicle placement`() {
         val layout = GameLayout.create(400f, 800f, BoardSize(6, 6))

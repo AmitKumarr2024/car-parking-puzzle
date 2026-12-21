@@ -16,7 +16,9 @@ sealed interface SolverResult {
         val solution: List<Move>,
         override val exploredStates: Int,
         override val expandedStates: Int,
-        override val generatedMoves: Int
+        override val generatedMoves: Int,
+        val optimalSolutionCount: Int? = 1,
+        val minimumRepositionCount: Int? = null
     ) : SolverResult
 
     data class Unsolvable(
@@ -39,6 +41,30 @@ sealed interface SolverResult {
     }
 }
 
+object SolverStateKey {
+    fun serialize(engine: PuzzleEngine, state: BoardState): String {
+        require(state.positions.size == engine.vehicles.size) { "State does not match this level." }
+        return buildString {
+            append("target=").append(if (state.targetEscaped) '1' else '0')
+            engine.vehicles.forEachIndexed { index, vehicle ->
+                val position = state.positions[index]
+                append('|')
+                    .append(vehicle.id.length).append(':').append(vehicle.id)
+                    .append('@').append(position.row).append(',').append(position.column)
+                    .append(if (vehicle.id in state.clearedVehicleIds) '1' else '0')
+                    .append(if (vehicle.id in state.departingVehicleIds) '1' else '0')
+            }
+            val knownIds = engine.vehicles.mapTo(mutableSetOf()) { it.id }
+            state.clearedVehicleIds.filterNot(knownIds::contains).sorted().forEach {
+                append("|unknown-cleared:").append(it.length).append(':').append(it)
+            }
+            state.departingVehicleIds.filterNot(knownIds::contains).sorted().forEach {
+                append("|unknown-departing:").append(it.length).append(':').append(it)
+            }
+        }
+    }
+}
+
 class BfsSolver(private val maxStates: Int = DEFAULT_MAX_STATES) {
     init {
         require(maxStates > 0) { "Search limit must be positive." }
@@ -50,25 +76,40 @@ class BfsSolver(private val maxStates: Int = DEFAULT_MAX_STATES) {
 
         val engine = PuzzleEngine(level)
         val start = initialState ?: engine.initialState
+        val stateErrors = engine.validateState(start)
+        if (stateErrors.isNotEmpty()) return SolverResult.InvalidLevel(stateErrors)
         if (engine.isLevelComplete(start)) {
-            return SolverResult.Solved(emptyList(), 1, 0, 0)
-        }
-        if (level.schemaVersion in LEGACY_TAP_ONLY_SCHEMA_RANGE) {
-            return solveTapOnly(engine, start)
+            return SolverResult.Solved(emptyList(), 1, 0, 0, minimumRepositionCount = 0)
         }
         if (maxStates < 1) {
             return SolverResult.SearchLimitExceeded(0, 0, 0, maxStates)
         }
 
-        val queue = ArrayDeque<BoardState>()
-        val predecessors = mutableMapOf<BoardState, Pair<BoardState, Move>?>()
-        queue.addLast(start)
-        predecessors[start] = null
+        val startKey = SolverStateKey.serialize(engine, start)
+        val queue = ArrayDeque<String>()
+        val nodes = linkedMapOf(
+            startKey to SearchNode(
+                start,
+                previousKey = null,
+                move = null,
+                depth = 0,
+                shortestPathCount = 1,
+                minimumRepositionCount = 0
+            )
+        )
+        queue.addLast(startKey)
         var expanded = 0
         var generated = 0
+        var goalKey: String? = null
+        var goalDepth: Int? = null
+        val goalKeys = mutableSetOf<String>()
+        var multiplicityComplete = true
 
-        while (queue.isNotEmpty()) {
-            val state = queue.removeFirst()
+        search@ while (queue.isNotEmpty()) {
+            val currentKey = queue.removeFirst()
+            val node = nodes.getValue(currentKey)
+            if (goalDepth != null && node.depth >= goalDepth) continue
+            val state = node.state
             val moves = availableMoves(engine, state)
             expanded++
             generated += moves.size
@@ -77,46 +118,77 @@ class BfsSolver(private val maxStates: Int = DEFAULT_MAX_STATES) {
                 val applied = engine.applyMove(state, move)
                 if (applied !is MoveResult.Success) continue
                 val next = applied.state
-                if (next in predecessors) continue
-                if (predecessors.size >= maxStates) {
-                    return SolverResult.SearchLimitExceeded(predecessors.size, expanded, generated, maxStates)
+                val nextDepth = node.depth + 1
+                val nextKey = SolverStateKey.serialize(engine, next)
+                val existing = nodes[nextKey]
+                if (existing != null) {
+                    if (existing.depth == nextDepth) {
+                        existing.shortestPathCount =
+                            (existing.shortestPathCount + node.shortestPathCount).coerceAtMost(2)
+                        val repositionCount = node.minimumRepositionCount + if (move.escapes) 0 else 1
+                        if (repositionCount < existing.minimumRepositionCount) {
+                            existing.minimumRepositionCount = repositionCount
+                            existing.previousKey = currentKey
+                            existing.move = move
+                        }
+                    }
+                    continue
                 }
-                predecessors[next] = state to move
+                if (nodes.size >= maxStates) {
+                    if (goalKey == null) {
+                        return SolverResult.SearchLimitExceeded(nodes.size, expanded, generated, maxStates)
+                    }
+                    multiplicityComplete = false
+                    break@search
+                }
+                nodes[nextKey] = SearchNode(
+                    state = next,
+                    previousKey = currentKey,
+                    move = move,
+                    depth = nextDepth,
+                    shortestPathCount = node.shortestPathCount,
+                    minimumRepositionCount = node.minimumRepositionCount + if (move.escapes) 0 else 1
+                )
                 if (engine.isLevelComplete(next)) {
-                    val solution = reconstruct(start, next, predecessors)
-                    verifySolution(engine, start, solution)
-                    return SolverResult.Solved(solution, predecessors.size, expanded, generated)
+                    if (goalKey == null) {
+                        goalKey = nextKey
+                        goalDepth = nextDepth
+                    }
+                    if (nextDepth == goalDepth) goalKeys += nextKey
+                    continue
                 }
-                queue.addLast(next)
+                if (goalDepth == null || nextDepth < goalDepth) {
+                    queue.addLast(nextKey)
+                }
             }
         }
-        return SolverResult.Unsolvable(predecessors.size, expanded, generated)
+        val solvedKey = goalKeys.minByOrNull { nodes.getValue(it).minimumRepositionCount } ?: goalKey
+        if (solvedKey != null) {
+            val solution = reconstruct(startKey, solvedKey, nodes)
+            verifySolution(engine, start, solution)
+            val pathCount = goalKeys.sumOf { nodes.getValue(it).shortestPathCount }.coerceAtMost(2)
+            return SolverResult.Solved(
+                solution,
+                nodes.size,
+                expanded,
+                generated,
+                optimalSolutionCount = if (multiplicityComplete || pathCount >= 2) pathCount else null,
+                minimumRepositionCount = nodes.getValue(solvedKey).minimumRepositionCount
+                    .takeIf { multiplicityComplete }
+            )
+        }
+        return SolverResult.Unsolvable(nodes.size, expanded, generated)
     }
 
-    private fun solveTapOnly(engine: PuzzleEngine, start: BoardState): SolverResult {
-        var state = start
-        val solution = mutableListOf<Move>()
-        var generated = 0
-        while (!engine.isLevelComplete(state)) {
-            val candidates = engine.exitMoves(state)
-            generated += candidates.size
-            val move = candidates.firstOrNull()
-                ?: return SolverResult.Unsolvable(solution.size + 1, solution.size, generated)
-            if (solution.size + 1 >= maxStates) {
-                return SolverResult.SearchLimitExceeded(solution.size + 1, solution.size, generated, maxStates)
-            }
-            val result = engine.applyMove(state, move)
-            check(result is MoveResult.Success) { "Engine rejected an eligible tap-to-exit move." }
-            solution += move
-            state = result.state
-        }
-        verifySolution(engine, start, solution)
-        return SolverResult.Solved(solution, solution.size + 1, solution.size, generated)
-    }
+    fun blockingVehicles(level: LevelDefinition, state: BoardState, move: Move): List<String> =
+        PuzzleEngine(level).blockingVehicles(state, move)
 
     private fun availableMoves(engine: PuzzleEngine, state: BoardState): List<Move> {
         if (engine.level.schemaVersion >= FLEXIBLE_EXIT_SCHEMA) {
             val exits = engine.exitMoves(state)
+            // In all-vehicles-must-exit levels, an available exit only removes occupancy.
+            // Taking it first cannot block a later move, so slides are unnecessary until
+            // every currently available exit has been explored.
             if (exits.isNotEmpty()) return exits
         }
         val result = mutableListOf<Move>()
@@ -133,16 +205,16 @@ class BfsSolver(private val maxStates: Int = DEFAULT_MAX_STATES) {
     }
 
     private fun reconstruct(
-        start: BoardState,
-        goal: BoardState,
-        predecessors: Map<BoardState, Pair<BoardState, Move>?>
+        startKey: String,
+        goalKey: String,
+        nodes: Map<String, SearchNode>
     ): List<Move> {
         val reversed = mutableListOf<Move>()
-        var current = goal
-        while (current != start) {
-            val previous = predecessors[current] ?: error("Missing predecessor while reconstructing solution.")
-            reversed += previous.second
-            current = previous.first
+        var current = goalKey
+        while (current != startKey) {
+            val node = nodes[current] ?: error("Missing state while reconstructing solution.")
+            reversed += node.move ?: error("Missing predecessor move while reconstructing solution.")
+            current = node.previousKey ?: error("Missing predecessor while reconstructing solution.")
         }
         return reversed.asReversed()
     }
@@ -159,9 +231,17 @@ class BfsSolver(private val maxStates: Int = DEFAULT_MAX_STATES) {
         check(engine.isLevelComplete(state)) { "Solver solution did not clear every required vehicle." }
     }
 
+    private data class SearchNode(
+        val state: BoardState,
+        var previousKey: String?,
+        var move: Move?,
+        val depth: Int,
+        var shortestPathCount: Int,
+        var minimumRepositionCount: Int
+    )
+
     private companion object {
         const val DEFAULT_MAX_STATES = 250_000
         const val FLEXIBLE_EXIT_SCHEMA = 5
-        val LEGACY_TAP_ONLY_SCHEMA_RANGE = 3..4
     }
 }

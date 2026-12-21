@@ -27,6 +27,9 @@ object BoardValidator {
         if (level.schemaVersion >= 4 && level.pedestrianNavigation == null) {
             errors += "Schema version four levels must declare pedestrian navigation."
         }
+        if (level.schemaVersion >= 6 && level.difficulty == null) {
+            errors += "Schema version six levels must declare a difficulty."
+        }
         if (level.optimalMoveCount != null && level.optimalMoveCount <= 0) {
             errors += "Optimal move count must be positive."
         }
@@ -46,6 +49,7 @@ object BoardValidator {
             }
         }
         if (level.vehicles.isEmpty()) errors += "Level must contain at least one vehicle."
+        val allowsReverseExits = level.schemaVersion >= 5
 
         val duplicateIds = level.vehicles.groupBy { it.id }.filterValues { it.size > 1 }.keys
         if (duplicateIds.isNotEmpty()) {
@@ -129,7 +133,7 @@ object BoardValidator {
                     errors += "Vehicle '${vehicle.id}' front side must match its orientation."
                 }
                 val hasAlignedExit = level.exits.any { exit ->
-                    exit.side == vehicle.frontSide && when (exit.side) {
+                    (allowsReverseExits || exit.side == vehicle.frontSide) && when (exit.side) {
                         ExitSide.LEFT, ExitSide.RIGHT -> exit.position == vehicle.row
                         ExitSide.TOP, ExitSide.BOTTOM -> exit.position == vehicle.column
                     }
@@ -139,9 +143,13 @@ object BoardValidator {
                 }
             }
 
-            val endRow = vehicle.row + if (vehicle.orientation == Orientation.VERTICAL) vehicle.length else 1
-            val endColumn = vehicle.column + if (vehicle.orientation == Orientation.HORIZONTAL) vehicle.length else 1
-            if (vehicle.row < 0 || vehicle.column < 0 || endRow > board.rows || endColumn > board.columns) {
+            val endRow = vehicle.row.toLong() +
+                if (vehicle.orientation == Orientation.VERTICAL) vehicle.length.toLong() else 1L
+            val endColumn = vehicle.column.toLong() +
+                if (vehicle.orientation == Orientation.HORIZONTAL) vehicle.length.toLong() else 1L
+            if (vehicle.row < 0 || vehicle.column < 0 ||
+                endRow > board.rows || endColumn > board.columns
+            ) {
                 errors += "Vehicle '${vehicle.id}' is outside the board."
             }
         }
@@ -151,7 +159,7 @@ object BoardValidator {
             errors += "Target vehicle '${level.targetVehicleId}' must exist exactly once."
         } else {
             val hasAlignedExit = level.exits.any { exit ->
-                exit.side == target.frontSide && when (exit.side) {
+                (allowsReverseExits || exit.side == target.frontSide) && when (exit.side) {
                     ExitSide.LEFT, ExitSide.RIGHT ->
                         target.orientation == Orientation.HORIZONTAL && target.row == exit.position
                     ExitSide.TOP, ExitSide.BOTTOM ->

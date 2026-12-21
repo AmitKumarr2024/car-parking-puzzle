@@ -3,11 +3,15 @@ package com.traffic.escape.compat
 import com.badlogic.gdx.files.FileHandle
 import com.traffic.escape.compat.data.LevelRepository
 import com.traffic.escape.compat.engine.PuzzleEngine
+import com.traffic.escape.compat.engine.MoveResult
+import com.traffic.escape.compat.model.LevelDifficulty
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.PedestrianArea
 import com.traffic.escape.compat.model.Position
 import com.traffic.escape.compat.solver.BfsSolver
+import com.traffic.escape.compat.solver.DifficultyCategory
 import com.traffic.escape.compat.solver.SolverResult
+import com.traffic.escape.compat.validation.LevelCatalogValidator
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -43,6 +47,71 @@ class LevelRepositoryTest {
                 assertEquals(expected, solved.solution.size, "Level '${level.id}' optimal count must be verified.")
             }
         }
+    }
+
+    @Test
+    fun `production catalog validator accepts all packaged levels`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json")) {
+            "Packaged level source files must be available to core tests."
+        }
+        val levels = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
+
+        assertEquals(130, levels.size)
+        assertEquals(
+            (1..130).toList(),
+            levels.map { it.id.substringAfterLast('-').toInt() },
+            "The production catalogue must contain every numbered level from 1 through 130."
+        )
+        val report = LevelCatalogValidator.validate(levels)
+
+        assertTrue(report.isValid, report.errors.joinToString("\n"))
+        assertEquals(130, report.analyses.size)
+        assertTrue(report.warnings.isEmpty(), report.warnings.joinToString("\n"))
+        val levelsByNumber = levels.associateBy { it.id.substringAfterLast('-').toInt() }
+        for (number in 1..10) {
+            assertEquals(
+                DifficultyCategory.EASY,
+                report.analyses.getValue(levelsByNumber.getValue(number).id).difficulty.difficulty
+            )
+        }
+        for (number in 11..20) {
+            val analysis = report.analyses.getValue(levelsByNumber.getValue(number).id)
+            assertEquals(DifficultyCategory.MEDIUM, analysis.difficulty.difficulty)
+            assertEquals(1, analysis.requiredRepositionCount)
+        }
+        for (number in 21..30) {
+            val analysis = report.analyses.getValue(levelsByNumber.getValue(number).id)
+            assertEquals(DifficultyCategory.HARD, analysis.difficulty.difficulty)
+            assertEquals(2, analysis.requiredRepositionCount)
+        }
+    }
+
+    @Test
+    fun `level two is the verified two-car two-exit tutorial`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val level = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
+            .single { it.id == "level-2" }
+        val engine = PuzzleEngine(level)
+        val solution = assertIs<SolverResult.Solved>(BfsSolver().solve(level)).solution
+
+        assertEquals(2, level.vehicles.size)
+        assertEquals(2, solution.size)
+        assertTrue(solution.all { it.escapes })
+        assertEquals(level.vehicles.map { it.id }.toSet(), solution.map { it.vehicleId }.toSet())
+        var state = engine.initialState
+        solution.forEach { move ->
+            val vehicle = level.vehicles.single { it.id == move.vehicleId }
+            assertTrue(
+                level.exits.any { exit ->
+                    exit.side == vehicle.frontSide &&
+                        engine.canVehicleExit(state, vehicle.id, exit)
+                },
+                "Vehicle '${vehicle.id}' must have an available exit on its declared front side."
+            )
+            assertTrue(engine.exitForMove(state, move) != null)
+            state = assertIs<MoveResult.Success>(engine.applyMove(state, move)).state
+        }
+        assertTrue(engine.isLevelComplete(state))
     }
 
     @Test
@@ -93,13 +162,27 @@ class LevelRepositoryTest {
     }
 
     @Test
+    fun `parses schema six difficulty without reinterpreting existing row and column values`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val json = FileHandle(File(source.toURI())).readString("UTF-8")
+            .replaceFirst("\"schemaVersion\": 5", "\"schemaVersion\": 6")
+            .replaceFirst("\"title\": \"Level 1\",", "\"title\": \"Level 1\",\n  \"difficulty\": \"EASY\",")
+
+        val level = LevelRepository().parse(json)
+
+        assertEquals(12, level.board.rows)
+        assertEquals(8, level.board.columns)
+        assertEquals(LevelDifficulty.EASY, level.difficulty)
+    }
+
+    @Test
     fun `parses configured pedestrian routes crossings and bounds`() {
         val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
         val level = LevelRepository().load(FileHandle(File(source.toURI())))
         val navigation = requireNotNull(level.pedestrianNavigation)
 
         assertEquals(5, level.schemaVersion)
-        assertEquals(3, navigation.populationLimit)
+        assertEquals(1, navigation.populationLimit)
         assertEquals(442L, navigation.randomSeed)
         assertEquals(setOf(PedestrianArea.SIDEWALK, PedestrianArea.PARKING_CORRIDOR), navigation.walkableAreas)
         assertEquals(listOf("west-midblock", "east-midblock"), navigation.routes.single().crossings)
@@ -155,8 +238,70 @@ class LevelRepositoryTest {
     }
 
     @Test
+    fun `reports duplicate layouts and configurable trivial-solution warnings`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val level = LevelRepository().load(FileHandle(File(source.toURI())))
+        val duplicate = level.copy(id = "level-copy", title = "Renamed Duplicate")
+        val duplicateReport = LevelCatalogValidator.validate(listOf(level, duplicate))
+        assertTrue(duplicateReport.errors.any { "Duplicate level layouts" in it })
+
+        val target = level.vehicles.single { it.id == level.targetVehicleId }
+        val trivial = level.copy(
+            id = "level-trivial",
+            title = "One Car",
+            exits = listOf(com.traffic.escape.compat.model.Exit(com.traffic.escape.compat.model.ExitSide.RIGHT, 2)),
+            vehicles = listOf(target),
+            optimalMoveCount = 1
+        )
+        val trivialReport = LevelCatalogValidator.validate(
+            listOf(trivial),
+            minimumNonTrivialMoves = 2
+        )
+        assertTrue(trivialReport.isValid)
+        assertTrue(trivialReport.warnings.any { "below the configured 2-move" in it })
+        assertEquals(1, trivialReport.analyses.getValue(trivial.id).solution.size)
+    }
+
+    @Test
+    fun `catalog reports unused exits and incorrect declared optimum`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val production = LevelRepository().load(FileHandle(File(source.toURI())))
+        val target = production.vehicles.single { it.id == production.targetVehicleId }
+        val singleVehicle = production.copy(
+            id = "single-vehicle",
+            exits = listOf(com.traffic.escape.compat.model.Exit(com.traffic.escape.compat.model.ExitSide.RIGHT, 2)),
+            vehicles = listOf(target),
+            optimalMoveCount = 1
+        )
+
+        val unusedExit = singleVehicle.copy(
+            id = "unused-exit",
+            exits = singleVehicle.exits + com.traffic.escape.compat.model.Exit(
+                com.traffic.escape.compat.model.ExitSide.LEFT,
+                9
+            )
+        )
+        val wrongOptimum = singleVehicle.copy(id = "wrong-optimum", optimalMoveCount = 2)
+
+        val report = LevelCatalogValidator.validate(listOf(unusedExit, wrongOptimum))
+
+        assertTrue(report.errors.any { "exit LEFT 9 has no vehicle aligned" in it })
+        assertTrue(report.errors.any { "declared optimalMoves 2 does not match solver optimum 1" in it })
+    }
+
+    @Test
+    fun `reports invalid enum values with their level id`() {
+        val invalid = LEVEL_JSON.replace("\"orientation\": \"HORIZONTAL\"", "\"orientation\": \"DIAGONAL\"")
+        val error = assertFailsWith<IllegalArgumentException> { LevelRepository().parse(invalid) }
+
+        assertTrue(error.message?.contains("level-1") == true)
+        assertTrue(error.message?.contains("orientation") == true)
+        assertTrue(error.message?.contains("DIAGONAL") == true)
+    }
+
+    @Test
     fun `rejects unsupported level schema versions`() {
-        val unsupported = LEVEL_JSON.replace("\"schemaVersion\": 1", "\"schemaVersion\": 6")
+        val unsupported = LEVEL_JSON.replace("\"schemaVersion\": 1", "\"schemaVersion\": 7")
         val error = assertFailsWith<IllegalArgumentException> {
             LevelRepository().parse(unsupported)
         }

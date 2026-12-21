@@ -28,6 +28,15 @@ internal object VehicleSpriteLayout {
         )
     }
 
+    fun visibleFitForVehicle(vehicle: Vehicle, targetVehicleId: String, cellSize: Float): SpriteFit {
+        val fit = fitForVehicle(vehicle, targetVehicleId, cellSize)
+        return if (vehicle.orientation == Orientation.HORIZONTAL) {
+            SpriteFit(fit.height, fit.width)
+        } else {
+            fit
+        }
+    }
+
     fun fitForVehicle(
         vehicleLength: Int,
         cellSize: Float,

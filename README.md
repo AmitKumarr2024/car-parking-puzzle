@@ -2,9 +2,9 @@
 
 ### Think. Slide. Escape.
 
-GridShift is an Android puzzle game prototype built with Kotlin and libGDX. Its current packaged level uses an 8 × 12 parking board and a tap-to-exit objective.
+GridShift is an Android puzzle game prototype built with Kotlin and libGDX. Its 100-level catalogue uses 8 × 12 parking boards and a tap-to-exit objective.
 
-> **Project status:** playable prototype, not a production release. One level is packaged. The implementation and verification notes below describe source and existing reports; they are not a fresh build or device test.
+> **Project status:** playable prototype, not a production release. The implementation and verification notes below describe source and existing reports; they are not a fresh build or device test.
 
 ## Table of Contents
 
@@ -21,25 +21,30 @@ GridShift is an Android puzzle game prototype built with Kotlin and libGDX. Its 
 
 ## Gameplay
 
-The packaged Level 1 is an 8-column × 12-row board with 33 vehicles. Drag vehicles along their orientation-constrained lanes and toward configured exits; obstructed exit attempts record collisions, and the third collision opens the Level Failed screen with Retry and Levels actions. Failure does not record completion or change saved stars and best moves. The clearance timer starts on the first vehicle move. Vehicles travel along the surrounding loop road and are removed after their exit journey; Victory is delayed until the required vehicles have cleared.
+The 130-level catalogue keeps the original 12-row × 8-column boards for Levels 1–100 and adds 6×6 Easy, 8-column × 6-row Medium, and 10-column × 6-row Hard boards in Pack 5. Level 1 has 33 vehicles. Drag vehicles along their orientation-constrained lanes and toward configured exits. Obstructed exits provide feedback, and pedestrian-blocked departures roll back safely for unlimited retries. There are no lives, Game Over, collision-based deductions, move-limit penalties, or timer penalties. The clearance timer starts on the first vehicle move. Vehicles travel along the surrounding loop road and are removed after their exit journey; Victory is delayed until the required vehicles have cleared.
 
-The current JSON level uses schema version 3 and records 33 optimal moves. The engine and loader also support rectangular boards and schema versions 1 and 2. Level definitions can describe exits on all four sides, but only the packaged level is playable in the app. Existing tests include alternate dimensions and exit directions.
+Levels 1–100 retain schema version 5; the new Pack 5 levels use schema version 6 with explicit difficulty metadata. The loader remains compatible with earlier schemas and rectangular boards. Packs unlock after 30, 50, 80, and 100 completed levels; the original packs and their requirements are unchanged. Level definitions support exits on all four sides.
 
 ## Implemented Features
 
-- Splash and startup loading, home, level-selection, How to Play tutorial, gameplay, pause, settings, victory, and Level Failed flows.
-- Puzzle validation, front-side exits, collision/lives tracking, exit animation, timer, and completion statistics.
-- JSON parsing for schema versions 1–3, a BFS solver, and level-progress persistence through libGDX Preferences.
+- Splash and startup loading, home, level-selection, How to Play tutorial, gameplay, pause, settings, victory, and safe obstruction-retry flows.
+- Puzzle validation, front-side exits, collision feedback without lives or collision-based penalties, safe exit rollback/retry, and completion statistics.
+- JSON parsing for schema versions 1–6, rectangular board validation, a BFS solver, and level-progress persistence through libGDX Preferences.
 - Settings persist sound effects, music, vibration, UI scale, and orientation; Privacy remains in Settings, and a dedicated About screen provides Play Store rating, Android sharing, and configurable email contact actions.
-- Progress records selected level, best stars, best time, and best moves. The victory screen shows run statistics and offers replay, level selection, and next-level navigation when another level is available. Only one level is currently packaged, so there is no playable next level.
+- Progress records selected level, best stars, best time, and best moves. The victory screen shows run statistics and offers replay, level selection, and next-level navigation. The 130-level catalogue unlocks progressively at 30, 50, 80, and 100 completed levels.
+- Level Selection labels Levels 1–100 from active pedestrian count and uses explicit EASY/MEDIUM/HARD metadata for Pack 5. Pack 5 board sizes are 6×6, 8×6, and 10×6 (width × height); details are in [Progressive Level Packs](docs/levels/level-packs.md).
+- The offline coin wallet rewards first clears and replays, with an optional 3-star move-based bonus. Three free hints per attempt and two starter charges for Clear Path and Slow Motion are used before coin costs (10/30/20); no purchases or backend are used. Wallet balance and reward records persist locally.
+- Daily challenges track completed levels, vehicle exits, timed clears, and clean clears using local gameplay events. Challenge claims and an optional rewarded-ad coin bonus use the same local wallet. The clock, streak, ad consent, and test/release ad configuration limitations are documented in [Daily Challenges and Ads](docs/daily-challenges-and-ads.md).
+- The Awards screen shows local achievements and player statistics for completed levels, exited vehicles, completed-run play time, best completion times, lifetime earned coins, and the current daily streak. Stable local achievement IDs and save/recovery behavior are documented in [Achievements and Player Statistics](docs/achievements-and-statistics.md).
 - Car sprites, UI/environment assets, and visual effects are loaded through the shared `AssetManager`. Gameplay road geometry is drawn procedurally.
-- Undo restores the previous non-exit move. Hint runs a BFS search for the current board and highlights its suggested move.
+- Undo restores only a valid previous in-board state and is unavailable during active movement or exits. Hint uses BFS to suggest and highlight a legal next move. Optional Clear Path guidance and visual-only Slow Motion boosters are available from Pause; each starts with two local charges and has no automatic refill.
 
 ## Planned and Partial Features
 
 - City decoration and pedestrian renderer classes/layouts exist but are not composed into the gameplay screen. City/environment artwork is used by menu backdrops; road tiles are not the gameplay road renderer.
-- Audio management and event hooks are present, but the asset audit has not confirmed the audible purpose of the files or their device playback; see the [audio audit](assets/audio/audio-audit-report.md).
-- The level set, persistence/progression experience, and device coverage are limited by the single packaged level.
+- Local audio uses separate persisted music/SFX controls, three looping screen tracks, and gameplay/UI event cues through the shared `GameAudioManager`. The mapped files remain unconfirmed by manual listening, and device playback/lifecycle have not been tested; see the [audio audit](assets/audio/audio-audit-report.md).
+- The 100-level catalogue and progress/economy persistence have automated regression coverage; physical-device gameplay and touch coverage remain limited.
+- Live AdMob/UMP interactions, ad pause/resume lifecycle behavior, and daily challenge flows on a physical device have not been tested. Banners and interstitials are intentionally not included.
 
 ## Technology Stack
 
@@ -56,6 +61,8 @@ Versions below are taken from the project configuration.
 | Android target SDK | API 36 |
 | Android minimum SDK | API 23 |
 | Android Build Tools | 36.0.0 |
+| Google Mobile Ads SDK | 24.9.0 |
+| Google UMP SDK | 4.0.0 |
 | JUnit Jupiter | 5.11.4 |
 
 The Android application module is `android`; the reusable game and puzzle code is in `core`. The current Android application ID is `com.traffic.escape.compat`, and its launcher label is `Traffic Escape - Prototype`. The Gradle root project is still named `traffic-escape-compatibility-test`; these identifiers have not yet been changed to the GridShift brand.
@@ -71,7 +78,7 @@ The Android application module is `android`; the reusable game and puzzle code i
 ├── core/
 │   ├── src/main/kotlin/com/traffic/escape/compat/
 │   │   ├── audio/      # Audio catalogs, playback, and settings
-│   │   ├── data/       # JSON level and progress repositories
+│   │   ├── data/       # JSON level, progress, and coin wallet repositories
 │   │   ├── engine/     # board validation, movement, move counter
 │   │   ├── model/      # level, vehicle, board, exit, and move models
 │   │   ├── screens/    # Splash, loading, home, levels, gameplay, pause, settings, victory
@@ -111,7 +118,7 @@ The `assets/` directory contains catalogued resources and source sheets. Integra
 | Nature | 29 assets | [Nature manifest](assets/nature-manifest.json) |
 | Visual effects | 22 assets | [Effects manifest](assets/effects-manifest.json) |
 | UI | 27 assets | [UI manifest](assets/ui-manifest.json) and [extraction report](assets/ui-extraction-report.md) |
-| Audio | 12 SFX and 4 music files; purpose matches remain unconfirmed pending listening | [Audio manifest](assets/audio/audio-manifest.json) and [audit report](assets/audio/audio-audit-report.md) |
+| Audio | 12 SFX and 4 music files; 10 SFX and 3 music tracks are mapped at runtime, but purpose matches remain unconfirmed pending listening | [Audio manifest](assets/audio/audio-manifest.json) and [audit report](assets/audio/audio-audit-report.md) |
 
 Original or supplied source images are kept under `assets/source/`. Category previews are available alongside the relevant asset collections.
 
@@ -157,7 +164,7 @@ The toolkit resolves the configured device and uses explicit `adb -s <serial>` t
 
 ### Fast phone development
 
-The PowerShell scripts serialize their own Gradle builds and phone deployments. They use the existing Gradle 8.13 wrapper, incremental tasks, and do not run `clean`.
+The PowerShell scripts serialize their own Gradle builds and phone deployments. `build-android.ps1` uses the existing Gradle 8.13 wrapper with incremental tasks in `%TEMP%\traffic-puzzle-gradle-build`, avoiding contention with IDE-owned workspace outputs; it publishes the APK to `android\build\outputs\apk\debug\startup-loading-debug.apk`. The script does not run `clean`.
 
 ```powershell
 # Build, install, launch, then keep Logcat and PNG/UI-config sync running
@@ -222,7 +229,7 @@ On Windows with Android Platform Tools 37.0.3, the toolkit sets `ADB_USB_LEGACY=
 
 Run `.\scripts\cleanup-logs.ps1` for manual cleanup. It reports each deleted path and reclaimed bytes, skips active or locked files, and only operates on the toolkit's named logs and ADB rotations; it does not scan or delete source files, assets, Gradle data, APKs, or other user files. Cleanup is safe to run repeatedly.
 
-The existing **Start Development Environment** and new **Android: Start Development (Auto)**, **Connect Wireless Device**, **Deploy to Selected Device**, **Launch scrcpy**, **Check Connected Devices**, **Disconnect Wireless Device**, and **Bootstrap USB to Wi-Fi (Explicit)** tasks are available from VS Code's **Terminal → Run Task** menu. The combined task runs PowerShell directly so Ctrl+C reaches the supervisor instead of an intermediate shell. Generated `.gradle`, `.kotlin`, and `build` paths are excluded from workspace watchers/search to reduce IDE contention with Gradle outputs. If `processDebugResources` still reports a locked `R.jar`, inspect the specific lock holder and restart only that owning IDE service; do not terminate all Java processes.
+The existing **Start Development Environment** and new **Android: Start Development (Auto)**, **Connect Wireless Device**, **Deploy to Selected Device**, **Launch scrcpy**, **Check Connected Devices**, **Disconnect Wireless Device**, and **Bootstrap USB to Wi-Fi (Explicit)** tasks are available from VS Code's **Terminal → Run Task** menu. The combined task runs PowerShell directly so Ctrl+C reaches the supervisor instead of an intermediate shell. Generated `.gradle`, `.kotlin`, and `build` paths are excluded from workspace watchers/search to reduce IDE contention with Gradle outputs. Direct Gradle builds that report a locked `R.jar` should be diagnosed by checking the specific lock holder and restarting only that owning IDE service; do not terminate all Java processes.
 
 ### Runtime UI and asset preview
 
@@ -232,7 +239,7 @@ Edit [`dev-tools/ui-config.json`](dev-tools/ui-config.json); the companion [`dev
 
 PNG creations, edits, renames, and deletions under `assets/` are watched automatically. Changed files are copied to the app-specific external `dev-tools/assets/` directory via a temporary file and published only after transfer completes; the runtime reload request is sent afterward and applied on the render thread. Runtime overrides must match the dimensions registered in the existing UI, car, environment, effect, or pedestrian catalogs. Deleted overrides fall back to packaged assets. Unsupported or dimension-mismatched files are rejected and leave the current texture intact. The overlay's **Reload assets** control reloads supported overrides already on the device; it does not copy files from the PC. Non-PNG assets and Kotlin/Gradle source changes require a rebuild and redeployment. Developer controls and external override access are gated by `BuildConfig.DEBUG`.
 
-The core test suite currently passes with 189 tests. Android build and connected-device results are recorded after running the workflow for this change; prior device/build notes in the status and changelog files are historical.
+Latest Phase 13 verification: the full core suite passed with 270 tests (0 failures, errors, or skips); the core build and isolated Android APK build exited 0. Galaxy M12 install/launch smoke preserved progress; gameplay and physical-touch QA remain untested. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for APK details and scope.
 
 ## Roadmap
 
@@ -240,19 +247,18 @@ Status reflects the code and project notes in this repository. “Partial” mea
 
 ### Implemented in the current source
 
-- One schema-v3, 8×12 playable level; tap-to-exit gameplay, loop-road departure, collision/lives, timer, victory, and retry flows.
-- Home/level-selection/pause/settings/victory screens, audio settings, and persisted selected level, stars, and best time.
+- One hundred schema-v3, 8×12 playable levels; tap-to-exit gameplay, loop-road departure, collision feedback, victory, and safe retry flows.
+- Home/level-selection/pause/settings/victory screens, audio settings, and persisted selected level, per-level stars, best time, and best moves.
 - Car/UI/effect rendering and a procedural gameplay road; shared asset loading and disposal.
 - Generic puzzle validation/solver and schema-v1/v2 compatibility.
 
 ### Remaining or unverified
 
-- Add and validate more packaged levels; verify progression across multiple levels.
-- Decide and implement a functional Undo and a solver-based Hint if desired; current UI disables Undo and Hint is not BFS-based.
-- Resolve the three failures in the existing XML test reports, then run tests safely. Broaden automated coverage for `GameScreen` input/control integration, rendering/resource lifecycle, and persistence behavior.
+- Broaden physical-device coverage for gameplay, booster controls, and lifecycle behavior; automated tests do not replace physical-touch verification.
+- Continue broadening automated coverage for `GameScreen` input/control integration, rendering/resource lifecycle, and persistence behavior. The latest full core run passed 295 tests with no failures, errors, or skips.
 - Determine whether to integrate the existing city-decoration and pedestrian renderers into gameplay; road-tile assets are not currently used by the procedural road.
 - Confirm asset ownership/licensing, manually listen to audio candidates, and verify device playback.
-- Repeat Android build/device testing after tracked generated-output safety is addressed. The app is not documented as published or production-ready.
+- Broaden physical-device coverage for gameplay, ads/consent, and lifecycle behavior. The app is not documented as published or production-ready.
 
 ## Contributing
 

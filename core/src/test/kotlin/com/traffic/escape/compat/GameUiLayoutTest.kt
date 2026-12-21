@@ -3,12 +3,18 @@ package com.traffic.escape.compat
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameHudLayout
+import com.traffic.escape.compat.ui.nextCounterPulse
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.GameUiLayout
+import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiAssetCatalog
 import com.traffic.escape.compat.ui.formatHintBadgeCount
+import com.traffic.escape.compat.ui.formatLevelNumber
 import com.traffic.escape.compat.ui.fitHudTextScale
+import com.traffic.escape.compat.ui.textFitScale
+import com.traffic.escape.compat.ui.hintMessageBounds
+import com.traffic.escape.compat.ui.wrapHintMessage
 import com.traffic.escape.compat.screens.HintBudget
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +44,123 @@ class GameUiLayoutTest {
         assertEquals("10", formatHintBadgeCount(10))
         assertEquals("99", formatHintBadgeCount(99))
         assertEquals("99+", formatHintBadgeCount(100))
+    }
+
+    @Test
+    fun `screen text scale fits both width and height without changing fitting text`() {
+        assertEquals(1f, textFitScale(90f, 18f, 100f, 24f))
+        assertEquals(0.5f, textFitScale(200f, 40f, 100f, 30f))
+        assertEquals(0.25f, textFitScale(200f, 40f, 100f, 10f))
+    }
+
+    @Test
+    fun `reduced motion suppresses decorative gameplay counter pulses`() {
+        assertEquals(0f, nextCounterPulse(2, 3, 0.1f, 0.016f, motionEnabled = false))
+        assertTrue(nextCounterPulse(2, 3, 0f, 0.016f, motionEnabled = true) > 0f)
+        assertTrue(nextCounterPulse(2, 2, 0.2f, 0.05f, motionEnabled = true) > 0f)
+    }
+
+    @Test
+    fun `gameplay level number uses the active level id from one through thirty`() {
+        assertEquals("01", formatLevelNumber("level-1"))
+        assertEquals("02", formatLevelNumber("level-2"))
+        assertEquals("03", formatLevelNumber("level-3"))
+        assertEquals("30", formatLevelNumber("level-30"))
+        assertEquals(
+            (1..100).map { it.toString().padStart(2, '0') },
+            (1..100).map { formatLevelNumber("level-$it") }
+        )
+    }
+
+    @Test
+    fun `animated cloud sprite is available during splash preload`() {
+        val cloud = UiAssetCatalog.sprite("animated-cloud")
+
+        assertEquals("ui/clouds/animated-cloud.png", cloud.path)
+        assertEquals(768, cloud.width)
+        assertEquals(384, cloud.height)
+        assertTrue(UiAssetCatalog.startupPreloadAssetPaths.contains(cloud.path))
+    }
+
+    @Test
+    fun `victory hero sprite is registered at high resolution`() {
+        val hero = UiAssetCatalog.sprite("victory-hero")
+
+        assertEquals("ui/victory/victory-hero.png", hero.path)
+        assertEquals(768, hero.width)
+        assertEquals(512, hero.height)
+    }
+
+    @Test
+    fun `victory time stat uses the packaged stopwatch image`() {
+        val stopwatch = UiAssetCatalog.sprite("awards-icon-stopwatch")
+
+        assertEquals(stopwatch.path, ScreenUi.VICTORY_CLOCK_ICON_PATH)
+        assertEquals(85, stopwatch.width)
+        assertEquals(99, stopwatch.height)
+    }
+
+    @Test
+    fun `pause booster and coin button artwork is registered`() {
+        val boosters = UiAssetCatalog.sprite("pause-boosters-button")
+        val coin = UiAssetCatalog.sprite("pause-coin-button")
+
+        assertEquals("ui/pause/pause-boosters-button.png", boosters.path)
+        assertEquals("ui/pause/pause-coin-button.png", coin.path)
+        assertEquals(950, boosters.width)
+        assertEquals(200, boosters.height)
+        assertEquals(950, coin.width)
+        assertEquals(200, coin.height)
+    }
+
+    @Test
+    fun `home hud button image backgrounds are registered`() {
+        val expected = mapOf(
+            "home-hud-wallet-background" to Triple(ScreenUi.HOME_HUD_WALLET_BACKGROUND_PATH, 1200, 392),
+            "home-hud-events-button" to Triple(ScreenUi.HOME_HUD_EVENTS_BUTTON_PATH, 1000, 415),
+            "home-hud-awards-button" to Triple(ScreenUi.HOME_HUD_AWARDS_BUTTON_PATH, 988, 413),
+            "home-hud-plus-button" to Triple(ScreenUi.HOME_HUD_PLUS_BUTTON_PATH, 512, 512)
+        )
+
+        expected.forEach { (id, asset) ->
+            val sprite = UiAssetCatalog.sprite(id)
+            assertEquals(asset.first, sprite.path)
+            assertEquals(asset.second, sprite.width)
+            assertEquals(asset.third, sprite.height)
+            assertTrue(sprite.path in UiAssetCatalog.assetPaths)
+        }
+    }
+
+    @Test
+    fun `hint messages wrap at word boundaries without losing text`() {
+        val message = "Move the blocking vehicle aside before the target exits"
+        val lines = wrapHintMessage(message, 14f) { it.length.toFloat() }
+
+        assertTrue(lines.size > 1)
+        assertTrue(lines.all { it.length <= 14 })
+        assertEquals(message, lines.joinToString(" "))
+    }
+
+    @Test
+    fun `short hint messages remain on one line`() {
+        assertEquals(
+            listOf("Finding hint..."),
+            wrapHintMessage("Finding hint...", 24f) { it.length.toFloat() }
+        )
+    }
+
+    @Test
+    fun `collision message panel scales to phone screen bounds`() {
+        listOf(320f to 720f, 400f to 800f, 720f to 1600f).forEach { (width, height) ->
+            val screen = GameLayout.create(width, height)
+            val panel = hintMessageBounds(screen)
+
+            assertTrue(panel.width <= width * 0.74f + 0.01f)
+            assertTrue(panel.height <= height * 0.12f + 0.01f)
+            assertEquals(3f, panel.width / panel.height, 0.001f)
+            assertTrue(panel.left >= 0f && panel.right <= width)
+            assertTrue(panel.bottom >= 0f && panel.top <= height)
+        }
     }
 
     @Test

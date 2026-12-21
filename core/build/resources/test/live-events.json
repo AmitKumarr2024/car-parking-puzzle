@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "events": [
+    {
+      "id": "winter-escape-2026",
+      "title": "Winter Escape",
+      "description": "Clear the frosted lane before the seasonal event ends.",
+      "startAtUtc": "2026-12-20T00:00:00Z",
+      "endAtUtc": "2027-01-31T23:59:59Z",
+      "enabled": true,
+      "levelIds": ["event-winter-lane-1"],
+      "objectives": [
+        {
+          "id": "clear-winter-lane",
+          "type": "COMPLETE_LEVEL",
+          "levelId": "event-winter-lane-1",
+          "description": "Complete the Winter Escape puzzle"
+        },
+        {
+          "id": "three-star-winter-lane",
+          "type": "EARN_STARS",
+          "target": 3,
+          "description": "Earn three stars in the event level"
+        }
+      ],
+      "reward": {
+        "type": "COINS",
+        "amount": 50
+      }
+    }
+  ]
+}

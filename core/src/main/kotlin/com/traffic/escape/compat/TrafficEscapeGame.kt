@@ -5,34 +5,61 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.assets.AssetManager
 import com.badlogic.gdx.graphics.Texture
 import com.traffic.escape.compat.audio.AudioAssetCatalog
+import com.traffic.escape.compat.audio.AudioCue
 import com.traffic.escape.compat.audio.GameAudioManager
+import com.traffic.escape.compat.audio.MusicTrack
 import com.traffic.escape.compat.audio.PreferencesAudioSettingsStore
+import com.traffic.escape.compat.ads.DailyRewardAdsGateway
+import com.traffic.escape.compat.ads.UnavailableDailyRewardAdsGateway
+import com.traffic.escape.compat.data.BoosterInventoryRepository
+import com.traffic.escape.compat.data.PreferencesBoosterInventoryStore
+import com.traffic.escape.compat.data.CoinWalletRepository
+import com.traffic.escape.compat.data.AchievementRepository
+import com.traffic.escape.compat.data.PreferencesAchievementStore
+import com.traffic.escape.compat.data.PreferencesCoinWalletStore
+import com.traffic.escape.compat.data.CoinCompletionReward
+import com.traffic.escape.compat.data.DailyChallengeRepository
 import com.traffic.escape.compat.data.LevelProgressRepository
+import com.traffic.escape.compat.data.PreferencesDailyChallengeStore
 import com.traffic.escape.compat.data.PreferencesLevelProgressStore
 import com.traffic.escape.compat.data.LevelRepository
+import com.traffic.escape.compat.data.SystemDailyClock
+import com.traffic.escape.compat.data.LiveEventAssetLoader
+import com.traffic.escape.compat.data.LiveEventDefinition
+import com.traffic.escape.compat.data.LiveEventRepository
+import com.traffic.escape.compat.data.LiveEventRunToken
+import com.traffic.escape.compat.data.LiveEventCompletionStatus
+import com.traffic.escape.compat.data.PreferencesLiveEventStore
+import com.traffic.escape.compat.data.SystemLiveEventClock
 import com.traffic.escape.compat.dev.DeveloperRuntime
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.screens.HomeScreen
-import com.traffic.escape.compat.screens.homeProgressSummary
+import com.traffic.escape.compat.screens.DailyChallengesScreen
+import com.traffic.escape.compat.screens.LiveEventsScreen
 import com.traffic.escape.compat.screens.AboutAction
 import com.traffic.escape.compat.screens.AboutActionHandler
 import com.traffic.escape.compat.screens.AboutScreen
+import com.traffic.escape.compat.screens.AwardsScreen
 import com.traffic.escape.compat.screens.NoOpAboutActionHandler
-import com.traffic.escape.compat.screens.LevelFailedScreen
 import com.traffic.escape.compat.screens.LevelLoadingScreen
 import com.traffic.escape.compat.screens.LevelSelectionScreen
+import com.traffic.escape.compat.screens.PackUnlockScreen
 import com.traffic.escape.compat.screens.GameScreen
 import com.traffic.escape.compat.screens.HowToPlayScreen
 import com.traffic.escape.compat.screens.PauseScreen
 import com.traffic.escape.compat.screens.ScreenNavigation
 import com.traffic.escape.compat.screens.ScreenRoute
+import com.traffic.escape.compat.screens.UiGameScreen
 import com.traffic.escape.compat.screens.SplashScreen
 import com.traffic.escape.compat.screens.StartupLoadingScreen
+import com.traffic.escape.compat.screens.StartupLoadingProgress
 import com.traffic.escape.compat.screens.SettingsScreen
 import com.traffic.escape.compat.screens.VictoryScreen
 import com.traffic.escape.compat.solver.BfsSolver
 import com.traffic.escape.compat.solver.SolverResult
 import com.traffic.escape.compat.settings.PreferencesUiSettingsStore
+import com.traffic.escape.compat.settings.NoReducedMotionPreference
+import com.traffic.escape.compat.settings.ReducedMotionPreference
 import com.traffic.escape.compat.settings.UiSettingsRepository
 import com.traffic.escape.compat.ui.EffectAssetCatalog
 import com.traffic.escape.compat.ui.CarSpriteCatalog
@@ -43,12 +70,18 @@ import com.traffic.escape.compat.ui.CityDecorationLayout
 import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiAssetCatalog
 import java.util.concurrent.Executors
+import java.util.UUID
+
+private const val STARTUP_PREPARATION_STEPS = 5
+private const val STARTUP_READINESS_STEPS = 2
 
 class TrafficEscapeGame(
     private val aboutActionHandler: AboutActionHandler = NoOpAboutActionHandler,
     private val developmentToolsEnabled: Boolean = false,
     private val aboutVersionName: String = "1.0.0",
-    private val aboutDeveloperCredit: String = "dailyseeto.com"
+    private val aboutDeveloperCredit: String = "dailyseeto.com",
+    private val dailyAds: DailyRewardAdsGateway = UnavailableDailyRewardAdsGateway,
+    private val reducedMotionPreference: ReducedMotionPreference = NoReducedMotionPreference
 ) : Game() {
     private lateinit var assetManager: AssetManager
     private lateinit var effectTextures: Map<String, com.badlogic.gdx.graphics.Texture>
@@ -59,10 +92,18 @@ class TrafficEscapeGame(
     private val startupUiTextures = mutableMapOf<String, Texture>()
     private lateinit var pedestrianFrames: PedestrianFrameSet
     private lateinit var uiTextures: Map<String, com.badlogic.gdx.graphics.Texture>
-    private lateinit var queuedCarSpritePaths: Set<String>
+    private var queuedCarSpritePaths: Set<String> = emptySet()
+    private var liveEventArtworkPaths: Set<String> = emptySet()
     private lateinit var levels: List<LevelDefinition>
     private lateinit var progress: LevelProgressRepository
-    private var failedLevel: LevelDefinition? = null
+    private lateinit var boosterInventory: BoosterInventoryRepository
+    private lateinit var coinWallet: CoinWalletRepository
+    private lateinit var dailyChallenges: DailyChallengeRepository
+    private lateinit var achievements: AchievementRepository
+    private lateinit var liveEvents: LiveEventRepository
+    private var liveEventDefinitions: List<LiveEventDefinition> = emptyList()
+    private var liveEventLevels: Map<String, LevelDefinition> = emptyMap()
+    private var activeLiveEventRun: LiveEventRunToken? = null
     private val navigation = ScreenNavigation()
     private val layoutExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "city-layout-worker").apply { isDaemon = true }
@@ -77,6 +118,13 @@ class TrafficEscapeGame(
     private var levelPreparationProgress = 0f
     private var startupAssetsLoaded = false
     private var startupInitialized = false
+    private var startupLoadingStarted = false
+    private var deferStartupAssetUpdate = false
+    private var startupPreparationStep = 0
+    private var startupReadinessStep = 0
+    private var startupLevelLoadStarted = false
+    private var startupFailureMessage: String? = null
+    private var preparedStartupHomeScreen: HomeScreen? = null
     lateinit var audioManager: GameAudioManager
         private set
     private lateinit var uiSettings: UiSettingsRepository
@@ -85,74 +133,247 @@ class TrafficEscapeGame(
     override fun create() {
         if (developmentToolsEnabled) developerRuntime = DeveloperRuntime()
         assetManager = AssetManager()
-        uiSettings = UiSettingsRepository(PreferencesUiSettingsStore())
-        UiAssetCatalog.queue(assetManager)
-        AudioAssetCatalog.queue(assetManager)
-        queuedCarSpritePaths = CarSpriteCatalog.queue(assetManager) { path ->
-            Gdx.files.internal(path).exists().also { available ->
-                if (!available) {
-                    Gdx.app.error(
-                        "CarSpriteCatalog",
-                        "Missing car sprite '$path'; a placeholder will be rendered."
-                    )
-                }
-            }
-        }
-        EffectAssetCatalog.queue(assetManager)
-        EnvironmentSpriteCatalog.queue(assetManager)
-        PedestrianAssetCatalog.queue(assetManager)
+        uiSettings = UiSettingsRepository(PreferencesUiSettingsStore(), reducedMotionPreference)
+        UiAssetCatalog.queueStartupPreload(assetManager)
+        EnvironmentSpriteCatalog.queueSplash(assetManager)
         showScreen(
             ScreenRoute.HOME,
             SplashScreen(
                 uiTextures = visibleTextures(startupUiTextures),
-                environmentTextures = visibleTextures(splashEnvironmentTextures),
-                carTextures = visibleTextures(startupCarTextures),
                 uiSettings = uiSettings,
                 splashArtworkReady = {
-                    startupUiTextures.containsKey(ScreenUi.SPLASH_SCENE_PATH)
+                    UiAssetCatalog.startupPreloadAssetPaths.all(startupUiTextures::containsKey) &&
+                        EnvironmentSpriteCatalog.splashAssetPaths.all(splashEnvironmentTextures::containsKey)
                 },
-                onReady = {
-                    showScreen(
-                        ScreenRoute.LOADING,
-                        StartupLoadingScreen(
-                            uiTextures = visibleTextures(startupUiTextures),
-                            environmentTextures = visibleTextures(splashEnvironmentTextures),
-                            carTextures = visibleTextures(startupCarTextures),
-                            assetProgress = { assetManager.progress },
-                            assetsReady = { startupAssetsLoaded },
-                            uiSettings = uiSettings,
-                            onComplete = {
-                                initializeLoadedResources()
-                                showHome(push = false)
-                            }
-                        ),
-                        push = false
-                    )
-                }
+                onReady = ::beginStartupLoading
             ),
             push = false
         )
     }
 
-    private fun initializeLoadedResources() {
-        check(!startupInitialized) { "Startup resources have already been initialized." }
-        startupInitialized = true
-        audioManager = GameAudioManager(assetManager, PreferencesAudioSettingsStore())
-        carTextures = visibleTextures(CarSpriteCatalog.loadedTextures(assetManager, queuedCarSpritePaths))
-        effectTextures = visibleTextures(EffectAssetCatalog.loadedTextures(assetManager))
-        environmentTextures = visibleTextures(EnvironmentSpriteCatalog.loadedTextures(assetManager))
-        val pedestrianTextures = visibleTextures(PedestrianAssetCatalog.loadedTextures(assetManager))
-        pedestrianFrames = developerRuntime?.textureOverrides?.pedestrianFrames(pedestrianTextures)
-            ?: PedestrianAssetCatalog.frameRegions(pedestrianTextures)
-        uiTextures = visibleTextures(UiAssetCatalog.loadedTextures(assetManager))
-        levels = LevelRepository().loadAll(Gdx.files.internal("levels"))
-        progress = LevelProgressRepository(PreferencesLevelProgressStore())
+    private fun showLiveEvents(
+        selectedEventId: String? = null,
+        notice: String? = null,
+        push: Boolean = true
+    ) {
+        showScreen(
+            ScreenRoute.LIVE_EVENTS,
+            LiveEventsScreen(
+                visibleTextures(uiTextures),
+                visibleTextures(environmentTextures),
+                events = liveEvents,
+                levels = liveEventLevels,
+                selectedEventId = selectedEventId,
+                notice = notice,
+                onBack = { returnToPreviousRoute() },
+                onPlayEvent = ::startLiveEventLevel,
+                uiSettings = uiSettings
+            ),
+            push
+        )
+    }
+
+    private fun beginStartupLoading() {
+        startupLoadingStarted = true
+        startupAssetsLoaded = false
+        deferStartupAssetUpdate = true
+        try {
+            UiAssetCatalog.queue(assetManager, UiAssetCatalog.startupPreloadAssetPaths)
+            liveEventArtworkPaths = UiAssetCatalog.discoverAdditionalTexturePaths(
+                Gdx.files.internal("ui/live-events")
+            )
+            UiAssetCatalog.queueAdditionalTextures(assetManager, liveEventArtworkPaths)
+            AudioAssetCatalog.queue(assetManager)
+            queuedCarSpritePaths = CarSpriteCatalog.queue(assetManager) { path ->
+                Gdx.files.internal(path).exists().also { available ->
+                    if (!available) {
+                        Gdx.app.error(
+                            "CarSpriteCatalog",
+                            "Missing car sprite '$path'; a placeholder will be rendered."
+                        )
+                    }
+                }
+            }
+            EffectAssetCatalog.queue(assetManager)
+            EnvironmentSpriteCatalog.queue(assetManager, EnvironmentSpriteCatalog.splashAssetPaths)
+            PedestrianAssetCatalog.queue(assetManager)
+        } catch (failure: RuntimeException) {
+            failStartup("Failed to queue startup resources.", failure)
+        }
+        showScreen(
+            ScreenRoute.LOADING,
+            StartupLoadingScreen(
+                uiTextures = visibleTextures(startupUiTextures),
+                environmentTextures = visibleTextures(splashEnvironmentTextures),
+                carTextures = visibleTextures(startupCarTextures),
+                progress = ::startupLoadingProgress,
+                uiSettings = uiSettings,
+                onComplete = { showHome(push = false) }
+            ),
+            push = false
+        )
+    }
+
+    private fun startupLoadingProgress() = StartupLoadingProgress(
+        assetProgress = if (startupAssetsLoaded) 1f else assetManager.progress,
+        preparationProgress = (startupPreparationStep / STARTUP_PREPARATION_STEPS.toFloat()).coerceIn(0f, 1f),
+        readinessProgress = (startupReadinessStep / STARTUP_READINESS_STEPS.toFloat()).coerceIn(0f, 1f),
+        errorMessage = startupFailureMessage
+    )
+
+    private fun advanceStartupInitialization() {
+        if (startupFailureMessage != null || !startupAssetsLoaded) return
+        try {
+            when {
+                startupPreparationStep < STARTUP_PREPARATION_STEPS ->
+                    prepareStartupStep(startupPreparationStep)
+                startupReadinessStep < STARTUP_READINESS_STEPS ->
+                    prepareStartupReadinessStep(startupReadinessStep)
+            }
+        } catch (failure: RuntimeException) {
+            failStartup("Startup initialization failed.", failure)
+        }
+    }
+
+    private fun prepareStartupStep(step: Int) {
+        if (step == 3) {
+            if (!startupLevelLoadStarted) {
+                startupLevelLoadStarted = true
+                val generation = preparationGeneration
+                layoutExecutor.execute {
+                    try {
+                        val levelRepository = LevelRepository()
+                        val loadedLevels = levelRepository.loadAll(Gdx.files.internal("levels"))
+                        val loadedEvents = LiveEventAssetLoader.load(
+                            configFile = Gdx.files.internal("events/live-events.json"),
+                            levelsDirectory = Gdx.files.internal("events/levels"),
+                            campaignLevelIds = loadedLevels.mapTo(mutableSetOf(), LevelDefinition::id),
+                            levelRepository = levelRepository
+                        )
+                        Gdx.app.postRunnable {
+                            if (
+                                generation == preparationGeneration &&
+                                startupFailureMessage == null &&
+                                startupPreparationStep == step
+                            ) {
+                                levels = loadedLevels
+                                liveEventDefinitions = loadedEvents.definitions
+                                liveEventLevels = loadedEvents.levels.associateBy(LevelDefinition::id)
+                                loadedEvents.errors.forEach { error ->
+                                    Gdx.app.error("LiveEvents", error)
+                                }
+                                startupPreparationStep++
+                            }
+                        }
+                    } catch (failure: RuntimeException) {
+                        Gdx.app.postRunnable {
+                            if (generation == preparationGeneration) {
+                                failStartup("Failed to load level data.", failure)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        when (step) {
+            0 -> audioManager = GameAudioManager(assetManager, PreferencesAudioSettingsStore())
+            1 -> {
+                carTextures = visibleTextures(CarSpriteCatalog.loadedTextures(assetManager, queuedCarSpritePaths))
+                effectTextures = visibleTextures(EffectAssetCatalog.loadedTextures(assetManager))
+                environmentTextures = visibleTextures(EnvironmentSpriteCatalog.loadedTextures(assetManager))
+                uiTextures = visibleTextures(
+                    UiAssetCatalog.loadedTextures(assetManager) +
+                        UiAssetCatalog.loadedAdditionalTextures(assetManager, liveEventArtworkPaths)
+                )
+            }
+            2 -> {
+                val pedestrianTextures = visibleTextures(PedestrianAssetCatalog.loadedTextures(assetManager))
+                pedestrianFrames = developerRuntime?.textureOverrides?.pedestrianFrames(pedestrianTextures)
+                    ?: PedestrianAssetCatalog.frameRegions(pedestrianTextures)
+            }
+            4 -> {
+                check(levels.isNotEmpty()) { "No playable levels were loaded." }
+                progress = LevelProgressRepository(PreferencesLevelProgressStore())
+                coinWallet = CoinWalletRepository(
+                    PreferencesCoinWalletStore(
+                        previouslyCompletedLevelIds = levels
+                            .filter { progress.stars(it.id) > 0 }
+                            .map { it.id }
+                            .toSet()
+                    )
+                )
+                liveEvents = LiveEventRepository(
+                    definitions = liveEventDefinitions,
+                    store = PreferencesLiveEventStore(),
+                    clock = SystemLiveEventClock,
+                    coinWallet = coinWallet
+                )
+                liveEvents.recoverPendingRewardClaims().forEach { error ->
+                    Gdx.app.error("LiveEvents", error)
+                }
+                dailyChallenges = DailyChallengeRepository(
+                    clock = SystemDailyClock,
+                    store = PreferencesDailyChallengeStore(),
+                    coinWallet = coinWallet
+                )
+                achievements = AchievementRepository(
+                    store = PreferencesAchievementStore(),
+                    coinWallet = coinWallet,
+                    legacyCompletedLevels = levels
+                        .filter { progress.stars(it.id) > 0 }
+                        .associate { it.id to it.vehicles.size },
+                    legacyHardCompletedLevelIds = levels
+                        .filter {
+                            progress.stars(it.id) > 0 &&
+                                it.pedestrianNavigation?.populationLimit == 3
+                        }
+                        .map { it.id }
+                        .toSet(),
+                    legacyBestCompletionTimes = levels
+                        .associate { it.id to progress.bestTimeMillis(it.id) }
+                        .filterValues { it > 0L }
+                )
+                boosterInventory = BoosterInventoryRepository(PreferencesBoosterInventoryStore())
+                startupInitialized = true
+            }
+            else -> error("Unknown startup preparation step '$step'.")
+        }
+        startupPreparationStep++
+    }
+
+    private fun prepareStartupReadinessStep(step: Int) {
+        when (step) {
+            0 -> {
+                check(assetManager.isFinished()) { "Startup assets are not fully loaded." }
+                check(::audioManager.isInitialized) { "Audio manager was not initialized." }
+                check(::uiTextures.isInitialized && uiTextures.containsKey(ScreenUi.HOME_SCENE_PATH)) {
+                    "The home screen artwork is unavailable."
+                }
+                check(startupInitialized && levels.isNotEmpty()) {
+                    "Gameplay resources are not ready."
+                }
+            }
+            1 -> preparedStartupHomeScreen = createHomeScreen()
+            else -> error("Unknown startup readiness step '$step'.")
+        }
+        startupReadinessStep++
+    }
+
+    private fun failStartup(message: String, failure: RuntimeException) {
+        if (startupFailureMessage != null) return
+        startupFailureMessage = "Startup could not finish. Please close and reopen the game."
+        Gdx.app.error("StartupLoading", message, failure)
     }
 
     override fun dispose() {
         preparationGeneration++
         preparationPending = false
+        activeLiveEventRun?.let(liveEvents::cancelRun)
+        activeLiveEventRun = null
         layoutExecutor.shutdownNow()
+        preparedStartupHomeScreen?.dispose()
+        preparedStartupHomeScreen = null
         screen?.dispose()
         if (gameplayScreen !== screen) gameplayScreen?.dispose()
         preparedGameplayScreen?.dispose()
@@ -164,9 +385,19 @@ class TrafficEscapeGame(
     }
 
     override fun render() {
-        if (::assetManager.isInitialized && !startupAssetsLoaded) {
-            startupAssetsLoaded = assetManager.update()
-            updateSplashEnvironmentTextures()
+        if (deferStartupAssetUpdate) {
+            deferStartupAssetUpdate = false
+        } else if (
+            ::assetManager.isInitialized &&
+            !startupAssetsLoaded &&
+            startupFailureMessage == null
+        ) {
+            try {
+                startupAssetsLoaded = assetManager.update()
+                updateSplashEnvironmentTextures()
+            } catch (failure: RuntimeException) {
+                failStartup("Failed to load startup resources.", failure)
+            }
         }
         if (::audioManager.isInitialized) audioManager.update(Gdx.graphics.deltaTime.coerceAtMost(0.05f))
         developerRuntime?.let {
@@ -174,6 +405,7 @@ class TrafficEscapeGame(
             it.installInputProcessor()
         }
         super.render()
+        if (startupLoadingStarted) advanceStartupInitialization()
         developerRuntime?.renderOverlay(screen?.javaClass?.simpleName ?: "Unknown")
     }
 
@@ -184,42 +416,100 @@ class TrafficEscapeGame(
 
     override fun resume() {
         super.resume()
-        if (::audioManager.isInitialized && !navigation.isGameplayPaused) audioManager.resume()
+        if (::audioManager.isInitialized) audioManager.resume()
     }
 
     private fun showHome(push: Boolean = true) {
-        audioManager.stopMusic()
+        audioManager.playMusic(MusicTrack.HOME)
+        audioManager.resumeMusic()
+        activeLiveEventRun?.let(liveEvents::cancelRun)
+        activeLiveEventRun = null
         val oldGame = gameplayScreen
         gameplayScreen = null
         if (oldGame != null && oldGame !== screen) oldGame.dispose()
         if (push) navigation.goHome()
+        val packUnlock = progress.claimPackFiveUnlockCelebrationForExistingPlayers(levels.map { it.id })
+        if (packUnlock != null) {
+            audioManager.play(AudioCue.LEVEL_COMPLETE)
+            showScreen(
+                ScreenRoute.PACK_UNLOCK,
+                PackUnlockScreen(
+                    visibleTextures(uiTextures),
+                    visibleTextures(environmentTextures),
+                    packUnlock,
+                    onContinue = { showHome(push = false) },
+                    uiSettings = uiSettings,
+                    effectTextures = visibleTextures(effectTextures)
+                ),
+                push = false
+            )
+            return
+        }
+        val home = preparedStartupHomeScreen ?: createHomeScreen()
+        preparedStartupHomeScreen = null
+        showScreen(ScreenRoute.HOME, home, push = false)
+    }
+
+    private fun createHomeScreen(): HomeScreen =
+        HomeScreen(
+            visibleTextures(uiTextures),
+            visibleTextures(environmentTextures),
+            onPlay = {
+                if (uiSettings.settings.tutorialSeen) openCurrentLevel() else showTutorial()
+            },
+            onLevels = { showLevels() },
+            onDailyChallenges = { showDailyChallenges() },
+            onAwards = { showAwards() },
+            onLiveEvents = { showLiveEvents() },
+            onSettings = { showSettings() },
+            onExit = { Gdx.app.exit() },
+            onHowToPlay = { showTutorial() },
+            onAbout = { showAbout() },
+            onRateUs = {
+                aboutActionHandler.launch(AboutAction.RATE) {
+                    Gdx.app.postRunnable { showAbout() }
+                }
+            },
+            uiSettings = uiSettings,
+            carTextures = carTextures,
+            coinWallet = coinWallet,
+            liveEventViews = { liveEvents.events() }
+        )
+
+    private fun showDailyChallenges(push: Boolean = true) {
         showScreen(
-            ScreenRoute.HOME,
-            HomeScreen(
+            ScreenRoute.DAILY_CHALLENGES,
+            DailyChallengesScreen(
                 visibleTextures(uiTextures),
                 visibleTextures(environmentTextures),
-                onPlay = {
-                    if (uiSettings.settings.tutorialSeen) openCurrentLevel() else showTutorial()
-                },
-                onLevels = { showLevels() },
-                onSettings = { showSettings() },
-                onExit = { Gdx.app.exit() },
-                onHowToPlay = { showTutorial() },
-                onAbout = { showAbout() },
-                onRateUs = {
-                    aboutActionHandler.launch(AboutAction.RATE) {
-                        Gdx.app.postRunnable { showAbout() }
-                    }
-                },
-                uiSettings = uiSettings,
-                progressSummary = homeProgressSummary(levels.map(LevelDefinition::id), progress),
-                carTextures = carTextures
+                challenges = dailyChallenges,
+                coinWallet = coinWallet,
+                ads = dailyAds,
+                onBack = { returnToPreviousRoute() },
+                uiSettings = uiSettings
             ),
-            push = false
+            push
+        )
+    }
+
+    private fun showAwards(push: Boolean = true) {
+        showScreen(
+            ScreenRoute.AWARDS,
+            AwardsScreen(
+                visibleTextures(uiTextures),
+                visibleTextures(environmentTextures),
+                achievements,
+                dailyChallenges,
+                totalStars = levels.sumOf { progress.stars(it.id) },
+                onBack = { returnToPreviousRoute() },
+                uiSettings = uiSettings
+            ),
+            push
         )
     }
 
     private fun showLevels(push: Boolean = true) {
+        if (!navigation.isGameplayPaused) audioManager.playMusic(MusicTrack.HOME)
         showScreen(
             ScreenRoute.LEVELS,
             LevelSelectionScreen(
@@ -260,7 +550,8 @@ class TrafficEscapeGame(
                 audioManager,
                 uiSettings,
                 onBack = { returnToPreviousRoute() },
-                onAbout = { showAbout() }
+                onAbout = { showAbout() },
+                ads = dailyAds
             ),
             push
         )
@@ -283,12 +574,15 @@ class TrafficEscapeGame(
     }
 
     private fun showPause(push: Boolean = true) {
-        audioManager.pause()
+        audioManager.pauseMusic()
+        audioManager.pauseDrivingSound()
         showScreen(
             ScreenRoute.PAUSE,
             PauseScreen(
                 visibleTextures(uiTextures),
                 visibleTextures(environmentTextures),
+                boosterInventory = boosterInventory.inventory,
+                coinWallet = coinWallet,
                 onResume = { resumeGame() },
                 onRestart = {
                     resumeGame()
@@ -296,6 +590,14 @@ class TrafficEscapeGame(
                 },
                 onSettings = { showSettings() },
                 onHome = { showHome() },
+                onClearPath = {
+                    resumeGame()
+                    gameplayScreen?.activateClearPathBooster()
+                },
+                onSlowMotion = {
+                    resumeGame()
+                    gameplayScreen?.activateSlowMotionBooster()
+                },
                 uiSettings = uiSettings
             ),
             push,
@@ -307,6 +609,8 @@ class TrafficEscapeGame(
         val game = gameplayScreen ?: return showHome()
         navigation.back()
         audioManager.resume()
+        audioManager.resumeMusic()
+        audioManager.resumeDrivingSound()
         showScreen(ScreenRoute.GAMEPLAY, game, push = false, preserveGameplay = true)
     }
 
@@ -321,11 +625,41 @@ class TrafficEscapeGame(
         startLevel(selected)
     }
 
-    private fun startLevel(level: LevelDefinition) {
+    private fun startLiveEventLevel(eventId: String, levelId: String) {
+        if (preparationPending) return
+        val level = liveEventLevels[levelId]
+        if (level == null) {
+            Gdx.app.error("LiveEvents", "Event '$eventId' references an unavailable level '$levelId'.")
+            showLiveEvents(eventId, "EVENT LEVEL UNAVAILABLE")
+            return
+        }
+        val runToken = liveEvents.beginLevel(eventId, levelId)
+        if (runToken == null) {
+            showLiveEvents(eventId, "THIS EVENT LEVEL IS NOT AVAILABLE")
+            return
+        }
+        startLevel(level, runToken)
+    }
+
+    private fun startLevel(level: LevelDefinition, eventRun: LiveEventRunToken? = null) {
         check(startupAssetsLoaded && startupInitialized) {
             "Cannot start a level before startup assets are loaded."
         }
-        if (preparationPending) return
+        if (eventRun == null) {
+            val levelIndex = levels.indexOfFirst { it.id == level.id }
+            check(levelIndex >= 0 && progress.isUnlocked(levels.map { it.id }, levelIndex)) {
+                "Cannot start locked or unregistered level '${level.id}'."
+            }
+        } else {
+            check(eventRun.levelId == level.id && liveEventLevels[level.id] == level) {
+                "Event run token does not match registered event level '${level.id}'."
+            }
+        }
+        if (preparationPending) {
+            eventRun?.let(liveEvents::cancelRun)
+            return
+        }
+        activeLiveEventRun = eventRun
         val generation = preparationGeneration + 1
         preparationGeneration = generation
         preparationPending = true
@@ -334,6 +668,7 @@ class TrafficEscapeGame(
         val pixelHeight = Gdx.graphics.height.coerceAtLeast(1)
         val density = Gdx.graphics.density.coerceAtLeast(1f)
         val pushLoading = navigation.current != ScreenRoute.VICTORY
+        val completionId = UUID.randomUUID().toString()
         val viewportSizes = listOf(pixelWidth to pixelHeight)
 
         val loadingScreen = LevelLoadingScreen(
@@ -381,7 +716,7 @@ class TrafficEscapeGame(
                     Gdx.app.postRunnable {
                         if (generation != preparationGeneration || !preparationPending) return@postRunnable
                         updateLevelPreparationProgress(generation, 1f)
-                        progress.selectLevel(level.id)
+                        if (eventRun == null) progress.selectLevel(level.id)
                         val game = GameScreen(
                             level = level,
                             carTextures = visibleTextures(carTextures),
@@ -390,15 +725,28 @@ class TrafficEscapeGame(
                             pedestrianFrames = pedestrianFrames,
                             audioManager = audioManager,
                             uiTextures = visibleTextures(uiTextures),
-                            progress = progress,
+                            boosterInventory = boosterInventory,
+                            coinWallet = coinWallet,
                             optimalMoveCount = optimalMoves,
                             preparedScenes = preparedScenes,
                             onPauseRequest = { showPause() },
                             onVictory = { completion ->
-                                showVictory(level, completion, optimalMoves)
+                                if (eventRun == null) {
+                                    showVictory(level, completion, optimalMoves, completionId)
+                                } else {
+                                    showLiveEventVictory(eventRun, completion, optimalMoves, completionId)
+                                }
                             },
-                            onFailure = { showFailure(level) },
-                            uiSettings = uiSettings
+                            uiSettings = uiSettings,
+                            dailyRunId = completionId,
+                            onVehicleExited = if (eventRun == null) {
+                                { vehicleId ->
+                                    dailyChallenges.recordVehicleExit(vehicleId)
+                                    achievements.recordVehicleExit(vehicleId)
+                                }
+                            } else {
+                                {}
+                            }
                         )
                         preparedGameplayScreen = game
                         updateLevelPreparationProgress(generation, 1f)
@@ -409,6 +757,8 @@ class TrafficEscapeGame(
                 if (!layoutExecutor.isShutdown) {
                     Gdx.app.postRunnable {
                         if (generation != preparationGeneration) return@postRunnable
+                        eventRun?.let(liveEvents::cancelRun)
+                        if (activeLiveEventRun == eventRun) activeLiveEventRun = null
                         preparationPending = false
                         levelPreparationProgress = 0f
                         Gdx.app.error(
@@ -444,65 +794,136 @@ class TrafficEscapeGame(
     private fun showVictory(
         level: LevelDefinition,
         completion: com.traffic.escape.compat.model.LevelCompletionStats,
-        optimalMoves: Int
+        optimalMoves: Int,
+        completionId: String
     ) {
+        dailyChallenges.recordLevelCompletion(
+            eventId = "$completionId-complete",
+            elapsedTimeMillis = completion.elapsedTimeMillis,
+            withoutObstructionOrRollback = completion.withoutObstructionOrRollback
+        )
         val stars = LevelProgressRepository.starsForMoves(completion.moves, optimalMoves)
-        progress.recordCompletion(level.id, stars)
+        val previousBestMoves = progress.bestMoves(level.id)
+        val coinReward = coinWallet.awardLevelCompletion(
+            levelId = level.id,
+            completionId = completionId,
+            vehicleCount = level.vehicles.size,
+            stars = stars
+        )
+        if (coinReward.totalCoins > 0) audioManager.play(AudioCue.COIN_REWARD)
+        val newlyCompleted = progress.recordCompletion(level.id, stars)
+        val packUnlock = progress.claimPackUnlockCelebration(
+            levels.map { it.id },
+            level.id,
+            completionWasNew = newlyCompleted
+        )
         val bestMoves = progress.recordBestMoves(level.id, completion.moves)
+        if (completion.elapsedTimeMillis > 0L) {
+            progress.recordBestTime(level.id, completion.elapsedTimeMillis)
+        }
+        val achievementUnlocks = achievements.recordLevelCompletion(
+            "$completionId-complete",
+            level,
+            completion.elapsedTimeMillis,
+            completion.moves
+        )
         val currentIndex = levels.indexOfFirst { it.id == level.id }
         val next = levels.getOrNull(currentIndex + 1)?.takeIf {
             progress.isUnlocked(levels.map { candidate -> candidate.id }, currentIndex + 1)
         }
         gameplayScreen = null
         navigation.replace(ScreenRoute.VICTORY)
-        showScreen(
-            ScreenRoute.VICTORY,
-            VictoryScreen(
-                visibleTextures(uiTextures),
-                visibleTextures(environmentTextures),
-                completion,
-                stars,
-                bestMoves,
-                nextAvailable = next != null,
-                onReplay = { startLevel(level) },
-                onNext = { next?.let(::startLevel) },
-                onLevels = { showLevels() },
-                uiSettings = uiSettings
-            ),
-            push = false
+        val victoryScreen = VictoryScreen(
+            visibleTextures(uiTextures),
+            visibleTextures(environmentTextures),
+            completion,
+            stars,
+            bestMoves,
+            previousBestMoves,
+            nextAvailable = next != null,
+            onReplay = { startLevel(level) },
+            onNext = { next?.let(::startLevel) },
+            onLevels = { showLevels() },
+            uiSettings = uiSettings,
+            ads = dailyAds,
+            coinWallet = coinWallet,
+            completionId = completionId,
+            effectTextures = visibleTextures(effectTextures),
+            coinReward = coinReward,
+            achievementUnlocks = achievementUnlocks,
+            reducedMotionPreference = reducedMotionPreference
         )
+        if (packUnlock != null) {
+            audioManager.play(AudioCue.LEVEL_COMPLETE)
+            showScreen(
+                ScreenRoute.PACK_UNLOCK,
+                PackUnlockScreen(
+                    visibleTextures(uiTextures),
+                    visibleTextures(environmentTextures),
+                    packUnlock,
+                    onContinue = {
+                        showScreen(ScreenRoute.VICTORY, victoryScreen, push = false)
+                    },
+                    uiSettings = uiSettings,
+                    effectTextures = visibleTextures(effectTextures)
+                ),
+                push = false
+            )
+        } else {
+            showScreen(
+                ScreenRoute.VICTORY,
+                victoryScreen,
+                push = false
+            )
+        }
     }
 
-    private fun showFailure(level: LevelDefinition, push: Boolean = false) {
-        failedLevel = level
+    private fun showLiveEventVictory(
+        runToken: LiveEventRunToken,
+        completion: com.traffic.escape.compat.model.LevelCompletionStats,
+        optimalMoves: Int,
+        completionId: String
+    ) {
+        val stars = LevelProgressRepository.starsForMoves(completion.moves, optimalMoves)
+        val result = liveEvents.recordCompletion(
+            token = runToken,
+            completionId = completionId,
+            moves = completion.moves,
+            stars = stars
+        )
+        activeLiveEventRun = null
         gameplayScreen = null
-        showScreen(
-            ScreenRoute.FAILED,
-            LevelFailedScreen(
-                visibleTextures(uiTextures),
-                visibleTextures(environmentTextures),
-                onRetry = { startLevel(level) },
-                onLevels = { showLevels() },
-                uiSettings = uiSettings
-            ),
-            push = push
+        val notice = when (result) {
+            LiveEventCompletionStatus.RECORDED -> "EVENT PROGRESS SAVED"
+            LiveEventCompletionStatus.DUPLICATE -> "EVENT COMPLETION ALREADY SAVED"
+            LiveEventCompletionStatus.RUN_NOT_ACTIVE -> "EVENT PROGRESS COULD NOT BE SAVED"
+        }
+        showLiveEvents(
+            selectedEventId = runToken.eventId,
+            notice = notice,
+            push = false
         )
     }
 
     private fun returnToPreviousRoute() {
         when (navigation.back()) {
             ScreenRoute.HOME -> showHome(push = false)
+            ScreenRoute.DAILY_CHALLENGES -> showHome(push = false)
+            ScreenRoute.LIVE_EVENTS -> showLiveEvents(push = false)
+            ScreenRoute.AWARDS -> showAwards(push = false)
             ScreenRoute.LEVELS -> showLevels(push = false)
             ScreenRoute.TUTORIAL -> showTutorial(push = false)
             ScreenRoute.ABOUT -> showSettings(push = false)
             ScreenRoute.PAUSE -> showPause(push = false)
             ScreenRoute.GAMEPLAY -> {
                 audioManager.resume()
+                audioManager.resumeMusic()
+                audioManager.resumeDrivingSound()
                 gameplayScreen?.let { showScreen(ScreenRoute.GAMEPLAY, it, push = false, preserveGameplay = true) }
                     ?: showHome(push = false)
             }
             ScreenRoute.VICTORY -> showHome(push = false)
-            ScreenRoute.FAILED -> failedLevel?.let { showFailure(it, push = false) } ?: showHome(push = false)
+            ScreenRoute.PACK_UNLOCK -> showLevels(push = false)
             ScreenRoute.SETTINGS -> showSettings(push = false)
             ScreenRoute.LOADING -> showHome(push = false)
         }
@@ -516,6 +937,9 @@ class TrafficEscapeGame(
     ) {
         if (push) navigation.navigate(route) else navigation.replace(route)
         val previous = screen
+        if (::audioManager.isInitialized && next is UiGameScreen) {
+            next.attachAudioManager(audioManager)
+        }
         setScreen(next)
         if (previous != null && previous !== next && !(preserveGameplay && previous === gameplayScreen)) {
             previous.dispose()

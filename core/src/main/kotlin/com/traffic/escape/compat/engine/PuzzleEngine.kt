@@ -36,12 +36,62 @@ class PuzzleEngine(val level: LevelDefinition) {
     private val targetIndex = vehicleIndices[level.targetVehicleId]
         ?: throw IllegalArgumentException("Target vehicle '${level.targetVehicleId}' is missing.")
     private val allCarsMustExit = level.schemaVersion >= ALL_CARS_SCHEMA_VERSION
+    private val allowsReverseExits = level.schemaVersion < 3 || level.schemaVersion >= 5
     val initialState = BoardState(vehicles.map { it.initialPosition() })
 
     init {
         val validation = BoardValidator.validate(level)
         require(validation.isValid) { validation.errors.joinToString(" ") }
     }
+
+    fun validateState(state: BoardState): List<String> {
+        if (state.positions.size != vehicles.size) {
+            return listOf("State does not match this level's vehicle count.")
+        }
+        val knownIds = vehicles.mapTo(mutableSetOf()) { it.id }
+        val errors = mutableListOf<String>()
+        (state.clearedVehicleIds + state.departingVehicleIds).filterNot(knownIds::contains).forEach {
+            errors += "State references unknown vehicle '$it'."
+        }
+        (state.clearedVehicleIds intersect state.departingVehicleIds).forEach {
+            errors += "Vehicle '$it' cannot be cleared and departing at the same time."
+        }
+
+        val occupied = mutableMapOf<Position, String>()
+        vehicles.forEachIndexed { index, vehicle ->
+            if (isVehicleCleared(state, vehicle.id)) return@forEachIndexed
+            val anchor = state.positions[index]
+            val inBounds = when (vehicle.orientation) {
+                Orientation.HORIZONTAL ->
+                    anchor.row in 0 until level.board.rows &&
+                        anchor.column >= 0 &&
+                        anchor.column.toLong() + vehicle.length <= level.board.columns
+                Orientation.VERTICAL ->
+                    anchor.column in 0 until level.board.columns &&
+                        anchor.row >= 0 &&
+                        anchor.row.toLong() + vehicle.length <= level.board.rows
+            }
+            if (!inBounds) {
+                errors += "Vehicle '${vehicle.id}' is outside the board in this state."
+                return@forEachIndexed
+            }
+            if (vehicle.id in state.departingVehicleIds) return@forEachIndexed
+
+            repeat(vehicle.length) { offset ->
+                val cell = when (vehicle.orientation) {
+                    Orientation.HORIZONTAL -> Position(anchor.row, anchor.column + offset)
+                    Orientation.VERTICAL -> Position(anchor.row + offset, anchor.column)
+                }
+                val otherVehicle = occupied.putIfAbsent(cell, vehicle.id)
+                if (otherVehicle != null) {
+                    errors += "Vehicles '$otherVehicle' and '${vehicle.id}' overlap in this state."
+                }
+            }
+        }
+        return errors.distinct()
+    }
+
+    fun isValidState(state: BoardState): Boolean = validateState(state).isEmpty()
 
     fun occupiedCells(state: BoardState): Map<Position, String> {
         require(state.positions.size == vehicles.size) { "State does not match this level." }
@@ -112,7 +162,7 @@ class PuzzleEngine(val level: LevelDefinition) {
             vehicleId in state.departingVehicleIds || exit !in level.exits
         ) return false
         val vehicle = vehicles[index]
-        if (exit.side != vehicle.frontSide) return false
+        if (!allowsReverseExits && exit.side != vehicle.frontSide) return false
         val anchor = state.positions[index]
         val aligned = when (exit.side) {
             ExitSide.LEFT, ExitSide.RIGHT ->
@@ -251,6 +301,43 @@ class PuzzleEngine(val level: LevelDefinition) {
         return occupiedCells(state)[blockingCell]?.takeIf { it != vehicleId }
     }
 
+    fun blockingVehicles(state: BoardState, move: Move): List<String> {
+        if (state.positions.size != vehicles.size || move.deltaCells == 0) return emptyList()
+        val index = vehicleIndices[move.vehicleId] ?: return emptyList()
+        val vehicle = vehicles[index]
+        val anchor = state.positions[index]
+        val path = if (move.escapes) {
+            val exit = matchingExit(state, vehicle, move) ?: return emptyList()
+            if (move.deltaCells != escapeDelta(vehicle, anchor, exit)) return emptyList()
+            pathToBoundary(vehicle, anchor, exit.side)
+        } else {
+            val direction = move.deltaCells.compareTo(0)
+            val distance = kotlin.math.abs(move.deltaCells.toLong())
+            if (distance <= maxMovementDistance(state, vehicle.id, direction)) return emptyList()
+            val maxSteps = (maxOf(level.board.rows, level.board.columns) + vehicle.length).toLong()
+            val steps = minOf(distance, maxSteps).toInt()
+            buildList {
+                for (step in 1..steps) {
+                    val nextAnchor = when (vehicle.orientation) {
+                        Orientation.HORIZONTAL -> anchor.copy(column = anchor.column + direction * step)
+                        Orientation.VERTICAL -> anchor.copy(row = anchor.row + direction * step)
+                    }
+                    repeat(vehicle.length) { offset ->
+                        add(
+                            when (vehicle.orientation) {
+                                Orientation.HORIZONTAL -> Position(nextAnchor.row, nextAnchor.column + offset)
+                                Orientation.VERTICAL -> Position(nextAnchor.row + offset, nextAnchor.column)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        val occupancy = occupiedCells(state)
+        return path.mapNotNull { occupancy[it]?.takeIf { blockingId -> blockingId != vehicle.id } }
+            .distinct()
+    }
+
     fun applyMove(state: BoardState, move: Move): MoveResult {
         if (state.positions.size != vehicles.size) return MoveResult.Failure("State does not match this level.")
         if (isLevelComplete(state)) return MoveResult.Failure("The level is already complete.")
@@ -324,7 +411,7 @@ class PuzzleEngine(val level: LevelDefinition) {
             Orientation.HORIZONTAL -> if (move.deltaCells > 0) ExitSide.RIGHT else ExitSide.LEFT
             Orientation.VERTICAL -> if (move.deltaCells > 0) ExitSide.BOTTOM else ExitSide.TOP
         }
-        if (side != vehicle.frontSide) return null
+        if (!allowsReverseExits && side != vehicle.frontSide) return null
         return level.exits.firstOrNull { exit ->
             exit.side == side && when (side) {
                 ExitSide.LEFT, ExitSide.RIGHT -> anchor.row == exit.position
@@ -425,12 +512,17 @@ class TapExitController(
             engine.isVehicleCleared(state, vehicleId) || vehicleId in reservations
         ) return TapExitResult.Ignored
 
-        val move = engine.exitMoves(state).firstOrNull {
-            it.vehicleId == vehicleId &&
-                (requestedDirection == null || it.deltaCells.compareTo(0) == requestedDirection.compareTo(0))
+        val vehicle = engine.vehicles.firstOrNull { it.id == vehicleId } ?: return TapExitResult.Ignored
+        val availableMoves = engine.exitMoves(state).filter { it.vehicleId == vehicleId }
+        val move = if (requestedDirection == null) {
+            availableMoves.firstOrNull { engine.exitForMove(state, it)?.side == vehicle.frontSide }
+                ?: availableMoves.firstOrNull()
+        } else {
+            availableMoves.firstOrNull {
+                it.deltaCells.compareTo(0) == requestedDirection.compareTo(0)
+            }
         }
         if (move == null) {
-            val vehicle = engine.vehicles.firstOrNull { it.id == vehicleId } ?: return TapExitResult.Ignored
             val frontDirection = requestedDirection?.compareTo(0) ?: when (vehicle.frontSide) {
                 ExitSide.LEFT, ExitSide.TOP -> -1
                 ExitSide.RIGHT, ExitSide.BOTTOM -> 1

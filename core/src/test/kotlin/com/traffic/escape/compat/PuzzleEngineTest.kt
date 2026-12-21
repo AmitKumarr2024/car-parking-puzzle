@@ -439,7 +439,7 @@ class PuzzleEngineTest {
     }
 
     @Test
-    fun `vehicles cannot use a rear exit even when the level exposes both sides`() {
+    fun `schema five vehicles can use an aligned rear exit`() {
         val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
         val level = LevelRepository()
             .loadAll(FileHandle(File(source.toURI()).parentFile))
@@ -449,23 +449,34 @@ class PuzzleEngineTest {
             exits = listOf(Exit(ExitSide.LEFT, 5), Exit(ExitSide.RIGHT, 5)),
             vehicles = listOf(target.copy(row = 5, column = 3))
         )
-        val engine = PuzzleEngine(singleVehicleLevel)
+        val legacyEngine = PuzzleEngine(singleVehicleLevel.copy(schemaVersion = 3))
 
-        assertFalse(engine.canVehicleExit(engine.initialState, "target", Exit(ExitSide.LEFT, 5)))
-        assertTrue(engine.canVehicleExit(engine.initialState, "target", Exit(ExitSide.RIGHT, 5)))
+        assertFalse(legacyEngine.canVehicleExit(legacyEngine.initialState, "target", Exit(ExitSide.LEFT, 5)))
+        assertTrue(legacyEngine.canVehicleExit(legacyEngine.initialState, "target", Exit(ExitSide.RIGHT, 5)))
         assertFalse(
-            BoardValidator.validate(singleVehicleLevel.copy(exits = listOf(Exit(ExitSide.LEFT, 5)))).isValid
+            BoardValidator.validate(
+                singleVehicleLevel.copy(
+                    schemaVersion = 3,
+                    exits = listOf(Exit(ExitSide.LEFT, 5))
+                )
+            ).isValid
         )
+
+        val reverseOnlyLevel = singleVehicleLevel.copy(exits = listOf(Exit(ExitSide.LEFT, 5)))
+        val engine = PuzzleEngine(reverseOnlyLevel)
+        val reverseExit = Exit(ExitSide.LEFT, 5)
+        assertTrue(engine.canVehicleExit(engine.initialState, "target", reverseExit))
+        assertEquals(-5, engine.exitMoves(engine.initialState).single().deltaCells)
         assertEquals(
-            ExitSide.RIGHT,
+            ExitSide.LEFT,
             requireNotNull(engine.exitForMove(engine.initialState, engine.exitMoves(engine.initialState).single())).side
         )
-        val rearExit = engine.applyMove(
+        val exited = engine.applyMove(
             engine.initialState,
             Move("target", -5, escapes = true)
         )
-        assertIs<MoveResult.Failure>(rearExit)
-        assertEquals(MovementOutcome.IGNORED, rearExit.outcome)
+        assertIs<MoveResult.Success>(exited)
+        assertTrue(exited.state.targetEscaped)
     }
 
     @Test
@@ -509,22 +520,23 @@ class PuzzleEngineTest {
         val victoryTrigger = LevelVictoryTrigger()
         var state = engine.initialState
         var completedExits = 0
+        var usedReverseExit = false
         val solution = assertIs<SolverResult.Solved>(BfsSolver().solve(level)).solution
 
         assertEquals(11, engine.vehicles.size)
         assertEquals(
             listOf(
                 "h-2-east:-2",
-                "h-2-west:5",
+                "h-2-west:-6",
                 "h-5-west:-3",
+                "h-5-east:-6",
                 "h-9-east:2",
-                "target:2",
-                "h-5-east:5",
+                "target:-8",
                 "v-0-center:-2",
-                "v-3-center:2",
-                "v-6-east:5",
-                "v-7-center:3",
-                "v-6-west:6"
+                "v-3-center:-12",
+                "v-6-east:-10",
+                "v-6-west:-9",
+                "v-7-center:-12"
             ),
             solution.map { "${it.vehicleId}:${it.deltaCells}" }
         )
@@ -539,10 +551,9 @@ class PuzzleEngineTest {
                 state = assertIs<MoveResult.Success>(engine.applyMove(state, move)).state
                 return@forEach
             }
-            assertEquals(
-                engine.vehicles.single { it.id == move.vehicleId }.frontSide,
-                engine.exitForMove(state, move)?.side
-            )
+            val vehicle = engine.vehicles.single { it.id == move.vehicleId }
+            val exitSide = requireNotNull(engine.exitForMove(state, move)?.side)
+            if (exitSide != vehicle.frontSide) usedReverseExit = true
             val started = assertIs<TapExitResult.Started>(
                 controller.tap(state, move.vehicleId, move.deltaCells.compareTo(0))
             )
@@ -584,6 +595,7 @@ class PuzzleEngineTest {
         }
 
         assertEquals(engine.vehicles.size, completedExits)
+        assertTrue(usedReverseExit)
         assertEquals(engine.vehicles.size, engine.clearedVehicleCount(state))
         assertTrue(engine.isLevelComplete(state))
         assertTrue(engine.occupiedCells(state).isEmpty())
@@ -653,6 +665,97 @@ class PuzzleEngineTest {
     }
 
     @Test
+    fun `solver reports multiple shortest exit orders and both alternate exits`() {
+        val twoVehicleLevel = LevelDefinition(
+            id = "two-exit-orders",
+            title = "Two Exit Orders",
+            board = BoardSize(6, 6),
+            exits = listOf(Exit(ExitSide.RIGHT, 2), Exit(ExitSide.TOP, 4)),
+            targetVehicleId = "target",
+            vehicles = listOf(
+                Vehicle("target", Orientation.HORIZONTAL, 2, 2, 0, ExitSide.RIGHT),
+                Vehicle("vertical", Orientation.VERTICAL, 2, 0, 4, ExitSide.TOP)
+            ),
+            schemaVersion = 3,
+            optimalMoveCount = 2
+        )
+        val twoVehicleEngine = PuzzleEngine(twoVehicleLevel)
+        val targetExit = twoVehicleEngine.exitMoves(twoVehicleEngine.initialState).single { it.vehicleId == "target" }
+        val verticalExit = twoVehicleEngine.exitMoves(twoVehicleEngine.initialState).single { it.vehicleId == "vertical" }
+        val targetThenVertical = assertIs<MoveResult.Success>(
+            twoVehicleEngine.applyMove(
+                assertIs<MoveResult.Success>(twoVehicleEngine.applyMove(twoVehicleEngine.initialState, targetExit)).state,
+                verticalExit
+            )
+        ).state
+        val verticalThenTarget = assertIs<MoveResult.Success>(
+            twoVehicleEngine.applyMove(
+                assertIs<MoveResult.Success>(twoVehicleEngine.applyMove(twoVehicleEngine.initialState, verticalExit)).state,
+                targetExit
+            )
+        ).state
+        assertEquals(
+            com.traffic.escape.compat.solver.SolverStateKey.serialize(twoVehicleEngine, targetThenVertical),
+            com.traffic.escape.compat.solver.SolverStateKey.serialize(twoVehicleEngine, verticalThenTarget)
+        )
+        val twoOrderResult = assertIs<SolverResult.Solved>(BfsSolver().solve(twoVehicleLevel))
+        assertEquals(2, twoOrderResult.solution.size)
+        assertEquals(2, twoOrderResult.optimalSolutionCount)
+
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val production = LevelRepository().load(FileHandle(File(source.toURI())))
+        val target = production.vehicles.single { it.id == production.targetVehicleId }
+        val alternativeExitLevel = production.copy(
+            exits = listOf(Exit(ExitSide.LEFT, 5), Exit(ExitSide.RIGHT, 5)),
+            vehicles = listOf(target.copy(row = 5, column = 3)),
+            optimalMoveCount = 1
+        )
+        val alternateResult = assertIs<SolverResult.Solved>(BfsSolver().solve(alternativeExitLevel))
+        assertEquals(1, alternateResult.solution.size)
+        assertEquals(2, alternateResult.optimalSolutionCount)
+        assertTrue(alternateResult.solution.single().escapes)
+    }
+
+    @Test
+    fun `solver state key is stable and includes exit state`() {
+        val engine = PuzzleEngine(initialLevel())
+        val initialKey = com.traffic.escape.compat.solver.SolverStateKey.serialize(engine, engine.initialState)
+        assertEquals(initialKey, com.traffic.escape.compat.solver.SolverStateKey.serialize(engine, engine.initialState))
+
+        val slid = assertIs<MoveResult.Success>(
+            engine.applyMove(engine.initialState, Move("blocker", 2))
+        ).state
+        val exited = assertIs<MoveResult.Success>(
+            engine.applyMove(slid, Move("target", 6, escapes = true))
+        ).state
+        assertTrue(initialKey != com.traffic.escape.compat.solver.SolverStateKey.serialize(engine, slid))
+        assertTrue(
+            com.traffic.escape.compat.solver.SolverStateKey.serialize(engine, slid) !=
+                com.traffic.escape.compat.solver.SolverStateKey.serialize(engine, exited)
+        )
+    }
+
+    @Test
+    fun `solver blocker query reports vehicles on a blocked exit route`() {
+        val level = LevelDefinition(
+            id = "blocked-route",
+            title = "Blocked Route",
+            board = BoardSize(6, 6),
+            exit = Exit(ExitSide.RIGHT, 2),
+            targetVehicleId = "target",
+            vehicles = listOf(
+                Vehicle("target", Orientation.HORIZONTAL, 2, 2, 0),
+                Vehicle("blocker", Orientation.VERTICAL, 3, 0, 2)
+            )
+        )
+        val engine = PuzzleEngine(level)
+        val exitMove = Move("target", 6, escapes = true)
+
+        assertEquals(listOf("blocker"), BfsSolver().blockingVehicles(level, engine.initialState, exitMove))
+        assertIs<MoveResult.Failure>(engine.applyMove(engine.initialState, exitMove))
+    }
+
+    @Test
     fun `BFS solution replays through engine`() {
         val level = initialLevel()
         val solved = assertIs<SolverResult.Solved>(BfsSolver().solve(level))
@@ -683,6 +786,91 @@ class PuzzleEngineTest {
             BfsSolver(maxStates = 1).solve(initialLevel())
         )
         assertEquals(1, limited.exploredStates)
+    }
+
+    @Test
+    fun `solver finds required blocker relocation before the exit chain`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val base = LevelRepository().load(FileHandle(File(source.toURI())))
+        val level = base.copy(
+            id = "required-relocation",
+            title = "Required Relocation",
+            board = BoardSize(12, 8),
+            exits = listOf(
+                Exit(ExitSide.RIGHT, 5),
+                Exit(ExitSide.BOTTOM, 4),
+                Exit(ExitSide.LEFT, 9),
+                Exit(ExitSide.TOP, 1)
+            ),
+            targetVehicleId = "target",
+            vehicles = listOf(
+                Vehicle("target", Orientation.HORIZONTAL, 2, 5, 0, ExitSide.RIGHT),
+                Vehicle("v-target-lane", Orientation.VERTICAL, 3, 3, 4, ExitSide.BOTTOM),
+                Vehicle("h-lower-lane", Orientation.HORIZONTAL, 3, 9, 3, ExitSide.LEFT),
+                Vehicle("v-exit-blocker", Orientation.VERTICAL, 3, 7, 1, ExitSide.TOP)
+            ),
+            schemaVersion = 5,
+            optimalMoveCount = 5
+        )
+        val engine = PuzzleEngine(level)
+        val solved = assertIs<SolverResult.Solved>(BfsSolver().solve(level))
+        val difficulty = LevelDifficultyAnalyzer().analyze(solved)
+
+        assertTrue(engine.exitMoves(engine.initialState).isEmpty())
+        assertEquals(5, solved.solution.size)
+        assertEquals(1, solved.solution.count { !it.escapes })
+        assertEquals(1, solved.minimumRepositionCount)
+        assertEquals(DifficultyCategory.MEDIUM, difficulty.difficulty)
+        var state = engine.initialState
+        solved.solution.forEach { move ->
+            state = assertIs<MoveResult.Success>(engine.applyMove(state, move)).state
+        }
+        assertTrue(engine.isLevelComplete(state))
+        assertEquals(4, engine.clearedVehicleCount(state))
+    }
+
+    @Test
+    fun `solver resolves intersecting exit cycles through planned relocations`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-1.json"))
+        val base = LevelRepository().load(FileHandle(File(source.toURI())))
+        val level = base.copy(
+            id = "intersecting-relocations",
+            title = "Intersecting Relocations",
+            board = BoardSize(12, 8),
+            exits = listOf(
+                Exit(ExitSide.RIGHT, 5),
+                Exit(ExitSide.BOTTOM, 2),
+                Exit(ExitSide.LEFT, 9),
+                Exit(ExitSide.TOP, 1),
+                Exit(ExitSide.LEFT, 2),
+                Exit(ExitSide.BOTTOM, 3),
+                Exit(ExitSide.TOP, 6)
+            ),
+            targetVehicleId = "target-west",
+            vehicles = listOf(
+                Vehicle("target-west", Orientation.HORIZONTAL, 2, 5, 0, ExitSide.RIGHT),
+                Vehicle("v-target-lane", Orientation.VERTICAL, 3, 3, 2, ExitSide.BOTTOM),
+                Vehicle("h-lower-lane", Orientation.HORIZONTAL, 3, 9, 2, ExitSide.LEFT),
+                Vehicle("v-exit-blocker", Orientation.VERTICAL, 3, 7, 1, ExitSide.TOP),
+                Vehicle("target-east", Orientation.HORIZONTAL, 2, 2, 6, ExitSide.LEFT),
+                Vehicle("v-north-lane", Orientation.VERTICAL, 3, 0, 3, ExitSide.BOTTOM),
+                Vehicle("h-bridge", Orientation.HORIZONTAL, 3, 5, 3, ExitSide.RIGHT),
+                Vehicle("v-upper-lane", Orientation.VERTICAL, 3, 4, 6, ExitSide.TOP)
+            ),
+            schemaVersion = 5,
+            optimalMoveCount = 10
+        )
+        val result = assertIs<SolverResult.Solved>(BfsSolver().solve(level))
+        val difficulty = LevelDifficultyAnalyzer().analyze(result)
+
+        assertEquals(10, result.solution.size)
+        assertEquals(2, result.minimumRepositionCount)
+        assertEquals(2, result.solution.count { !it.escapes })
+        assertTrue(result.exploredStates > 10_000)
+        assertEquals(DifficultyCategory.HARD, difficulty.difficulty)
+        assertEquals(2, difficulty.requiredRepositionMoves)
+        assertEquals(2, result.optimalSolutionCount)
+        assertEquals(result.solution.count { !it.escapes }, result.minimumRepositionCount)
     }
 
     @Test

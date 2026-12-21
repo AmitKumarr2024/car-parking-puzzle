@@ -6,11 +6,13 @@ import com.traffic.escape.compat.engine.PuzzleEngine
 import com.traffic.escape.compat.engine.MovementOutcome
 import com.traffic.escape.compat.engine.VehicleMotionCompletion
 import com.traffic.escape.compat.engine.VehicleMovementController
+import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.Orientation
+import com.traffic.escape.compat.model.PedestrianNavigationConfig
 import com.traffic.escape.compat.model.Vehicle
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -147,6 +149,14 @@ class VehicleMovementControllerTest {
         controller.dragTo(engine.initialState, 1f)
         controller.release()
         assertEquals(setOf("car", "target"), controller.movingVehicleIds)
+        assertFalse(
+            undoIsAllowed(
+                hasValidHistory = true,
+                hasActiveExit = false,
+                hasActiveMovement = controller.activeVehicleId != null,
+                levelComplete = false
+            )
+        )
 
         val completions = mutableListOf<VehicleMotionCompletion>()
         repeat(240) {
@@ -199,6 +209,24 @@ class VehicleMovementControllerTest {
         val moved = exitEngine.applyMove(exitEngine.initialState, requireNotNull(completion.move))
         assertTrue(moved is MoveResult.Success)
         assertTrue(exitEngine.canVehicleExit(moved.state, "car", exitEngine.level.exits.single()))
+    }
+
+    @Test
+    fun `vehicle can drag backward to a reverse exit`() {
+        val engine = PuzzleEngine(reverseExitLevel())
+        val controller = VehicleMovementController(engine)
+
+        assertTrue(controller.begin(engine.initialState, "car", maximumSpeedCellsPerSecond = 2f))
+        assertNull(controller.dragTo(engine.initialState, -1.4f))
+        controller.release()
+        val completion = advanceUntilComplete(controller)
+
+        assertTrue(completion.exitRequested)
+        assertEquals(-1, completion.exitDirection)
+        assertEquals(-1, completion.move?.deltaCells)
+        val moved = engine.applyMove(engine.initialState, requireNotNull(completion.move))
+        assertTrue(moved is MoveResult.Success)
+        assertTrue(engine.canVehicleExit(moved.state, "car", engine.level.exits.single()))
     }
 
     @Test
@@ -273,6 +301,29 @@ class VehicleMovementControllerTest {
         ),
         schemaVersion = 3,
         optimalMoveCount = 1
+    )
+
+    private fun reverseExitLevel() = LevelDefinition(
+        id = "reverse-exit-lane",
+        title = "Reverse Exit Lane",
+        board = BoardSize(4, 4),
+        exits = listOf(Exit(ExitSide.LEFT, 1)),
+        targetVehicleId = "car",
+        vehicles = listOf(
+            Vehicle("car", Orientation.HORIZONTAL, 2, 1, 1, frontSide = ExitSide.RIGHT)
+        ),
+        schemaVersion = 5,
+        optimalMoveCount = 1,
+        pedestrianNavigation = PedestrianNavigationConfig(
+            populationLimit = 0,
+            randomSeed = 1L,
+            minimumSpeedCellsPerSecond = 0.25f,
+            maximumSpeedCellsPerSecond = 0.5f,
+            spawnIntervalSeconds = 1f,
+            walkableAreas = emptySet(),
+            crossings = emptyList(),
+            routes = emptyList()
+        )
     )
 
     private fun verticalOpenLevel() = LevelDefinition(

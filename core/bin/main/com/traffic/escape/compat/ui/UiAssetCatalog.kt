@@ -2,6 +2,7 @@ package com.traffic.escape.compat.ui
 
 import com.badlogic.gdx.assets.AssetManager
 import com.badlogic.gdx.assets.loaders.TextureLoader
+import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Texture
 
 data class UiSprite(
@@ -14,8 +15,53 @@ data class UiSprite(
 object UiAssetCatalog {
     val sprites = listOf(
         UiSprite("splash-scene", "ui/brand/splash-scene.jpg", 1024, 1536),
+        UiSprite("splash-logo", "ui/splash/logo.png", 770, 501),
+        UiSprite("splash-car", "ui/splash/red-sports-car.png", 738, 383),
+        UiSprite("splash-parking-sign", "ui/splash/parking-sign.png", 160, 301),
+        UiSprite("splash-cone-left", "ui/splash/traffic-cone-left.png", 161, 207),
+        UiSprite("splash-cone-right", "ui/splash/traffic-cone-right.png", 137, 212),
         UiSprite("home-parking-scene", "ui/brand/home-parking-scene.png", 1024, 1536),
+        UiSprite("loading-logo", "ui/loading/logo.png", 552, 243),
+        UiSprite("loading-parking-board", "ui/loading/parking-board.png", 557, 326),
+        UiSprite("loading-progress-frame", "ui/loading/progress-frame.png", 563, 105),
+        UiSprite("loading-tip-frame", "ui/loading/tip-frame.png", 565, 120),
+        UiSprite("loading-car-indicator", "ui/loading/car-blue.png", 190, 110),
+        UiSprite("loading-lightbulb", "ui/loading/lightbulb.png", 135, 93),
+        UiSprite("loading-foliage", "ui/loading/foliage.png", 210, 90),
+        UiSprite("loading-traffic-cone", "ui/loading/traffic-cone.png", 142, 122),
+        UiSprite("loading-ambient-glow", "ui/loading/ambient-glow.png", 208, 181),
+        UiSprite("startup-gear-left", "ui/startup/02_gear_left.png", 65, 71),
+        UiSprite("startup-gear-center", "ui/startup/02_gear_center.png", 84, 99),
+        UiSprite("startup-gear-right", "ui/startup/02_gear_right.png", 66, 71),
+        UiSprite("startup-tagline", "ui/startup/03_park_move_solve_banner.png", 479, 59),
+        UiSprite("startup-starting-up", "ui/startup/09_starting_up_text.png", 294, 63),
+        UiSprite("startup-load-assets", "ui/startup/10_load_assets_step.png", 97, 87),
+        UiSprite("startup-prepare-game", "ui/startup/11_prepare_game_step.png", 94, 87),
+        UiSprite("startup-ready-to-play", "ui/startup/12_ready_to_play_step.png", 97, 87),
+        UiSprite("startup-progress-frame", "ui/startup/13_progress_bar_frame.png", 549, 86),
+        UiSprite("startup-progress-fill", "ui/startup/14_progress_bar_fill.png", 388, 70),
+        UiSprite("tutorial-background", "ui/tutorial/tutorial-background.png", 769, 1220),
+        UiSprite("tutorial-panel", "ui/tutorial/tutorial-panel.png", 285, 394),
+        UiSprite("tutorial-title-badge", "ui/tutorial/tutorial-title-badge.png", 315, 124),
+        UiSprite("tutorial-checker-left", "ui/tutorial/tutorial-checker-left.png", 77, 43),
+        UiSprite("tutorial-checker-right", "ui/tutorial/tutorial-checker-right.png", 80, 44),
+        UiSprite("tutorial-instruction", "ui/tutorial/tutorial-instruction.png", 477, 94),
+        UiSprite("tutorial-completion-tip", "ui/tutorial/tutorial-completion-tip.png", 395, 94),
+        UiSprite("tutorial-board-reference", "ui/tutorial/tutorial-board-reference.png", 588, 371),
+        UiSprite("tutorial-start-button", "ui/tutorial/tutorial-start-button.png", 840, 200),
+        UiSprite("tutorial-tap-hand", "ui/tutorial/tutorial-tap-hand.png", 84, 96),
+        UiSprite("tutorial-move-arrow", "ui/tutorial/tutorial-move-arrow.png", 140, 79),
+        UiSprite("tutorial-button-previous", "ui/tutorial/tutorial-button-previous.png", 102, 90),
+        UiSprite("tutorial-button-next", "ui/tutorial/tutorial-button-next.png", 103, 90),
+        UiSprite("tutorial-dot-active", "ui/tutorial/tutorial-dot-active.png", 47, 48),
+        UiSprite("tutorial-dot-inactive", "ui/tutorial/tutorial-dot-inactive.png", 49, 48),
         UiSprite("home-title", "ui/brand/home-title.png", 1536, 768),
+        UiSprite("home-hud-calendar", "ui/home-hud/calendar-icon.png", 160, 180),
+        UiSprite("home-hud-trophy", "ui/home-hud/trophy-star.png", 114, 110),
+        UiSprite("home-hud-wallet-background", "ui/home-hud/wallet-background.png", 1200, 392),
+        UiSprite("home-hud-events-button", "ui/home-hud/events-button.png", 1000, 415),
+        UiSprite("home-hud-awards-button", "ui/home-hud/awards-button.png", 988, 413),
+        UiSprite("home-hud-plus-button", "ui/home-hud/plus-button.png", 512, 512),
         UiSprite("home-info-button", "ui/buttons/home-info-button.png", 646, 648),
         UiSprite("home-settings-button", "ui/buttons/home-settings-button.png", 646, 648),
         UiSprite("splash-puzzle", "ui/brand/splash-puzzle.png", 640, 640),
@@ -43,6 +89,8 @@ object UiAssetCatalog {
         UiSprite("pause-restart-button", "ui/pause/pause-restart-button.png", 475, 98),
         UiSprite("pause-settings-button", "ui/pause/pause-settings-button.png", 475, 97),
         UiSprite("pause-home-button", "ui/pause/pause-home-button.png", 475, 104),
+        UiSprite("pause-boosters-button", "ui/pause/pause-boosters-button.png", 950, 200),
+        UiSprite("pause-coin-button", "ui/pause/pause-coin-button.png", 950, 200),
         UiSprite("home-play-button", "ui/buttons/home-play-button.png", 501, 158),
         UiSprite("home-play-arrow", "ui/buttons/home-play-arrow.png", 88, 96),
         UiSprite("home-levels-button", "ui/buttons/home-levels-button.png", 1077, 365),
@@ -53,6 +101,7 @@ object UiAssetCatalog {
         UiSprite("play-button", "ui/buttons/play-button.png", 297, 140),
         UiSprite("counter-bar", "ui/hud/counter-bar.png", 681, 97),
         UiSprite("settings-icon", "ui/icons/settings-icon.png", 119, 129),
+        UiSprite("coin-icon", "ui/icons/coin-icon.png", 112, 112),
         UiSprite("star-gold", "ui/icons/star-gold.png", 96, 94),
         UiSprite("star-silver", "ui/icons/star-silver.png", 91, 90),
         UiSprite("star-outline", "ui/icons/star-outline.png", 89, 89),
@@ -97,15 +146,10 @@ object UiAssetCatalog {
         UiSprite("about-rate-button", "ui/about/about-rate-button.png", 381, 61),
         UiSprite("about-share-button", "ui/about/about-share-button.png", 381, 61),
         UiSprite("about-contact-button", "ui/about/about-contact-button.png", 381, 61),
-        UiSprite("level-select-background", "ui/level-select/background.png", 188, 290),
         UiSprite("level-select-panel", "ui/level-select/panel.png", 230, 290),
         UiSprite("level-select-header", "ui/level-select/header.png", 291, 100),
         UiSprite("level-select-challenge-ready", "ui/level-select/challenge-ready.png", 288, 52),
         UiSprite("level-select-tap-to-play", "ui/level-select/tap-to-play.png", 302, 58),
-        UiSprite("level-select-tile-current", "ui/level-select/tile-current.png", 109, 99),
-        UiSprite("level-select-tile-complete", "ui/level-select/tile-complete.png", 104, 99),
-        UiSprite("level-select-tile-partial", "ui/level-select/tile-partial.png", 108, 99),
-        UiSprite("level-select-tile-locked", "ui/level-select/tile-locked.png", 100, 101),
         UiSprite("level-select-tile-background", "ui/level-select/tile-background.png", 104, 99),
         UiSprite("level-select-tile-background-tight", "ui/level-select/tile-background-tight.png", 95, 90),
         UiSprite("level-select-star-full-tight", "ui/level-select/star-full-tight.png", 43, 40),
@@ -123,26 +167,134 @@ object UiAssetCatalog {
         UiSprite("level-select-star-empty", "ui/level-select/star-empty.png", 56, 60),
         UiSprite("level-select-star-half", "ui/level-select/star-half.png", 58, 60),
         UiSprite("level-select-lock", "ui/level-select/lock.png", 51, 60),
+        UiSprite("level-select-coin-balance-pill", "ui/level-select/coin-balance-pill.png", 215, 85),
+        UiSprite("level-select-selected-header", "ui/level-select/selected-level-header.png", 317, 105),
+        UiSprite("level-select-selected-preview", "ui/level-select/selected-level-preview.png", 504, 150),
+        UiSprite("level-select-selected-stat-grid", "ui/level-select/selected-level-stat-grid.png", 147, 90),
+        UiSprite("level-select-selected-stat-cars", "ui/level-select/selected-level-stat-cars.png", 139, 90),
+        UiSprite(
+            "level-select-selected-stat-best-moves",
+            "ui/level-select/selected-level-stat-best-moves.png",
+            148,
+            90
+        ),
+        UiSprite("level-select-selected-objective", "ui/level-select/selected-level-objective.png", 449, 109),
+        UiSprite("level-select-selected-play", "ui/level-select/selected-level-play.png", 409, 94),
+        UiSprite("level-select-selected-close", "ui/level-select/selected-level-close.png", 76, 80),
+        UiSprite("level-select-selected-star-full", "ui/level-select/selected-level-star-full.png", 61, 62),
+        UiSprite("level-select-selected-star-empty", "ui/level-select/selected-level-star-empty.png", 64, 62),
         UiSprite("level-select-challenge-icon", "ui/level-select/challenge-icon.png", 59, 61),
         UiSprite("level-select-tap-icon", "ui/level-select/tap-icon.png", 62, 61),
         UiSprite("level-select-car-icon", "ui/level-select/car-icon.png", 75, 61),
-        UiSprite("level-select-parking-sign", "ui/level-select/parking-sign.png", 78, 70),
-        UiSprite("level-select-cone", "ui/level-select/cone.png", 65, 73),
-        UiSprite("level-select-curb-left", "ui/level-select/curb-left.png", 96, 55),
-        UiSprite("level-select-curb-right", "ui/level-select/curb-right.png", 98, 55),
         UiSprite("level-select-bush", "ui/level-select/bush.png", 80, 74),
         UiSprite("level-select-grass", "ui/level-select/grass.png", 82, 67),
         UiSprite("level-select-cloud", "ui/level-select/cloud.png", 77, 39),
         UiSprite("level-select-cloud-large", "ui/level-select/cloud-large.png", 96, 42),
+        UiSprite("animated-cloud", "ui/clouds/animated-cloud.png", 768, 384),
         UiSprite("level-card-locked", "ui/level-cards/level-card-locked.png", 160, 202),
         UiSprite("level-card-unlocked-01", "ui/level-cards/level-card-unlocked-01.png", 158, 202),
         UiSprite("level-card-unlocked-02", "ui/level-cards/level-card-unlocked-02.png", 158, 202),
         UiSprite("level-complete-panel", "ui/panels/level-complete-panel.png", 430, 488),
-        UiSprite("victory-badge", "ui/badges/victory-badge.png", 225, 230)
+        UiSprite("victory-badge", "ui/badges/victory-badge.png", 225, 230),
+        UiSprite("victory-background", "ui/victory/background.png", 342, 407),
+        UiSprite("victory-star-gold", "ui/victory/star-gold.png", 204, 206),
+        UiSprite("victory-star-empty", "ui/victory/star-empty.png", 208, 205),
+        UiSprite("victory-hero", "ui/victory/victory-hero.png", 768, 512),
+        UiSprite("victory-trophy", "ui/victory/trophy.png", 302, 207),
+        UiSprite("victory-flag-left", "ui/victory/flag-left.png", 156, 158),
+        UiSprite("victory-flag-right", "ui/victory/flag-right.png", 157, 159),
+        UiSprite("victory-laurel-left", "ui/victory/laurel-left.png", 162, 232),
+        UiSprite("victory-laurel-right", "ui/victory/laurel-right.png", 163, 231),
+        UiSprite("victory-moves-icon", "ui/victory/moves-icon.png", 231, 163),
+        UiSprite("victory-best-moves-icon", "ui/victory/best-moves-icon.png", 217, 163),
+        UiSprite("victory-car-icon", "ui/victory/car-icon.png", 212, 163),
+        UiSprite("victory-play-icon", "ui/victory/play-icon.png", 117, 120),
+        UiSprite("victory-replay-icon", "ui/victory/replay-icon.png", 127, 120),
+        UiSprite("victory-levels-icon", "ui/victory/levels-icon.png", 127, 120),
+        UiSprite("victory-cannon-left", "ui/victory/cannon-left.png", 96, 81),
+        UiSprite("victory-cannon-right", "ui/victory/cannon-right.png", 97, 81),
+        UiSprite("victory-rays", "ui/victory/rays.png", 120, 92),
+        UiSprite("victory-center-glow", "ui/victory/center-glow.png", 94, 87),
+        UiSprite("victory-sparkles", "ui/victory/sparkles.png", 87, 91),
+        UiSprite("awards-header", "ui/awards/awards-header.png", 275, 153),
+        UiSprite("awards-top-back-button", "ui/awards/top-back-button.png", 100, 95),
+        UiSprite("awards-previous-button", "ui/awards/previous-button.png", 198, 70),
+        UiSprite("awards-back-button", "ui/awards/footer-back-button.png", 229, 71),
+        UiSprite("awards-next-button", "ui/awards/next-button.png", 206, 70),
+        UiSprite("awards-stat-levels", "ui/awards/stat-levels.png", 292, 82),
+        UiSprite("awards-stat-stars", "ui/awards/stat-stars.png", 277, 82),
+        UiSprite("awards-stat-play-time", "ui/awards/stat-play-time.png", 292, 81),
+        UiSprite("awards-stat-best-time", "ui/awards/stat-best-time.png", 278, 81),
+        UiSprite("awards-stat-total-moves", "ui/awards/stat-total-moves.png", 293, 78),
+        UiSprite("awards-stat-daily-streak", "ui/awards/stat-daily-streak.png", 285, 79),
+        UiSprite("awards-row-gold", "ui/awards/achievement-row-gold.png", 748, 65),
+        UiSprite("awards-row-blue", "ui/awards/achievement-row-blue.png", 748, 59),
+        UiSprite("awards-icon-trophy", "ui/awards/icon-trophy.png", 98, 85),
+        UiSprite("awards-icon-star-gold", "ui/awards/icon-star-gold.png", 81, 76),
+        UiSprite("awards-icon-star-silver", "ui/awards/icon-star-silver.png", 81, 76),
+        UiSprite("awards-icon-star-dark", "ui/awards/icon-star-dark.png", 80, 75),
+        UiSprite("awards-icon-calendar", "ui/awards/icon-calendar.png", 96, 90),
+        UiSprite("awards-icon-rocket", "ui/awards/icon-rocket.png", 92, 87),
+        UiSprite("awards-icon-target", "ui/awards/icon-target.png", 93, 83),
+        UiSprite("awards-icon-directions", "ui/awards/icon-directions.png", 98, 99),
+        UiSprite("awards-icon-puzzle", "ui/awards/icon-puzzle.png", 100, 96),
+        UiSprite("awards-icon-stopwatch", "ui/awards/icon-stopwatch.png", 85, 99),
+        UiSprite("awards-indicator-claimed", "ui/awards/indicator-claimed.png", 70, 71),
+        UiSprite("awards-indicator-locked", "ui/awards/indicator-locked.png", 60, 71),
+        UiSprite("awards-progress-track", "ui/awards/progress-track.png", 176, 29),
+        UiSprite("awards-progress-fill", "ui/awards/progress-fill.png", 69, 29),
+        UiSprite("awards-value-pill", "ui/awards/value-pill.png", 147, 48),
+        UiSprite("daily-title-badge", "ui/daily-challenges/title-badge.png", 523, 143),
+        UiSprite("daily-calendar-icon", "ui/daily-challenges/calendar-icon.png", 110, 122),
+        UiSprite("daily-top-back-button", "ui/daily-challenges/top-back-button.png", 114, 106),
+        UiSprite("daily-coin-balance-pill", "ui/daily-challenges/coin-balance-pill.png", 262, 98),
+        UiSprite("daily-streak-frame", "ui/daily-challenges/streak-frame.png", 428, 92),
+        UiSprite("daily-milestone-track", "ui/daily-challenges/milestone-track.png", 525, 116),
+        UiSprite("daily-challenge-frame", "ui/daily-challenges/challenge-frame.png", 844, 104),
+        UiSprite("daily-challenge-face", "ui/daily-challenges/challenge-face.png", 844, 104),
+        UiSprite("daily-challenge-levels", "ui/daily-challenges/challenge-levels.png", 87, 76),
+        UiSprite("daily-challenge-vehicles", "ui/daily-challenges/challenge-vehicles.png", 97, 74),
+        UiSprite("daily-challenge-time", "ui/daily-challenges/challenge-time.png", 88, 85),
+        UiSprite("daily-challenge-clear", "ui/daily-challenges/challenge-clear.png", 94, 83),
+        UiSprite("daily-challenge-separator", "ui/daily-challenges/challenge-separator.png", 10, 72),
+        UiSprite("daily-progress-fill", "ui/daily-challenges/progress-fill.png", 296, 28),
+        UiSprite("daily-progress-track", "ui/daily-challenges/progress-track.png", 296, 28),
+        UiSprite("daily-claim-button", "ui/daily-challenges/claim-button.png", 162, 63),
+        UiSprite("daily-footer-gift", "ui/daily-challenges/footer-gift.png", 92, 87),
+        UiSprite("daily-footer-back", "ui/daily-challenges/footer-back.png", 357, 115),
+        UiSprite("live-events-header-badge", "ui/live-events/header-badge.png", 418, 236),
+        UiSprite("live-events-description-banner", "ui/live-events/description-banner.png", 595, 132),
+        UiSprite("live-events-back-button", "ui/live-events/back-button.png", 102, 100),
+        UiSprite("live-events-active-status", "ui/live-events/status-live-now.png", 190, 65),
+        UiSprite("live-events-upcoming-status", "ui/live-events/status-upcoming.png", 189, 68),
+        UiSprite("live-events-expired-status", "ui/live-events/status-expired.png", 186, 71),
+        UiSprite("live-events-target-icon", "ui/live-events/target-icon.png", 86, 97),
+        UiSprite("live-events-star-icon", "ui/live-events/star-icon.png", 84, 92),
+        UiSprite("live-events-gift-icon", "ui/live-events/gift-icon.png", 83, 96),
+        UiSprite("live-events-coin-stack", "ui/live-events/coin-stack.png", 104, 86),
+        UiSprite("live-events-play-button", "ui/live-events/play-event-button.png", 296, 100)
     )
     val assetPaths = sprites.map(UiSprite::path)
 
     private val byId = sprites.associateBy(UiSprite::id)
+    private val splashSpriteIds = listOf("game-icon", "about-divider-left", "about-divider-right", "animated-cloud")
+    private val startupLoadingSpriteIds = listOf(
+        "home-parking-scene",
+        "splash-scene",
+        "loading-logo",
+        "startup-gear-left",
+        "startup-gear-center",
+        "startup-gear-right",
+        "startup-tagline",
+        "startup-starting-up",
+        "startup-load-assets",
+        "startup-prepare-game",
+        "startup-ready-to-play",
+        "startup-progress-frame",
+        "startup-progress-fill"
+    )
+    private val startupPreloadSpriteIds = (splashSpriteIds + startupLoadingSpriteIds).distinct()
+    val startupPreloadAssetPaths = startupPreloadSpriteIds.mapTo(linkedSetOf()) { sprite(it).path }
 
     init {
         require(sprites.all { it.width > 0 && it.height > 0 })
@@ -153,16 +305,59 @@ object UiAssetCatalog {
     fun sprite(id: String): UiSprite =
         byId[id] ?: error("Unknown UI sprite '$id'.")
 
-    fun queue(manager: AssetManager) {
-        sprites.forEach { sprite ->
-            val parameters = TextureLoader.TextureParameter().apply {
-                minFilter = Texture.TextureFilter.Linear
-                magFilter = Texture.TextureFilter.Linear
-                wrapU = Texture.TextureWrap.ClampToEdge
-                wrapV = Texture.TextureWrap.ClampToEdge
-            }
-            manager.load(sprite.path, Texture::class.java, parameters)
+    fun queueStartupPreload(manager: AssetManager) {
+        startupPreloadSpriteIds.forEach { id -> queueSprite(manager, sprite(id)) }
+    }
+
+    fun queue(manager: AssetManager, excludedPaths: Set<String> = emptySet()) {
+        sprites.filterNot { it.path in excludedPaths }.forEach { sprite ->
+            queueSprite(manager, sprite)
         }
+    }
+
+    fun discoverAdditionalTexturePaths(directory: FileHandle): Set<String> {
+        if (!directory.exists()) return emptySet()
+        return directory.list()
+            .asSequence()
+            .filter { it.exists() && !it.isDirectory && it.extension().equals("png", ignoreCase = true) }
+            .map(FileHandle::path)
+            .filterNot { it in assetPaths }
+            .toSortedSet()
+    }
+
+    fun queueAdditionalTextures(manager: AssetManager, paths: Set<String>) {
+        paths.forEach { path ->
+            require(path.startsWith("ui/live-events/") && path.endsWith(".png", ignoreCase = true)) {
+                "Additional event texture '$path' must be a PNG under ui/live-events/."
+            }
+            queueTexture(manager, path)
+        }
+    }
+
+    fun loadedAdditionalTextures(manager: AssetManager, paths: Set<String>): Map<String, Texture> =
+        paths.associateWith { path ->
+            check(manager.isLoaded(path, Texture::class.java)) {
+                "Additional event texture '$path' was not loaded."
+            }
+            manager.get(path, Texture::class.java).also { texture ->
+                check(texture.width > 0 && texture.height > 0) {
+                    "Additional event texture '$path' has invalid dimensions."
+                }
+            }
+        }
+
+    private fun queueSprite(manager: AssetManager, sprite: UiSprite) {
+        queueTexture(manager, sprite.path)
+    }
+
+    private fun queueTexture(manager: AssetManager, path: String) {
+        val parameters = TextureLoader.TextureParameter().apply {
+            minFilter = Texture.TextureFilter.Linear
+            magFilter = Texture.TextureFilter.Linear
+            wrapU = Texture.TextureWrap.ClampToEdge
+            wrapV = Texture.TextureWrap.ClampToEdge
+        }
+        manager.load(path, Texture::class.java, parameters)
     }
 
     fun loadedTextures(manager: AssetManager): Map<String, Texture> =

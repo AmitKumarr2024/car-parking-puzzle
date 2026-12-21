@@ -20,10 +20,15 @@ import com.traffic.escape.compat.settings.UiSettingsRepository
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal const val SCREEN_FADE_DURATION_SECONDS = 0.18f
+internal const val LOADING_PROGRESS_START_DELAY_SECONDS = 0.25f
+
+internal fun loadingProgressShouldAdvance(elapsedSeconds: Float): Boolean =
+    elapsedSeconds >= LOADING_PROGRESS_START_DELAY_SECONDS
 
 internal fun screenFadeOverlayAlpha(elapsedSeconds: Float): Float =
     (1f - elapsedSeconds.coerceAtLeast(0f) / SCREEN_FADE_DURATION_SECONDS).coerceIn(0f, 1f)
@@ -37,6 +42,7 @@ internal fun coverImageBounds(
     require(viewportWidth > 0f && viewportHeight > 0f && textureWidth > 0f && textureHeight > 0f) {
         "Viewport and texture dimensions must be positive."
     }
+
     val imageScale = max(viewportWidth / textureWidth, viewportHeight / textureHeight)
     val imageWidth = textureWidth * imageScale
     val imageHeight = textureHeight * imageScale
@@ -59,6 +65,7 @@ enum class UiButtonStyle {
 enum class UiButtonSymbol {
     NONE,
     PLAY,
+    REPLAY,
     GRID,
     SETTINGS
 }
@@ -84,6 +91,8 @@ enum class UiSettingGlyph {
     VIBRATION,
     SCALE,
     ORIENTATION,
+    MOTION,
+    PARTICLES,
     PRIVACY,
     ABOUT
 }
@@ -102,18 +111,29 @@ enum class UiBackdrop {
     SPLASH,
     LOADING,
     VICTORY,
-    FAILED,
     TUTORIAL
 }
 
 internal const val MIN_UI_TOUCH_TARGET = 44f
+
+internal fun textFitScale(
+    glyphWidth: Float,
+    glyphHeight: Float,
+    maxWidth: Float,
+    maxHeight: Float
+): Float {
+    val widthFit = if (glyphWidth > maxWidth) maxWidth / glyphWidth else 1f
+    val heightFit = if (glyphHeight > maxHeight) maxHeight / glyphHeight else 1f
+    return min(widthFit, heightFit)
+}
 
 class ScreenUi(
     private val textures: Map<String, Texture>,
     private val environmentTextures: Map<String, Texture> = emptyMap(),
     private val carTextures: Map<String, Texture> = emptyMap(),
     private val uiSettings: UiSettingsRepository,
-    private val screenName: String = "default"
+    private val screenName: String = "default",
+    private val effectTextures: Map<String, Texture> = emptyMap()
 ) {
     val viewport = ScreenViewport()
     private val batch = SpriteBatch()
@@ -126,8 +146,8 @@ class ScreenUi(
     private val levelSelectPanelPatch by lazy {
         NinePatch(textures.getValue("ui/level-select/panel.png"), 30, 30, 30, 30)
     }
-    private val levelSelectTilePatch by lazy {
-        NinePatch(textures.getValue("ui/level-select/tile-background-tight.png"), 12, 12, 12, 12)
+    private val tutorialPanelPatch by lazy {
+        NinePatch(textures.getValue(TUTORIAL_PANEL_PATH), 40, 40, 40, 40)
     }
     private var transitionElapsed = 0f
     private var homeAnimationElapsed = 0f
@@ -141,7 +161,20 @@ class ScreenUi(
         TextureRegion(homePlayArrowRegion).apply { flip(true, false) }
     }
     private val homePlayArrowTint = Color.WHITE.cpy()
+    private val victoryConfetti = VictoryConfettiSystem()
+    private val victoryTint = Color.WHITE.cpy()
+    private val startupTint = Color.WHITE.cpy()
+    private val splashBrandTint = Color.WHITE.cpy()
+    private val accessibilityControls = mutableListOf<ScreenAccessibilityControl>()
+    private val startupGearRegions = mutableMapOf<String, TextureRegion>()
+    private val awardsNinePatches = mutableMapOf<String, NinePatch>()
+    private val customNinePatches = mutableMapOf<String, NinePatch>()
+    private val awardsPanelShadow = Color.valueOf("061126")
+    private val awardsPanelBorder = Color.valueOf("19DDF4")
+    private val awardsPanelFace = Color.valueOf("071B38")
+    private val awardsPanelHighlight = Color.valueOf("15365C")
     private val transitionShade = Color(0f, 0f, 0f, 1f)
+    private val levelSelectPulseTint = Color(0.2f, 1f, 0.05f, 0f)
     private val scale: Float
         get() = min(viewport.worldWidth / 360f, viewport.worldHeight / 700f)
             .coerceIn(0.75f, 1.4f)
@@ -164,7 +197,8 @@ class ScreenUi(
     fun unproject(screenX: Int, screenY: Int): Vector3 =
         viewport.unproject(pointer.set(screenX.toFloat(), screenY.toFloat(), 0f))
 
-    fun begin(background: Color = BACKGROUND, backdrop: UiBackdrop = UiBackdrop.CITY) {
+    fun begin(background: Color = BACKGROUND, backdrop: UiBackdrop? = UiBackdrop.CITY) {
+        accessibilityControls.clear()
         val configuredBackground = developerConfig?.backgroundColor?.let(Color::valueOf) ?: background
         Gdx.gl.glClearColor(
             configuredBackground.r,
@@ -173,28 +207,40 @@ class ScreenUi(
             configuredBackground.a
         )
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
-        drawCityBackdrop(backdrop)
+        if (backdrop != null) drawCityBackdrop(backdrop)
     }
 
-    fun drawDimOverlay(alpha: Float) {
+    fun drawDimOverlay(alpha: Float, tint: Color = DIM_OVERLAY_COLOR) {
         val blendingEnabled = Gdx.gl.glIsEnabled(GL20.GL_BLEND)
         Gdx.gl.glEnable(GL20.GL_BLEND)
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        DIM_OVERLAY_COLOR.a = alpha.coerceIn(0f, 1f)
+        splashBrandTint.set(tint)
+        splashBrandTint.a = alpha.coerceIn(0f, 1f)
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = DIM_OVERLAY_COLOR
+        shapes.color = splashBrandTint
         shapes.rect(0f, 0f, viewport.worldWidth, viewport.worldHeight)
         shapes.end()
         if (!blendingEnabled) Gdx.gl.glDisable(GL20.GL_BLEND)
     }
 
-    fun finishFrame(delta: Float) {
-        homeAnimationElapsed = (homeAnimationElapsed + delta.coerceAtLeast(0f)) %
+    fun finishFrame(delta: Float, reducedMotion: Boolean = false) {
+        val motionReduced = reducedMotion || uiSettings.isReducedMotionEnabled()
+        val animationDelta = if (motionReduced) 0f else delta.coerceAtLeast(0f)
+        homeAnimationElapsed = (homeAnimationElapsed + animationDelta) %
             HOME_ANIMATION_LOOP_SECONDS
-        cityAmbientElapsed = (cityAmbientElapsed + delta.coerceIn(0f, 0.1f)) %
+        cityAmbientElapsed = (cityAmbientElapsed + animationDelta.coerceIn(0f, 0.1f)) %
             CITY_AMBIENT_LOOP_SECONDS
-        transitionElapsed = (transitionElapsed + delta.coerceAtLeast(0f))
-            .coerceAtMost(SCREEN_FADE_DURATION_SECONDS)
+        transitionElapsed = if (motionReduced) {
+            SCREEN_FADE_DURATION_SECONDS
+        } else {
+            (transitionElapsed + animationDelta)
+                .coerceAtMost(SCREEN_FADE_DURATION_SECONDS)
+        }
+        ScreenAccessibilityRegistry.publish(
+            accessibilityControls,
+            viewport.worldWidth,
+            viewport.worldHeight
+        )
         val alpha = screenFadeOverlayAlpha(transitionElapsed)
         if (alpha <= 0f) return
 
@@ -205,17 +251,654 @@ class ScreenUi(
         shapes.end()
     }
 
-    fun drawFailureIcon(centerX: Float, centerY: Float, size: Float) {
+    fun updateAndDrawVictoryConfetti(delta: Float) {
+        if (!uiSettings.settings.particleEffectsEnabled || uiSettings.isReducedMotionEnabled()) {
+            victoryConfetti.reset()
+            return
+        }
+        victoryConfetti.update(delta, viewport.worldWidth, viewport.worldHeight)
+        victoryConfetti.draw(shapes)
+    }
+
+    fun resetVictoryConfetti() = victoryConfetti.reset()
+
+    fun registerAccessibleButton(label: String, bounds: UiBounds, enabled: Boolean = true) {
+        registerAccessibilityControl(
+            ScreenAccessibilityControl(
+                label = label,
+                bounds = configuredButtonBounds(bounds),
+                enabled = enabled
+            )
+        )
+    }
+
+    fun registerAccessibleText(label: String, bounds: UiBounds) {
+        registerAccessibilityControl(
+            ScreenAccessibilityControl(
+                label = label,
+                bounds = bounds,
+                role = AccessibilityControlRole.TEXT,
+                enabled = true
+            )
+        )
+    }
+
+    fun registerAccessibleSwitch(label: String, bounds: UiBounds, checked: Boolean, enabled: Boolean = true) {
+        registerAccessibilityControl(
+            ScreenAccessibilityControl(
+                label = label,
+                bounds = configuredButtonBounds(bounds),
+                role = AccessibilityControlRole.SWITCH,
+                enabled = enabled,
+                checked = checked
+            )
+        )
+    }
+
+    fun registerAccessibleSlider(label: String, bounds: UiBounds, value: Float, enabled: Boolean = true) {
+        registerAccessibilityControl(
+            ScreenAccessibilityControl(
+                label = label,
+                bounds = configuredButtonBounds(bounds),
+                role = AccessibilityControlRole.SLIDER,
+                enabled = enabled,
+                value = value.coerceIn(0f, 1f)
+            )
+        )
+    }
+
+    private fun registerAccessibilityControl(control: ScreenAccessibilityControl) {
+        if (control.label.isNotBlank() && control.bounds.width > 0f && control.bounds.height > 0f) {
+            accessibilityControls += control
+        }
+    }
+
+    fun drawVictoryHeroGlow(centerX: Float, centerY: Float, radius: Float) {
+        val rays = textures[VICTORY_RAYS_PATH]
+        val centerGlow = textures[VICTORY_CENTER_GLOW_PATH]
+        if (rays != null && centerGlow != null) {
+            val raysWidth = min(viewport.worldWidth * 0.96f, radius * 3f)
+            val raysHeight = raysWidth * rays.height / rays.width
+            drawVictoryImage(
+                VICTORY_RAYS_PATH,
+                UiBounds(centerX - raysWidth / 2f, centerY - raysHeight / 2f, raysWidth, raysHeight),
+                alpha = 0.22f
+            )
+            val glowWidth = min(viewport.worldWidth * 0.58f, radius * 1.65f)
+            val glowHeight = glowWidth * centerGlow.height / centerGlow.width
+            drawVictoryImage(
+                VICTORY_CENTER_GLOW_PATH,
+                UiBounds(centerX - glowWidth / 2f, centerY - glowHeight / 2f, glowWidth, glowHeight),
+                alpha = 0.32f
+            )
+            return
+        }
+        val burst = effectTextures[GOLDEN_CELEBRATION_BURST_PATH]
+        if (burst != null) {
+            val width = min(viewport.worldWidth * 0.96f, radius * 3f)
+            val height = width * burst.height / burst.width
+            victoryTint.set(Color.WHITE)
+            victoryTint.a = 0.22f
+            batch.begin()
+            batch.color = victoryTint
+            batch.draw(
+                burst,
+                centerX - width / 2f,
+                centerY - height / 2f,
+                width,
+                height
+            )
+            batch.color = Color.WHITE
+            endBatch()
+            return
+        }
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = FAILURE_ICON_SHADOW
-        shapes.circle(centerX, centerY - size * 0.035f, size * 0.53f, 48)
-        shapes.color = FAILURE_ICON_BORDER
-        shapes.circle(centerX, centerY, size * 0.51f, 48)
-        shapes.color = FAILURE_ICON_FACE
-        shapes.circle(centerX, centerY, size * 0.44f, 48)
-        drawFailureCross(centerX, centerY - size * 0.018f, size, FAILURE_X_SHADOW)
-        drawFailureCross(centerX, centerY, size, Color.WHITE)
+        repeat(7) { index ->
+            val fraction = index.toFloat() / 6f
+            victoryTint.set(VICTORY_GLOW)
+            victoryTint.a = VICTORY_GLOW.a * (1f - fraction) * 0.5f
+            shapes.color = victoryTint
+            shapes.circle(centerX, centerY, radius * (0.18f + fraction * 0.82f), 48)
+        }
         shapes.end()
+    }
+
+    fun drawVictoryMovesIcon(bounds: UiBounds) {
+        val radius = bounds.height * 0.28f
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - 1f, bounds.width, bounds.height),
+            radius,
+            VICTORY_MOVE_SHADOW
+        )
+        fillRoundRect(bounds, radius, VICTORY_MOVE_BORDER)
+        fillRoundRect(
+            UiBounds(bounds.left + 1.5f, bounds.bottom + 1.5f, bounds.width - 3f, bounds.height - 3f),
+            max(1f, radius - 1.5f),
+            VICTORY_MOVE_FACE
+        )
+        val centerY = bounds.bottom + bounds.height / 2f
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = Color.WHITE
+        shapes.rect(
+            bounds.left + bounds.width * 0.28f,
+            centerY - bounds.height * 0.07f,
+            bounds.width * 0.44f,
+            bounds.height * 0.14f
+        )
+        shapes.triangle(
+            bounds.left + bounds.width * 0.12f,
+            centerY,
+            bounds.left + bounds.width * 0.34f,
+            centerY + bounds.height * 0.25f,
+            bounds.left + bounds.width * 0.34f,
+            centerY - bounds.height * 0.25f
+        )
+        shapes.triangle(
+            bounds.right - bounds.width * 0.12f,
+            centerY,
+            bounds.right - bounds.width * 0.34f,
+            centerY + bounds.height * 0.25f,
+            bounds.right - bounds.width * 0.34f,
+            centerY - bounds.height * 0.25f
+        )
+        shapes.end()
+    }
+
+    fun drawVictoryClockIcon(bounds: UiBounds) {
+        val radius = min(bounds.width, bounds.height) * 0.42f
+        val centerX = bounds.left + bounds.width / 2f
+        val centerY = bounds.bottom + bounds.height / 2f
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = VICTORY_BUTTON_GOLD
+        shapes.circle(centerX, centerY, radius, 24)
+        shapes.color = VICTORY_BLUE_FACE
+        shapes.circle(centerX, centerY, radius * 0.78f, 24)
+        shapes.color = VICTORY_BUTTON_GOLD
+        shapes.rectLine(
+            centerX,
+            centerY,
+            centerX,
+            centerY + radius * 0.46f,
+            max(1.5f, radius * 0.16f)
+        )
+        shapes.rectLine(
+            centerX,
+            centerY,
+            centerX + radius * 0.36f,
+            centerY,
+            max(1.5f, radius * 0.16f)
+        )
+        shapes.end()
+    }
+
+    fun drawVictoryCannons() {
+        if (victoryConfetti.hasFinishedLaunch) return
+
+        val width = viewport.worldWidth
+        val height = viewport.worldHeight
+        val leftCannon = textures[VICTORY_CANNON_LEFT_PATH]
+        val rightCannon = textures[VICTORY_CANNON_RIGHT_PATH]
+        if (leftCannon != null && rightCannon != null) {
+            val size = min(width * 0.22f, min(width, height) * 0.18f)
+            val leftHeight = size * leftCannon.height / leftCannon.width
+            val rightHeight = size * rightCannon.height / rightCannon.width
+            val insetX = width * 0.02f
+            val insetY = height * 0.01f
+            drawVictoryImage(
+                VICTORY_CANNON_LEFT_PATH,
+                UiBounds(insetX, insetY, size, leftHeight)
+            )
+            drawVictoryImage(
+                VICTORY_CANNON_RIGHT_PATH,
+                UiBounds(width - insetX - size, insetY, size, rightHeight)
+            )
+            return
+        }
+        val size = min(width, height) * 0.16f
+        val insetX = size * 0.12f
+        val insetY = size * 0.08f
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        drawVictoryCannon(shapes, insetX, insetY, size, 1f)
+        drawVictoryCannon(shapes, width - insetX, insetY, size, -1f)
+        shapes.end()
+    }
+
+    fun drawVictoryStarSlot(
+        bounds: UiBounds,
+        earned: Boolean,
+        progress: Float,
+        elapsed: Float,
+        starIndex: Int,
+        reducedMotion: Boolean = false
+    ) {
+        val entrance = victoryBounceScale(progress)
+        if (entrance <= 0f) return
+        val pulse = if (earned) victoryStarPulse(elapsed, starIndex, reducedMotion) else 1f
+        val radius = min(bounds.width, bounds.height) * 0.43f * entrance * pulse
+        val centerX = bounds.left + bounds.width / 2f
+        val centerY = bounds.bottom + bounds.height / 2f
+        val rotation = if (earned) victoryStarRotation(elapsed, starIndex, reducedMotion) else 0f
+        val alpha = progress.coerceIn(0f, 1f)
+
+        shapes.projectionMatrix = viewport.camera.combined
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        if (earned) {
+            victoryTint.set(VICTORY_STAR_GLOW)
+            victoryTint.a *= alpha * 0.42f
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 1.12f, rotation)
+
+            victoryTint.set(VICTORY_STAR_EARNED_EDGE)
+            victoryTint.a *= alpha
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 1.02f, rotation)
+
+            victoryTint.set(VICTORY_STAR_GOLD)
+            victoryTint.a *= alpha
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 0.95f, rotation)
+
+            victoryTint.set(VICTORY_STAR_HIGHLIGHT)
+            victoryTint.a *= alpha * 0.72f
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 0.69f, rotation)
+
+            val twinkle = victoryStarTwinkle(elapsed, starIndex, reducedMotion)
+            victoryTint.set(Color.WHITE)
+            victoryTint.a = alpha * (0.22f + twinkle * 0.7f)
+            shapes.color = victoryTint
+            shapes.circle(
+                centerX + radius * 0.34f,
+                centerY + radius * 0.32f,
+                radius * (0.025f + twinkle * 0.025f),
+                12
+            )
+        } else {
+            victoryTint.set(VICTORY_STAR_SHADOW)
+            victoryTint.a *= alpha
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 1.04f, rotation)
+
+            victoryTint.set(VICTORY_STAR_EMPTY)
+            victoryTint.a *= alpha
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 0.94f, rotation)
+
+            victoryTint.set(VICTORY_STAR_EMPTY_HIGHLIGHT)
+            victoryTint.a *= alpha * 0.72f
+            shapes.color = victoryTint
+            drawVictoryStar(centerX, centerY, radius * 0.69f, rotation)
+        }
+        shapes.end()
+    }
+
+    private fun drawVictoryStar(centerX: Float, centerY: Float, radius: Float, rotation: Float) {
+        val rotationRadians = Math.toRadians(rotation.toDouble())
+        var previousX = centerX + cos(rotationRadians - Math.PI / 2.0).toFloat() * radius
+        var previousY = centerY + sin(rotationRadians - Math.PI / 2.0).toFloat() * radius
+        for (index in 1..10) {
+            val angle = rotationRadians - Math.PI / 2.0 + index * Math.PI / 5.0
+            val pointRadius = if (index % 2 == 0) radius else radius * 0.46f
+            val pointX = centerX + cos(angle).toFloat() * pointRadius
+            val pointY = centerY + sin(angle).toFloat() * pointRadius
+            shapes.triangle(centerX, centerY, previousX, previousY, pointX, pointY)
+            previousX = pointX
+            previousY = pointY
+        }
+    }
+
+    private fun drawVictoryImage(
+        path: String,
+        bounds: UiBounds,
+        alpha: Float = 1f,
+        pressed: Boolean = false,
+        enabled: Boolean = true,
+        tint: Color = Color.WHITE
+    ): Boolean {
+        val texture = textures[path] ?: return false
+        victoryTint.set(tint)
+        if (!enabled) victoryTint.mul(0.82f)
+        if (pressed) victoryTint.mul(0.82f)
+        victoryTint.a *= alpha.coerceIn(0f, 1f)
+        batch.begin()
+        batch.color = victoryTint
+        batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        batch.color = Color.WHITE
+        endBatch()
+        return true
+    }
+
+    fun drawVictorySprite(path: String, bounds: UiBounds, progress: Float) {
+        val scale = victoryBounceScale(progress)
+        if (scale <= 0f) return
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = progress.coerceIn(0f, 1f)
+        drawTintedSprite(path, scaledBounds(bounds, scale), victoryTint)
+    }
+
+    fun drawVictoryBanner(bounds: UiBounds, title: String, progress: Float) {
+        val alpha = progress.coerceIn(0f, 1f)
+        if (alpha <= 0f) return
+        val drop = (1f - alpha) * bounds.height * 0.45f
+        val visual = scaledBounds(
+            UiBounds(bounds.left, bounds.bottom + drop, bounds.width, bounds.height),
+            0.8f + alpha * 0.2f
+        )
+        drawVictoryTitlePlate(visual, title, alpha)
+    }
+
+    fun drawVictoryCoinReward(bounds: UiBounds, coins: Int, alpha: Float = 1f) {
+        require(coins >= 0) { "Victory coin reward cannot be negative." }
+        if (coins == 0 || alpha <= 0f) return
+
+        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
+        val iconSize = min(bounds.height * 0.95f, bounds.width * 0.22f)
+        drawVictoryImage(
+            VICTORY_COIN_PATH,
+            UiBounds(
+                bounds.left + bounds.width * 0.1f,
+                bounds.bottom + (bounds.height - iconSize) / 2f,
+                iconSize,
+                iconSize
+            ),
+            alpha = alpha,
+            tint = Color.WHITE
+        )
+        victoryTint.set(VICTORY_BUTTON_GOLD)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "+$coins COINS",
+            bounds.left + bounds.width * 0.62f,
+            bounds.bottom + bounds.height * 0.5f,
+            victoryTint,
+            scale * 1.42f,
+            bounds.width * 0.68f,
+            bounds.height * 0.82f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+    }
+
+    fun drawVictoryCoinChoicePanel(bounds: UiBounds, coins: Int, status: String, alpha: Float = 1f) {
+        require(coins > 0) { "Victory coin choice requires a positive reward." }
+        if (alpha <= 0f) return
+
+        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
+        val iconSize = min(bounds.height * 0.28f, bounds.width * 0.12f)
+        drawVictoryImage(
+            VICTORY_COIN_PATH,
+            UiBounds(
+                bounds.left + bounds.width * 0.15f,
+                bounds.bottom + bounds.height * 0.85f - iconSize / 2f,
+                iconSize,
+                iconSize
+            ),
+            alpha = alpha,
+            tint = VICTORY_BUTTON_GOLD
+        )
+        victoryTint.set(VICTORY_BUTTON_GOLD)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "+$coins COINS EARNED",
+            bounds.left + bounds.width * 0.63f,
+            bounds.bottom + bounds.height * 0.85f,
+            victoryTint,
+            scale * 1.24f,
+            bounds.width * 0.7f,
+            bounds.height * 0.28f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            status,
+            bounds.left + bounds.width / 2f,
+            bounds.bottom + bounds.height * 0.6f,
+            victoryTint,
+            scale * 0.92f,
+            bounds.width * 0.9f,
+            bounds.height * 0.2f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+    }
+
+    private fun drawVictoryTitlePlate(bounds: UiBounds, title: String, alpha: Float) {
+        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
+        val centerX = bounds.left + bounds.width / 2f
+        victoryTint.set(VICTORY_TITLE_OVERLINE)
+        victoryTint.a = alpha
+        drawText(
+            "CHALLENGE CLEARED",
+            centerX,
+            bounds.bottom + bounds.height * 0.72f,
+            victoryTint,
+            scale * 0.72f,
+            bounds.width * 0.86f,
+            bounds.height * 0.32f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+        victoryTint.set(VICTORY_TITLE_SHADOW)
+        victoryTint.a = alpha
+        drawText(
+            title,
+            centerX,
+            bounds.bottom + bounds.height * 0.43f - max(1f, bounds.height * 0.035f),
+            victoryTint,
+            scale * 1.5f,
+            bounds.width * 0.9f,
+            bounds.height * 0.54f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+        victoryTint.set(VICTORY_TITLE_TEXT)
+        victoryTint.a = alpha
+        drawText(
+            title,
+            centerX,
+            bounds.bottom + bounds.height * 0.43f,
+            victoryTint,
+            scale * 1.5f,
+            bounds.width * 0.9f,
+            bounds.height * 0.54f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+    }
+
+    fun drawVictoryActionButton(
+        bounds: UiBounds,
+        label: String,
+        iconPath: String,
+        pressed: Boolean,
+        alpha: Float = 1f,
+        enabled: Boolean = true
+    ) {
+        val configured = configuredButtonBounds(bounds)
+        val visual = scaledBounds(configured, if (pressed) 0.96f else 1f)
+        drawVictoryButtonFrame(
+            visual,
+            when {
+                !enabled -> VICTORY_ACTION_DISABLED
+                pressed -> VICTORY_ACTION_PRESSED
+                else -> VICTORY_ACTION_FACE
+            },
+            alpha,
+            pressed
+        )
+        val iconSize = min(visual.height * 0.48f, visual.width * 0.18f)
+        drawVictoryImage(
+            iconPath,
+            UiBounds(
+                visual.left + visual.width * 0.13f,
+                visual.bottom + (visual.height - iconSize) / 2f,
+                iconSize,
+                iconSize
+            ),
+            alpha = alpha * if (enabled) 1f else 0.62f,
+            pressed = pressed,
+            tint = if (enabled) VICTORY_BUTTON_GOLD else VICTORY_DISABLED_TEXT
+        )
+        victoryTint.set(if (enabled) Color.WHITE else VICTORY_DISABLED_TEXT)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        val labelLeft = visual.left + visual.width * 0.35f
+        val labelWidth = visual.width * 0.6f
+        drawText(
+            label,
+            labelLeft + labelWidth / 2f,
+            visual.bottom + visual.height * 0.5f,
+            victoryTint,
+            scale * 1.3f,
+            labelWidth,
+            visual.height * 0.72f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+    }
+
+    private fun drawVictoryButtonFrame(
+        bounds: UiBounds,
+        face: Color,
+        alpha: Float,
+        pressed: Boolean = false
+    ) {
+        val visibleAlpha = alpha.coerceIn(0f, 1f)
+        val radius = min(bounds.height * 0.2f, 12f) * (developerConfig?.borderRadiusScale ?: 1f)
+        victoryTint.set(VICTORY_BLUE_SHADOW)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(
+                bounds.left,
+                bounds.bottom - if (pressed) 1f else max(1.5f, bounds.height * 0.035f),
+                bounds.width,
+                bounds.height
+            ),
+            radius,
+            victoryTint
+        )
+        victoryTint.set(VICTORY_BUTTON_GOLD)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(bounds, radius, victoryTint)
+        victoryTint.set(face)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(bounds.left + 2.5f, bounds.bottom + 2.5f, bounds.width - 5f, bounds.height - 5f),
+            max(1f, radius - 2f),
+            victoryTint
+        )
+    }
+
+    fun drawVictoryMessage(bounds: UiBounds, headline: String, detail: String, alpha: Float) {
+        val visibleAlpha = alpha.coerceIn(0f, 1f)
+        val headlineBaseline = bounds.bottom + bounds.height * 0.68f
+        val detailBaseline = bounds.bottom + bounds.height * 0.22f
+        victoryTint.set(VICTORY_MESSAGE_GLOW)
+        victoryTint.a *= visibleAlpha * 0.24f
+        drawText(
+            headline,
+            bounds.left + bounds.width / 2f,
+            headlineBaseline - 1.2f,
+            victoryTint,
+            scale * 1.3f,
+            bounds.width * 0.94f,
+            bounds.height * 0.5f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+        victoryTint.set(VICTORY_BUTTON_GOLD)
+        victoryTint.a = visibleAlpha
+        drawText(
+            headline,
+            bounds.left + bounds.width / 2f,
+            headlineBaseline,
+            victoryTint,
+            scale * 1.3f,
+            bounds.width * 0.94f,
+            bounds.height * 0.5f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
+        victoryTint.set(VICTORY_MESSAGE_GLOW)
+        victoryTint.a *= visibleAlpha * 0.24f
+        drawText(
+            detail,
+            bounds.left + bounds.width / 2f,
+            detailBaseline - 1f,
+            victoryTint,
+            scale * 1.04f,
+            bounds.width * 0.96f,
+            bounds.height * 0.45f
+        )
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = visibleAlpha
+        drawText(
+            detail,
+            bounds.left + bounds.width / 2f,
+            detailBaseline,
+            victoryTint,
+            scale * 1.04f,
+            bounds.width * 0.96f,
+            bounds.height * 0.45f
+        )
+    }
+
+    fun drawVictoryPrimaryButton(
+        bounds: UiBounds,
+        label: String,
+        enabled: Boolean,
+        pressed: Boolean,
+        attention: Float,
+        alpha: Float = 1f
+    ) {
+        val configured = configuredButtonBounds(bounds)
+        val visual = scaledBounds(
+            configured,
+            (1f + attention * 0.018f) * if (pressed) 0.96f else 1f
+        )
+        val face = when {
+            !enabled -> VICTORY_GREEN_DISABLED
+            pressed -> VICTORY_GREEN_PRESSED
+            else -> VICTORY_GREEN_FACE
+        }
+        drawVictoryButtonFrame(visual, face, alpha, pressed)
+        val textColor = if (enabled) Color.WHITE else VICTORY_DISABLED_TEXT
+        victoryTint.set(textColor)
+        victoryTint.a *= alpha.coerceIn(0f, 1f)
+        val labelLeft: Float
+        val labelWidth: Float
+        if (enabled) {
+            val iconSize = visual.height * 0.5f
+            drawVictoryImage(
+                VICTORY_PLAY_ICON_PATH,
+                UiBounds(
+                    visual.left + visual.width * 0.13f,
+                    visual.bottom + (visual.height - iconSize) / 2f,
+                    iconSize,
+                    iconSize
+                ),
+                alpha = alpha,
+                pressed = pressed,
+                tint = VICTORY_BUTTON_GOLD
+            )
+            labelLeft = visual.left + visual.width * 0.29f
+            labelWidth = visual.width * 0.68f
+        } else {
+            labelLeft = visual.left + visual.width * 0.05f
+            labelWidth = visual.width * 0.9f
+        }
+        drawText(
+            label,
+            labelLeft + labelWidth / 2f,
+            visual.bottom + visual.height * 0.5f,
+            victoryTint,
+            scale * 1.3f,
+            labelWidth,
+            visual.height * 0.72f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
     }
 
     fun drawLoadingIndicator(centerX: Float, centerY: Float, radius: Float, elapsed: Float) {
@@ -237,124 +920,57 @@ class ScreenUi(
         shapes.end()
     }
 
-    private fun drawFailureBackdrop(width: Float, height: Float) {
-        drawCityBackdrop(UiBackdrop.CITY)
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        repeat(FAILURE_GRADIENT_STEPS) { index ->
-            val fraction = index.toFloat() / (FAILURE_GRADIENT_STEPS - 1)
-            shapes.color = FAILURE_BLUE_BOTTOM.cpy().lerp(FAILURE_RED_TOP, fraction)
-                .also { it.a = 0.9f }
-            val bottom = height * index / FAILURE_GRADIENT_STEPS
-            val top = height * (index + 1) / FAILURE_GRADIENT_STEPS
-            shapes.rect(0f, bottom, width, top - bottom + 1f)
-        }
-        val board = UiBounds(width * 0.12f, height * 0.19f, width * 0.76f, height * 0.58f)
-        shapes.color = FAILURE_BOARD_FACE
-        shapes.rect(board.left, board.bottom, board.width, board.height)
-        shapes.color = FAILURE_BOARD_GRID
-        repeat(9) { index ->
-            val fraction = index / 8f
-            shapes.rect(board.left + board.width * fraction, board.bottom, 1.5f, board.height)
-            shapes.rect(board.left, board.bottom + board.height * fraction, board.width, 1.5f)
-        }
-        shapes.color = FAILURE_CAR_GHOST
-        shapes.rect(board.left + board.width * 0.14f, board.bottom + board.height * 0.11f,
-            board.width * 0.19f, board.height * 0.12f)
-        shapes.rect(board.left + board.width * 0.53f, board.bottom + board.height * 0.28f,
-            board.width * 0.12f, board.height * 0.24f)
-        shapes.rect(board.left + board.width * 0.31f, board.bottom + board.height * 0.63f,
-            board.width * 0.23f, board.height * 0.12f)
-        shapes.end()
-    }
-
-    private fun drawTutorialBackdrop(width: Float, height: Float) {
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        repeat(TUTORIAL_GRADIENT_STEPS) { index ->
-            val fraction = index.toFloat() / (TUTORIAL_GRADIENT_STEPS - 1)
-            shapes.color = TUTORIAL_BLUE_BOTTOM.cpy().lerp(TUTORIAL_BLUE_TOP, fraction)
-            val bottom = height * index / TUTORIAL_GRADIENT_STEPS
-            val top = height * (index + 1) / TUTORIAL_GRADIENT_STEPS
-            shapes.rect(0f, bottom, width, top - bottom + 1f)
-        }
-        shapes.color = TUTORIAL_LIGHT
-        shapes.circle(width * 0.1f, height * 0.93f, width * 0.19f, 32)
-        shapes.circle(width * 0.9f, height * 0.88f, width * 0.16f, 32)
-        shapes.end()
-    }
-
-    private fun drawFailureCross(centerX: Float, centerY: Float, size: Float, color: Color) {
-        val halfLength = size * 0.24f
-        val halfWidth = size * 0.055f
-        val diagonal = 0.70710677f
-        shapes.color = color
-        listOf(1f, -1f).forEach { direction ->
-            val directionX = diagonal
-            val directionY = diagonal * direction
-            val perpendicularX = -directionY * halfWidth
-            val perpendicularY = directionX * halfWidth
-            val startX = centerX - directionX * halfLength
-            val startY = centerY - directionY * halfLength
-            val endX = centerX + directionX * halfLength
-            val endY = centerY + directionY * halfLength
-            shapes.triangle(
-                startX + perpendicularX, startY + perpendicularY,
-                startX - perpendicularX, startY - perpendicularY,
-                endX - perpendicularX, endY - perpendicularY
-            )
-            shapes.triangle(
-                startX + perpendicularX, startY + perpendicularY,
-                endX - perpendicularX, endY - perpendicularY,
-                endX + perpendicularX, endY + perpendicularY
-            )
+    private fun drawTutorialBackdrop() {
+        check(drawCoverSpriteIfLoaded(TUTORIAL_BACKGROUND_PATH)) {
+            "No loaded UI texture is mapped to '$TUTORIAL_BACKGROUND_PATH'."
         }
     }
 
-    private fun drawTutorialArrow(startX: Float, startY: Float, endX: Float, endY: Float, thickness: Float) {
-        val headLength = thickness * 2.4f
-        val headWidth = thickness * 1.8f
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = TUTORIAL_ARROW
-        if (kotlin.math.abs(endX - startX) >= kotlin.math.abs(endY - startY)) {
-            if (endX >= startX) {
-                shapes.rect(startX, startY - thickness / 2f, (endX - startX - headLength).coerceAtLeast(0f), thickness)
-                shapes.triangle(endX, startY, endX - headLength, startY + headWidth, endX - headLength, startY - headWidth)
-            } else {
-                shapes.rect(endX + headLength, startY - thickness / 2f,
-                    (startX - endX - headLength).coerceAtLeast(0f), thickness)
-                shapes.triangle(endX, startY, endX + headLength, startY + headWidth, endX + headLength, startY - headWidth)
-            }
-        } else if (endY >= startY) {
-            shapes.rect(startX - thickness / 2f, startY, thickness, (endY - startY - headLength).coerceAtLeast(0f))
-            shapes.triangle(endX, endY, endX + headWidth, endY - headLength, endX - headWidth, endY - headLength)
-        } else {
-            shapes.rect(startX - thickness / 2f, endY + headLength,
-                thickness, (startY - endY - headLength).coerceAtLeast(0f))
-            shapes.triangle(endX, endY, endX + headWidth, endY + headLength, endX - headWidth, endY + headLength)
-        }
-        shapes.end()
+    private fun drawTutorialArrow(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        thickness: Float,
+        animationTime: Float
+    ) {
+        val texture = textures[TUTORIAL_ARROW_PATH]
+            ?: error("No loaded UI texture is mapped to '$TUTORIAL_ARROW_PATH'.")
+        val pulse = 0.96f + 0.08f * (0.5f + 0.5f * sin(animationTime * 3f))
+        val dx = endX - startX
+        val dy = endY - startY
+        val length = sqrt(dx * dx + dy * dy) * pulse
+        val height = max(thickness * 1.8f, length * texture.height / texture.width)
+        val rotation = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        val centerX = (startX + endX) / 2f
+        val centerY = (startY + endY) / 2f
+        batch.begin()
+        batch.color = Color(1f, 1f, 1f, 0.86f + 0.14f * pulse)
+        batch.draw(
+            TextureRegion(texture),
+            centerX - length / 2f,
+            centerY - height / 2f,
+            length / 2f,
+            height / 2f,
+            length,
+            height,
+            1f,
+            1f,
+            rotation
+        )
+        batch.color = Color.WHITE
+        endBatch()
     }
 
     private fun drawTutorialHand(centerX: Float, tipY: Float, cellHeight: Float) {
-        val fingerWidth = cellHeight * 0.18f
-        val fingerHeight = cellHeight * 0.62f
-        val palmWidth = cellHeight * 0.62f
-        val palmHeight = cellHeight * 0.48f
-        val finger = UiBounds(centerX - fingerWidth / 2f, tipY - fingerHeight * 0.72f,
-            fingerWidth, fingerHeight)
-        val palm = UiBounds(centerX - palmWidth / 2f, tipY - fingerHeight - palmHeight * 0.36f,
-            palmWidth, palmHeight)
-        fillRoundRect(
-            UiBounds(finger.left - 1.5f, finger.bottom - 1.5f, finger.width + 3f, finger.height + 3f),
-            fingerWidth / 2f,
-            TUTORIAL_HAND_OUTLINE
+        val texture = textures[TUTORIAL_HAND_PATH]
+            ?: error("No loaded UI texture is mapped to '$TUTORIAL_HAND_PATH'.")
+        val handWidth = cellHeight * 0.72f
+        val handHeight = handWidth * texture.height / texture.width
+        drawSpriteFit(
+            TUTORIAL_HAND_PATH,
+            UiBounds(centerX - handWidth / 2f, tipY - handHeight * 0.9f, handWidth, handHeight)
         )
-        fillRoundRect(
-            UiBounds(palm.left - 1.5f, palm.bottom - 1.5f, palm.width + 3f, palm.height + 3f),
-            palmWidth * 0.3f,
-            TUTORIAL_HAND_OUTLINE
-        )
-        fillRoundRect(finger, fingerWidth / 2f, TUTORIAL_HAND)
-        fillRoundRect(palm, palmWidth * 0.3f, TUTORIAL_HAND)
     }
 
     private fun drawTutorialCar(path: String, bounds: UiBounds, rotation: Float) {
@@ -386,7 +1002,7 @@ class ScreenUi(
             false,
             false
         )
-        batch.end()
+        endBatch()
     }
 
     fun drawLoadingBar(bounds: UiBounds, elapsed: Float) {
@@ -410,71 +1026,265 @@ class ScreenUi(
         )
     }
 
-    fun drawVictoryRibbon(bounds: UiBounds, title: String) {
-        drawRibbon(bounds, title, VICTORY_RIBBON_BORDER, VICTORY_RIBBON_FACE, VICTORY_RIBBON_TAIL)
+    fun drawTutorialPanel(bounds: UiBounds) {
+        batch.begin()
+        tutorialPanelPatch.draw(batch, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        endBatch()
     }
 
-    fun drawFailureRibbon(bounds: UiBounds, title: String) {
-        drawRibbon(bounds, title, FAILURE_RIBBON_BORDER, FAILURE_RIBBON_FACE, FAILURE_RIBBON_TAIL)
-    }
-
-    fun drawFailureBarrier(bounds: UiBounds) {
-        val beam = UiBounds(bounds.left, bounds.bottom + bounds.height * 0.3f,
-            bounds.width, bounds.height * 0.52f)
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = FAILURE_ICON_SHADOW
-        shapes.rect(bounds.left + bounds.width * 0.18f, bounds.bottom, bounds.width * 0.1f,
-            bounds.height * 0.34f)
-        shapes.rect(bounds.left + bounds.width * 0.72f, bounds.bottom, bounds.width * 0.1f,
-            bounds.height * 0.34f)
-        shapes.color = FAILURE_BARRIER_STAND
-        shapes.rect(bounds.left + bounds.width * 0.14f, bounds.bottom, bounds.width * 0.18f,
-            bounds.height * 0.08f)
-        shapes.rect(bounds.left + bounds.width * 0.68f, bounds.bottom, bounds.width * 0.18f,
-            bounds.height * 0.08f)
-        shapes.end()
-        fillRoundRect(
-            UiBounds(beam.left, beam.bottom - 3f, beam.width, beam.height),
-            beam.height * 0.2f,
-            BUTTON_SHADOW
+    fun drawTutorialHeader(bounds: UiBounds) {
+        val badgeWidth = min(min(bounds.width * 0.74f, 360f), bounds.height * 315f / 124f)
+        val badgeHeight = badgeWidth * 124f / 315f
+        val badge = UiBounds(
+            bounds.left + (bounds.width - badgeWidth) / 2f,
+            bounds.bottom + (bounds.height - badgeHeight) / 2f,
+            badgeWidth,
+            badgeHeight
         )
-        fillRoundRect(beam, beam.height * 0.2f, FAILURE_BARRIER_BORDER)
-        val face = UiBounds(beam.left + 3f, beam.bottom + 3f, beam.width - 6f, beam.height - 6f)
-        fillRoundRect(face, face.height * 0.18f, Color.WHITE)
-        repeat(5) { index ->
-            val stripeWidth = face.width * 0.095f
-            val stripeHeight = face.height * 0.72f
-            val stripeX = face.left + face.width * (0.12f + index * 0.17f)
-            fillRoundRect(
-                UiBounds(stripeX, face.bottom + (face.height - stripeHeight) / 2f, stripeWidth, stripeHeight),
-                stripeWidth * 0.18f,
-                FAILURE_BARRIER_ORANGE
+        val checkerHeight = badgeHeight * 0.27f
+        val leftCheckerWidth = checkerHeight * 77f / 43f
+        val rightCheckerWidth = checkerHeight * 80f / 44f
+        drawFittedSpriteExact(
+            TUTORIAL_CHECKER_LEFT_PATH,
+            UiBounds(
+                badge.left - leftCheckerWidth * 0.84f,
+                badge.bottom + (badgeHeight - checkerHeight) / 2f,
+                leftCheckerWidth,
+                checkerHeight
             )
-        }
+        )
+        drawFittedSpriteExact(
+            TUTORIAL_CHECKER_RIGHT_PATH,
+            UiBounds(
+                badge.right - rightCheckerWidth * 0.16f,
+                badge.bottom + (badgeHeight - checkerHeight) / 2f,
+                rightCheckerWidth,
+                checkerHeight
+            )
+        )
+        drawFittedSpriteExact(TUTORIAL_TITLE_BADGE_PATH, badge)
     }
 
-    fun drawTutorialIllustration(bounds: UiBounds, page: Int) {
-        require(page in 0..2)
-        val pageBoardBounds = if (page == 2) {
-            UiBounds(bounds.left, bounds.bottom + bounds.height * 0.22f, bounds.width, bounds.height * 0.78f)
+    fun drawTutorialBackButton(bounds: UiBounds, pressed: Boolean) {
+        drawFittedSpriteExact(TUTORIAL_PREVIOUS_BUTTON_PATH, bounds, pressed)
+    }
+
+    fun drawTutorialInstruction(bounds: UiBounds, text: String) {
+        val radius = min(bounds.height * 0.26f, 14f)
+        fillRoundRect(
+            UiBounds(bounds.left - 2f, bounds.bottom - 2f, bounds.width + 4f, bounds.height + 4f),
+            radius + 2f,
+            TUTORIAL_TIP_GLOW
+        )
+        fillRoundRect(bounds, radius, TUTORIAL_TIP_BORDER)
+        fillRoundRect(
+            UiBounds(bounds.left + 2f, bounds.bottom + 2f, bounds.width - 4f, bounds.height - 4f),
+            max(1f, radius - 2f),
+            TUTORIAL_TIP_FACE
+        )
+        val highlights = listOf(
+            "green car" to TUTORIAL_TEXT_GREEN,
+            "exit" to TUTORIAL_TEXT_YELLOW,
+            "Undo" to TUTORIAL_TEXT_GREEN,
+            "Hint" to TUTORIAL_TEXT_YELLOW
+        )
+        fun styledRuns(line: String): List<Pair<String, Color>> {
+            val runs = mutableListOf<Pair<String, Color>>()
+            var cursor = 0
+            while (cursor < line.length) {
+                val next = highlights.mapNotNull { (phrase, color) ->
+                    val start = line.indexOf(phrase, cursor, ignoreCase = true)
+                    if (start >= 0) Triple(start, phrase, color) else null
+                }.minByOrNull { it.first }
+                if (next == null) {
+                    runs += line.substring(cursor) to Color.WHITE
+                    break
+                }
+                if (next.first > cursor) {
+                    runs += line.substring(cursor, next.first) to Color.WHITE
+                }
+                val end = next.first + next.second.length
+                runs += line.substring(next.first, end) to next.third
+                cursor = end
+            }
+            return runs
+        }
+
+        val lines = text.split('\n').map(::styledRuns)
+        val oldScaleX = font.data.scaleX
+        val oldScaleY = font.data.scaleY
+        val config = developerConfig
+        val effectiveScale = scale * TUTORIAL_INSTRUCTION_FONT_SCALE *
+            uiSettings.settings.uiScale * (config?.fontScale ?: 1f)
+        font.data.setScale(GameFont.atlasScale(effectiveScale))
+        glyphs.setText(font, text)
+        val maxWidth = bounds.width * 0.9f
+        val maxHeight = bounds.height * 0.7f
+        val fit = min(
+            min(1f, maxWidth / glyphs.width),
+            min(1f, maxHeight / glyphs.height)
+        )
+        font.data.setScale(GameFont.atlasScale(effectiveScale * fit))
+        val styleScale = TUTORIAL_INSTRUCTION_FONT_SCALE / 0.75f
+        val boldOffset = viewport.unitsPerPixel * 0.55f * styleScale
+        val shadowOffset = viewport.unitsPerPixel * 1.5f * styleScale
+        val lineMetrics = lines.map { line ->
+            val runWidths = line.map { (part, _) ->
+                glyphs.setText(font, part)
+                glyphs.width
+            }
+            runWidths to runWidths.sum()
+        }
+        val lineHeight = font.data.lineHeight
+        val baselineOffset = (font.data.capHeight + font.data.descent) / 2f
+        val baselineY = bounds.bottom + bounds.height / 2f +
+            lineHeight * lines.lastIndex / 2f - baselineOffset + bounds.height * 0.14f
+        font.data.setScale(oldScaleX, oldScaleY)
+        val fittedTextScale = scale * TUTORIAL_INSTRUCTION_FONT_SCALE * fit
+        lines.forEachIndexed { lineIndex, line ->
+            val (runWidths, lineWidth) = lineMetrics[lineIndex]
+            val textX = bounds.left + (bounds.width - lineWidth) / 2f
+            var x = GameFont.snapToPixel(textX, viewport.unitsPerPixel)
+            val lineY = baselineY - lineIndex * lineHeight
+            line.forEachIndexed { runIndex, (part, color) ->
+                val runWidth = runWidths[runIndex]
+                val centerX = x + runWidth / 2f
+                drawText(
+                    part,
+                    centerX + shadowOffset,
+                    lineY - shadowOffset,
+                    TUTORIAL_TIP_FACE,
+                    fittedTextScale,
+                    runWidth,
+                    maxHeight,
+                    TUTORIAL_TEXT_ITALIC_SHEAR
+                )
+                drawText(
+                    part,
+                    centerX - boldOffset,
+                    lineY,
+                    color,
+                    fittedTextScale,
+                    runWidth,
+                    maxHeight,
+                    TUTORIAL_TEXT_ITALIC_SHEAR
+                )
+                drawText(
+                    part,
+                    centerX,
+                    lineY,
+                    color,
+                    fittedTextScale,
+                    runWidth,
+                    maxHeight,
+                    TUTORIAL_TEXT_ITALIC_SHEAR
+                )
+                drawText(
+                    part,
+                    centerX + boldOffset,
+                    lineY,
+                    color,
+                    fittedTextScale,
+                    runWidth,
+                    maxHeight,
+                    TUTORIAL_TEXT_ITALIC_SHEAR
+                )
+                x += runWidth
+            }
+        }
+        font.color = Color.WHITE
+    }
+
+    fun drawTutorialControlButton(
+        bounds: UiBounds,
+        label: String,
+        iconPath: String,
+        pressed: Boolean = false
+    ) {
+        drawHomeButton(bounds, "", UiHomeButtonStyle.BLUE, pressed = pressed)
+        val button = homeImageButtonBounds(bounds, pressed)
+        val iconSize = min(button.height * 0.52f, button.width * 0.22f)
+        val icon = UiBounds(
+            button.left + button.width * 0.12f,
+            button.bottom + (button.height - iconSize) / 2f,
+            iconSize,
+            iconSize
+        )
+        drawFittedSprite(iconPath, icon)
+        val labelCenterX = button.left + button.width * 0.61f
+        val baselineY = button.bottom + button.height * 0.46f
+        drawText(
+            label,
+            labelCenterX,
+            baselineY - 1f,
+            TUTORIAL_TIP_FACE,
+            scale * 0.78f,
+            button.width * 0.67f,
+            button.height * 0.55f
+        )
+        drawText(
+            label,
+            labelCenterX,
+            baselineY,
+            Color.WHITE,
+            scale * 0.78f,
+            button.width * 0.67f,
+            button.height * 0.55f
+        )
+    }
+
+    fun drawTutorialCompletionTip(bounds: UiBounds) {
+        drawFittedSpriteExact(TUTORIAL_COMPLETION_TIP_PATH, bounds)
+    }
+
+    fun drawTutorialStartButton(bounds: UiBounds, pressed: Boolean) {
+        val button = configuredButtonBounds(bounds)
+        val visualBounds = if (pressed) {
+            UiBounds(button.left, button.bottom - 1.5f, button.width, button.height)
         } else {
-            bounds
+            button
+        }
+        drawFittedSpriteExact(TUTORIAL_START_BUTTON_PATH, visualBounds, pressed)
+    }
+
+    fun drawTutorialNavigationButton(
+        bounds: UiBounds,
+        forward: Boolean,
+        enabled: Boolean,
+        pressed: Boolean
+    ) {
+        val button = configuredButtonBounds(bounds)
+        val path = if (forward) TUTORIAL_NEXT_BUTTON_PATH else TUTORIAL_PREVIOUS_BUTTON_PATH
+        val tint = if (enabled) Color.WHITE else TUTORIAL_NAV_DISABLED
+        drawTintedSprite(path, button, if (pressed && enabled) PRESSED_ICON_TINT else tint)
+    }
+
+    fun drawTutorialIllustration(bounds: UiBounds, page: Int, animationTime: Float = 0f) {
+        require(page in 0..2)
+        if (page == 0) {
+            drawFittedSpriteExact(TUTORIAL_BOARD_REFERENCE_PATH, bounds)
+            return
         }
         val columns = 6
         val rows = 4
-        val cell = min(pageBoardBounds.width / columns, pageBoardBounds.height / rows)
+        val cell = min(bounds.width / columns, bounds.height / rows)
         val boardWidth = cell * columns
         val boardHeight = cell * rows
         val board = UiBounds(
-            pageBoardBounds.left + (pageBoardBounds.width - boardWidth) / 2f,
-            pageBoardBounds.bottom + (pageBoardBounds.height - boardHeight) / 2f,
+            bounds.left + (bounds.width - boardWidth) / 2f,
+            bounds.bottom + (bounds.height - boardHeight) / 2f,
             boardWidth,
             boardHeight
         )
         val radius = min(cell * 0.18f, 18f)
+        fillRoundRect(
+            UiBounds(board.left - 4f, board.bottom - 4f, board.width + 8f, board.height + 8f),
+            radius + 4f,
+            TUTORIAL_BOARD_GLOW
+        )
         fillRoundRect(UiBounds(board.left, board.bottom - 3f, board.width, board.height), radius, BUTTON_SHADOW)
         fillRoundRect(board, radius, TUTORIAL_BOARD_BORDER)
-        val surface = UiBounds(board.left + 2f, board.bottom + 2f, board.width - 4f, board.height - 4f)
+        val surface = UiBounds(board.left + 4f, board.bottom + 4f, board.width - 8f, board.height - 8f)
         fillRoundRect(surface, radius * 0.8f, TUTORIAL_BOARD_SURFACE)
         val cellWidth = surface.width / columns
         val cellHeight = surface.height / rows
@@ -529,23 +1339,32 @@ class ScreenUi(
                 targetCenterY + cellHeight * 0.35f,
                 targetCenterX + cellWidth * 1.55f,
                 targetCenterY + cellHeight * 0.35f,
-                cellHeight * 0.12f
+                cellHeight * 0.12f,
+                animationTime
             )
-            drawTutorialHand(targetCenterX, surface.bottom + cellHeight * 1.03f, cellHeight)
+            val handOffsetX = sin(animationTime * 1.8f) * cellWidth * 0.09f
+            val handOffsetY = sin(animationTime * 3.2f) * cellHeight * 0.09f
+            drawTutorialHand(
+                targetCenterX + handOffsetX,
+                surface.bottom + cellHeight * 1.03f + handOffsetY,
+                cellHeight
+            )
         } else if (page == 1) {
             drawTutorialArrow(
                 surface.left + cellWidth * 1.2f,
                 surface.bottom + cellHeight * 0.42f,
                 surface.left + cellWidth * 0.25f,
                 surface.bottom + cellHeight * 0.42f,
-                cellHeight * 0.12f
+                cellHeight * 0.12f,
+                animationTime
             )
             drawTutorialArrow(
                 surface.left + cellWidth * 5.55f,
                 surface.bottom + cellHeight * 0.25f,
                 surface.left + cellWidth * 5.55f,
                 surface.bottom + cellHeight * 1.18f,
-                cellHeight * 0.12f
+                cellHeight * 0.12f,
+                animationTime + 0.8f
             )
         } else {
             drawTutorialArrow(
@@ -553,42 +1372,24 @@ class ScreenUi(
                 targetCenterY,
                 surface.right - cellWidth * 0.08f,
                 targetCenterY,
-                cellHeight * 0.16f
-            )
-            val controlsHeight = min(bounds.height * 0.2f, 44f)
-            val controlsWidth = bounds.width * 0.34f
-            val gap = bounds.width * 0.05f
-            val controlsLeft = bounds.left + (bounds.width - controlsWidth * 2f - gap) / 2f
-            drawPillButton(
-                UiBounds(controlsLeft, bounds.bottom, controlsWidth, controlsHeight),
-                "UNDO",
-                UiButtonStyle.BLUE,
-                iconPath = "ui/buttons/restart-button.png",
-                glossy = true
-            )
-            drawPillButton(
-                UiBounds(controlsLeft + controlsWidth + gap, bounds.bottom, controlsWidth, controlsHeight),
-                "HINT",
-                UiButtonStyle.BLUE,
-                iconPath = "ui/buttons/hint-button.png",
-                glossy = true
+                cellHeight * 0.16f,
+                animationTime
             )
         }
     }
 
     fun drawTutorialProgressDots(centerX: Float, centerY: Float, count: Int, activeIndex: Int) {
         require(count > 0 && activeIndex in 0 until count)
-        val radius = min(7f, max(4f, viewport.worldHeight * 0.008f))
-        val spacing = radius * 3.2f
+        val diameter = min(24f, max(16f, viewport.worldHeight * 0.03f))
+        val spacing = diameter * 1.45f
         val startX = centerX - spacing * (count - 1) / 2f
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
         repeat(count) { index ->
-            shapes.color = TUTORIAL_DOT_BORDER
-            shapes.circle(startX + index * spacing, centerY, radius * 1.35f, 20)
-            shapes.color = if (index == activeIndex) GREEN_HIGHLIGHT else TUTORIAL_DOT
-            shapes.circle(startX + index * spacing, centerY, radius, 20)
+            val path = if (index == activeIndex) TUTORIAL_DOT_ACTIVE_PATH else TUTORIAL_DOT_INACTIVE_PATH
+            drawFittedSpriteExact(
+                path,
+                UiBounds(startX + index * spacing - diameter / 2f, centerY - diameter / 2f, diameter, diameter)
+            )
         }
-        shapes.end()
     }
 
     private fun drawRibbon(bounds: UiBounds, title: String, border: Color, face: Color, tail: Color) {
@@ -715,7 +1516,7 @@ class ScreenUi(
             UiBounds(bounds.left + bounds.width * 0.08f, bounds.bottom + bounds.height * 0.06f,
                 bounds.width * 0.84f, hedgeHeight)
         )
-        batch.end()
+        endBatch()
         fillRoundRect(
             UiBounds(
                 bounds.left + bounds.width * 0.09f,
@@ -773,7 +1574,7 @@ class ScreenUi(
                 false,
                 false
             )
-            batch.end()
+            endBatch()
         } else {
             drawLoadingCarFallback(carCenterX, carCenterY, carWidth, carHeight, 34f)
         }
@@ -821,6 +1622,202 @@ class ScreenUi(
                 GREEN_HIGHLIGHT
             )
         }
+    }
+
+    fun drawLiveEventProgressBar(bounds: UiBounds, progress: Float, accent: Color) {
+        val radius = bounds.height / 2f
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - 2f, bounds.width, bounds.height),
+            radius,
+            BUTTON_SHADOW
+        )
+        fillRoundRect(bounds, radius, PROGRESS_BORDER)
+        val inset = max(2f, bounds.height * 0.16f)
+        val track = UiBounds(
+            bounds.left + inset,
+            bounds.bottom + inset,
+            bounds.width - inset * 2f,
+            bounds.height - inset * 2f
+        )
+        fillRoundRect(track, track.height / 2f, PROGRESS_TRACK)
+        val fillWidth = track.width * progress.coerceIn(0f, 1f)
+        if (fillWidth > 0f) {
+            fillRoundRect(
+                UiBounds(track.left, track.bottom, fillWidth, track.height),
+                track.height / 2f,
+                accent
+            )
+        }
+    }
+
+    fun drawLiveEventTabIndicator(bounds: UiBounds, accent: Color) {
+        fillRoundRect(bounds, bounds.height / 2f, accent)
+    }
+
+    fun drawStartupProgressBar(bounds: UiBounds, progress: Float) {
+        val radius = bounds.height / 2f
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - bounds.height * 0.12f, bounds.width, bounds.height),
+            radius,
+            STARTUP_BAR_SHADOW
+        )
+        fillRoundRect(bounds, radius, STARTUP_BAR_SHADOW)
+        val insetX = max(3f, bounds.width * 0.05f)
+        val insetY = max(3f, bounds.height * 0.23f)
+        val track = UiBounds(
+            bounds.left + insetX,
+            bounds.bottom + insetY,
+            bounds.width - insetX * 2f,
+            bounds.height - insetY * 2f
+        )
+        fillRoundRect(track, track.height / 2f, STARTUP_BAR_TRACK)
+        if (textures.containsKey(STARTUP_PROGRESS_FRAME_PATH)) {
+            drawFittedSpriteExact(STARTUP_PROGRESS_FRAME_PATH, bounds)
+        }
+        val fillWidth = track.width * progress.coerceIn(0f, 1f)
+        if (fillWidth > 0f) {
+            val fillTexture = textures[STARTUP_PROGRESS_FILL_PATH]
+            if (fillTexture != null) {
+                val sourceWidth = (fillTexture.width * progress.coerceIn(0f, 1f))
+                    .roundToInt()
+                    .coerceIn(1, fillTexture.width)
+                batch.begin()
+                batch.draw(
+                    fillTexture,
+                    track.left,
+                    track.bottom,
+                    fillWidth,
+                    track.height,
+                    0,
+                    0,
+                    sourceWidth,
+                    fillTexture.height,
+                    false,
+                    false
+                )
+                endBatch()
+            } else {
+                fillRoundRect(
+                    UiBounds(track.left, track.bottom, fillWidth, track.height),
+                    track.height / 2f,
+                    STARTUP_BAR_FILL
+                )
+            }
+        }
+    }
+
+    fun drawStartupGears(centerX: Float, centerY: Float, size: Float, elapsed: Float) {
+        val left = textures[STARTUP_GEAR_LEFT_PATH]
+        val center = textures[STARTUP_GEAR_CENTER_PATH]
+        val right = textures[STARTUP_GEAR_RIGHT_PATH]
+        if (left != null && center != null && right != null) {
+            val leftWidth = size * 0.58f
+            val centerWidth = size * 0.84f
+            val rightWidth = size * 0.55f
+            batch.begin()
+            drawStartupGearSprite(STARTUP_GEAR_LEFT_PATH, left, centerX - size * 0.62f, centerY - size * 0.12f, leftWidth, elapsed * 42f)
+            drawStartupGearSprite(STARTUP_GEAR_CENTER_PATH, center, centerX, centerY + size * 0.04f, centerWidth, -elapsed * 32f)
+            drawStartupGearSprite(STARTUP_GEAR_RIGHT_PATH, right, centerX + size * 0.62f, centerY - size * 0.12f, rightWidth, elapsed * 48f)
+            endBatch()
+            return
+        }
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        drawStartupGear(centerX - size * 0.55f, centerY - size * 0.18f, size * 0.34f, elapsed * 1.2f)
+        drawStartupGear(centerX, centerY + size * 0.08f, size * 0.46f, -elapsed * 0.85f)
+        drawStartupGear(centerX + size * 0.55f, centerY - size * 0.18f, size * 0.31f, elapsed * 1.35f)
+        shapes.end()
+    }
+
+    fun drawStartupStageConnector(
+        leftX: Float,
+        rightX: Float,
+        centerY: Float,
+        progress: Float,
+        elapsed: Float
+    ) {
+        val width = (rightX - leftX).coerceAtLeast(0f)
+        if (width <= 0f) return
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        startupTint.set(STARTUP_CYAN)
+        startupTint.a = 0.22f + (kotlin.math.sin(elapsed * 2.8f) * 0.05f)
+        shapes.color = startupTint
+        shapes.rect(leftX, centerY - 2f, width, 4f)
+        shapes.color = STARTUP_CYAN
+        shapes.rect(leftX, centerY - 0.8f, width * progress.coerceIn(0f, 1f), 1.6f)
+        shapes.end()
+    }
+
+    fun drawStartupStatusIndicator(
+        centerX: Float,
+        centerY: Float,
+        radius: Float,
+        active: Boolean,
+        complete: Boolean,
+        elapsed: Float
+    ) {
+        val tint = when {
+            complete -> STARTUP_GREEN
+            active -> STARTUP_CYAN
+            else -> STARTUP_PENDING
+        }
+        val pulse = if (active) 1f + kotlin.math.sin(elapsed * 3.2f) * 0.045f else 1f
+        startupTint.set(tint)
+        startupTint.a = if (active) 0.7f + kotlin.math.sin(elapsed * 3.2f) * 0.15f else 1f
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        shapes.color = startupTint
+        shapes.circle(centerX, centerY, radius * pulse, 32)
+        shapes.end()
+
+        if (complete) {
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            shapes.color = STARTUP_GREEN
+            shapes.circle(centerX, centerY, radius * 0.72f, 24)
+            shapes.end()
+            shapes.begin(ShapeRenderer.ShapeType.Line)
+            shapes.color = Color.WHITE
+            shapes.line(centerX - radius * 0.34f, centerY, centerX - radius * 0.08f, centerY - radius * 0.25f)
+            shapes.line(centerX - radius * 0.08f, centerY - radius * 0.25f, centerX + radius * 0.38f, centerY + radius * 0.34f)
+            shapes.end()
+        }
+    }
+
+    private fun drawStartupGearSprite(
+        path: String,
+        texture: Texture,
+        centerX: Float,
+        centerY: Float,
+        width: Float,
+        rotation: Float
+    ) {
+        val height = width * texture.height / texture.width
+        val region = startupGearRegions.getOrPut(path) { TextureRegion(texture) }
+        batch.draw(
+            region,
+            centerX - width / 2f,
+            centerY - height / 2f,
+            width / 2f,
+            height / 2f,
+            width,
+            height,
+            1f,
+            1f,
+            rotation
+        )
+    }
+
+    private fun drawStartupGear(centerX: Float, centerY: Float, radius: Float, rotation: Float) {
+        val toothRadius = radius * 0.82f
+        val toothSize = radius * 0.4f
+        shapes.color = STARTUP_GEAR
+        repeat(8) { index ->
+            val angle = rotation + index * Math.PI.toFloat() / 4f
+            val x = centerX + kotlin.math.cos(angle) * toothRadius - toothSize / 2f
+            val y = centerY + kotlin.math.sin(angle) * toothRadius - toothSize / 2f
+            shapes.rect(x, y, toothSize, toothSize)
+        }
+        shapes.circle(centerX, centerY, radius * 0.76f, 24)
+        shapes.color = STARTUP_GEAR_HOLE
+        shapes.circle(centerX, centerY, radius * 0.34f, 20)
     }
 
     fun drawCelebrationStars(count: Int, centerX: Float, centerY: Float, size: Float, maxWidth: Float, elapsed: Float) {
@@ -1105,20 +2102,12 @@ class ScreenUi(
     }
 
     private fun drawVictoryBackdrop(width: Float, height: Float) {
-        drawCityBackdrop(UiBackdrop.CITY)
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        repeat(VICTORY_GRADIENT_STEPS) { index ->
-            val fraction = index.toFloat() / (VICTORY_GRADIENT_STEPS - 1)
-            shapes.color = VICTORY_BLUE_BOTTOM.cpy().lerp(VICTORY_BLUE_TOP, fraction).also { it.a = 0.84f }
-            val bottom = height * index / VICTORY_GRADIENT_STEPS
-            val top = height * (index + 1) / VICTORY_GRADIENT_STEPS
-            shapes.rect(0f, bottom, width, top - bottom + 1f)
+        check(drawCoverSpriteIfLoaded(VICTORY_SCENE_PATH)) {
+            "No loaded UI texture is mapped to '$VICTORY_SCENE_PATH'."
         }
-        shapes.color = VICTORY_SCENE_DETAIL
-        shapes.rect(width * 0.08f, height * 0.23f, width * 0.84f, 2f)
-        shapes.rect(width * 0.08f, height * 0.31f, width * 0.84f, 2f)
-        shapes.rect(width * 0.08f, height * 0.39f, width * 0.84f, 2f)
-        shapes.rect(width * 0.08f, height * 0.47f, width * 0.84f, 2f)
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = VICTORY_BACKDROP_TINT
+        shapes.rect(0f, 0f, width, height)
         shapes.end()
     }
 
@@ -1182,7 +2171,103 @@ class ScreenUi(
         )
     }
 
-    fun drawSettingsSwitch(bounds: UiBounds, enabled: Boolean, pressed: Boolean = false) {
+    fun drawSettingsFeatureRow(bounds: UiBounds, label: String, glyph: UiSettingGlyph) {
+        val radius = min(bounds.height * 0.24f, 12f)
+        val glow = max(1.5f, bounds.height * 0.035f)
+        fillRoundRect(
+            UiBounds(
+                bounds.left - glow,
+                bounds.bottom - glow,
+                bounds.width + glow * 2f,
+                bounds.height + glow * 2f
+            ),
+            radius + glow,
+            SETTINGS_FEATURE_GLOW
+        )
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - 2f, bounds.width, bounds.height),
+            radius,
+            SETTINGS_FEATURE_SHADOW
+        )
+        fillRoundRect(bounds, radius, SETTINGS_FEATURE_BORDER)
+
+        val borderInset = max(1.5f, bounds.height * 0.035f)
+        val innerBorder = UiBounds(
+            bounds.left + borderInset,
+            bounds.bottom + borderInset,
+            bounds.width - borderInset * 2f,
+            bounds.height - borderInset * 2f
+        )
+        fillRoundRect(innerBorder, radius - borderInset, SETTINGS_FEATURE_VIOLET)
+
+        val faceInset = max(2f, bounds.height * 0.055f)
+        val face = UiBounds(
+            innerBorder.left + faceInset,
+            innerBorder.bottom + faceInset,
+            innerBorder.width - faceInset * 2f,
+            innerBorder.height - faceInset * 2f
+        )
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        fillHomeGradientRoundRect(
+            face.left,
+            face.bottom,
+            face.width,
+            face.height,
+            radius - faceInset,
+            SETTINGS_FEATURE_FACE_BOTTOM,
+            SETTINGS_FEATURE_FACE_TOP
+        )
+        shapes.end()
+        fillRoundRect(
+            UiBounds(
+                face.left + face.width * 0.06f,
+                face.bottom + face.height * 0.78f,
+                face.width * 0.88f,
+                max(1f, face.height * 0.035f)
+            ),
+            face.height * 0.02f,
+            SETTINGS_FEATURE_GLOSS
+        )
+
+        val centerY = bounds.bottom + bounds.height / 2f
+        val iconSize = min(bounds.height * 0.56f, 30f)
+        drawSettingsGlyph(
+            UiBounds(
+                bounds.left + bounds.width * 0.1f - iconSize / 2f,
+                centerY - iconSize / 2f,
+                iconSize,
+                iconSize
+            ),
+            glyph
+        )
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        shapes.color = SETTINGS_FEATURE_DIVIDER
+        val dividerX = bounds.left + bounds.width * 0.22f
+        shapes.line(dividerX, bounds.bottom + bounds.height * 0.2f, dividerX, bounds.top - bounds.height * 0.2f)
+        shapes.end()
+
+        drawText(
+            label,
+            bounds.left + bounds.width * 0.5f,
+            centerY - bounds.height * 0.04f,
+            Color.WHITE,
+            scale * 0.93f,
+            bounds.width * 0.46f,
+            bounds.height * 0.54f,
+            bold = true,
+            leftAligned = true,
+            boldOffsetPixels = 1.6f
+        )
+        registerAccessibleText(label, bounds)
+    }
+
+    fun drawSettingsSwitch(
+        bounds: UiBounds,
+        enabled: Boolean,
+        pressed: Boolean = false,
+        accessibilityLabel: String? = null
+    ) {
+        accessibilityLabel?.let { registerAccessibleSwitch(it, bounds, enabled) }
         val trackWidth = min(bounds.width * 0.78f, bounds.height * 1.12f)
         val trackHeight = min(bounds.height * 0.64f, trackWidth * 0.6f)
         val track = UiBounds(
@@ -1255,6 +2340,53 @@ class ScreenUi(
                 shapes.rect(centerX + phoneWidth * 0.2f, centerY - phoneHeight * 0.32f, phoneHeight * 0.58f, phoneWidth * 0.64f)
                 shapes.end()
             }
+            UiSettingGlyph.MOTION -> {
+                shapes.begin(ShapeRenderer.ShapeType.Line)
+                shapes.color = SETTINGS_FEATURE_ICON
+                val left = centerX - bounds.width * 0.28f
+                repeat(3) { index ->
+                    val y = centerY + (1 - index) * bounds.height * 0.2f
+                    val startX = left + index * bounds.width * 0.07f
+                    shapes.line(startX, y, centerX + bounds.width * 0.12f, y)
+                }
+                shapes.line(
+                    centerX + bounds.width * 0.12f,
+                    centerY + bounds.height * 0.2f,
+                    centerX + bounds.width * 0.24f,
+                    centerY
+                )
+                shapes.line(
+                    centerX + bounds.width * 0.24f,
+                    centerY,
+                    centerX + bounds.width * 0.12f,
+                    centerY - bounds.height * 0.2f
+                )
+                shapes.end()
+            }
+            UiSettingGlyph.PARTICLES -> {
+                shapes.begin(ShapeRenderer.ShapeType.Line)
+                shapes.color = SETTINGS_FEATURE_ICON
+                shapes.line(centerX, centerY - bounds.height * 0.26f, centerX, centerY + bounds.height * 0.26f)
+                shapes.line(centerX - bounds.width * 0.22f, centerY, centerX + bounds.width * 0.22f, centerY)
+                shapes.line(
+                    centerX - bounds.width * 0.15f,
+                    centerY - bounds.height * 0.18f,
+                    centerX + bounds.width * 0.15f,
+                    centerY + bounds.height * 0.18f
+                )
+                shapes.line(
+                    centerX - bounds.width * 0.15f,
+                    centerY + bounds.height * 0.18f,
+                    centerX + bounds.width * 0.15f,
+                    centerY - bounds.height * 0.18f
+                )
+                shapes.end()
+                shapes.begin(ShapeRenderer.ShapeType.Filled)
+                shapes.color = SETTINGS_FEATURE_ICON
+                shapes.circle(centerX - bounds.width * 0.28f, centerY + bounds.height * 0.22f, bounds.width * 0.035f)
+                shapes.circle(centerX + bounds.width * 0.27f, centerY - bounds.height * 0.2f, bounds.width * 0.035f)
+                shapes.end()
+            }
             UiSettingGlyph.PRIVACY -> {
                 val left = centerX - bounds.width * 0.25f
                 val right = centerX + bounds.width * 0.25f
@@ -1291,6 +2423,7 @@ class ScreenUi(
         pressed: Boolean = false,
         glyph: UiSettingGlyph? = null
     ) {
+        registerAccessibleButton(label, bounds)
         drawSettingsRow(bounds)
         if (pressed) {
             fillRoundRect(
@@ -1420,13 +2553,17 @@ class ScreenUi(
         iconPath: String? = null,
         enabled: Boolean = true,
         pressed: Boolean = false,
-        glossy: Boolean = false
+        glossy: Boolean = false,
+        victoryStyle: Boolean = false,
+        boldLabel: Boolean = false
     ) {
         val bounds = configuredButtonBounds(bounds)
         val face = when {
             !enabled -> DISABLED_FACE
             developerConfig?.buttonColor != null -> Color.valueOf(developerConfig?.buttonColor.orEmpty())
                 .also { if (pressed) it.mul(0.86f) }
+            victoryStyle && pressed -> VICTORY_BLUE_PRESSED
+            victoryStyle -> VICTORY_BLUE_FACE
             pressed && style == UiButtonStyle.GREEN -> PRESSED_GREEN_FACE
             pressed && style == UiButtonStyle.ORANGE -> PRESSED_ORANGE_FACE
             pressed && style == UiButtonStyle.RED -> PRESSED_RED_FACE
@@ -1446,22 +2583,22 @@ class ScreenUi(
                 bounds.height
             ),
             radius,
-            BUTTON_SHADOW
+            if (victoryStyle) VICTORY_BLUE_SHADOW else BUTTON_SHADOW
         )
-        fillRoundRect(bounds, radius, BUTTON_BORDER)
+        fillRoundRect(bounds, radius, if (victoryStyle) VICTORY_BLUE_BORDER else BUTTON_BORDER)
         fillRoundRect(
             UiBounds(bounds.left + 2f, bounds.bottom + 2f, bounds.width - 4f, bounds.height - 4f),
             max(1f, radius - 2f),
             face
         )
         if (glossy) {
-            val glossColor = when (style) {
-                UiButtonStyle.GREEN -> GREEN_HIGHLIGHT
-                UiButtonStyle.ORANGE -> ORANGE_HIGHLIGHT
-                UiButtonStyle.BLUE -> BLUE_HIGHLIGHT
-                UiButtonStyle.RED -> RED_HIGHLIGHT
-                UiButtonStyle.DISABLED -> DISABLED_FACE
-            }.cpy().also { it.a *= 0.28f }
+            val glossColor = (if (victoryStyle) VICTORY_BLUE_HIGHLIGHT else when (style) {
+                    UiButtonStyle.GREEN -> GREEN_HIGHLIGHT
+                    UiButtonStyle.ORANGE -> ORANGE_HIGHLIGHT
+                    UiButtonStyle.BLUE -> BLUE_HIGHLIGHT
+                    UiButtonStyle.RED -> RED_HIGHLIGHT
+                    UiButtonStyle.DISABLED -> DISABLED_FACE
+                }).cpy().also { it.a *= 0.42f }
             fillRoundRect(
                 UiBounds(
                     bounds.left + bounds.width * 0.06f,
@@ -1494,7 +2631,8 @@ class ScreenUi(
             if (enabled) Color.WHITE else MUTED,
             scale * 0.95f,
             maxWidth = bounds.width * if (hasIcon) 0.67f else 0.88f,
-            maxHeight = bounds.height * 0.55f
+            maxHeight = bounds.height * 0.55f,
+            bold = boldLabel
         )
     }
 
@@ -1699,6 +2837,121 @@ class ScreenUi(
 
     fun drawModernPanel(bounds: UiBounds, fillAlpha: Float = 0.94f, accent: Boolean = false) {
         drawModernPanelRaw(configuredPanelBounds(bounds), fillAlpha, accent)
+    }
+
+    fun drawSplashBrandBadge(bounds: UiBounds, alpha: Float, sweep: Float) {
+        val visibleAlpha = alpha.coerceIn(0f, 1f)
+        if (visibleAlpha <= 0f) return
+
+        val radius = bounds.height * 0.5f
+        splashBrandTint.set(SPLASH_BRAND_BORDER)
+        splashBrandTint.a *= visibleAlpha
+        fillRoundRect(bounds, radius, splashBrandTint)
+        splashBrandTint.set(SPLASH_BRAND_FACE)
+        splashBrandTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(bounds.left + 2f, bounds.bottom + 2f, bounds.width - 4f, bounds.height - 4f),
+            max(1f, radius - 2f),
+            splashBrandTint
+        )
+
+        val globeRadius = bounds.height * 0.22f
+        val globeCenterX = bounds.left + bounds.height * 0.48f
+        val globeCenterY = bounds.bottom + bounds.height * 0.5f
+        splashBrandTint.set(SPLASH_BRAND_GOLD)
+        splashBrandTint.a *= visibleAlpha
+        shapes.begin(ShapeRenderer.ShapeType.Line)
+        shapes.color = splashBrandTint
+        shapes.circle(globeCenterX, globeCenterY, globeRadius, 24)
+        shapes.ellipse(
+            globeCenterX - globeRadius * 0.38f,
+            globeCenterY - globeRadius,
+            globeRadius * 0.76f,
+            globeRadius * 2f,
+            18
+        )
+        shapes.ellipse(
+            globeCenterX - globeRadius,
+            globeCenterY - globeRadius * 0.34f,
+            globeRadius * 2f,
+            globeRadius * 0.68f,
+            18
+        )
+        shapes.line(
+            globeCenterX - globeRadius * 0.88f,
+            globeCenterY,
+            globeCenterX + globeRadius * 0.88f,
+            globeCenterY
+        )
+        shapes.end()
+
+        val sweepWidth = bounds.width * 0.16f
+        val sweepX = bounds.left + (bounds.width - sweepWidth) * sweep.coerceIn(0f, 1f)
+        splashBrandTint.set(SPLASH_BRAND_SWEEP)
+        splashBrandTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(
+                sweepX,
+                bounds.top - max(1f, bounds.height * 0.025f),
+                sweepWidth,
+                max(1f, bounds.height * 0.025f)
+            ),
+            bounds.height * 0.02f,
+            splashBrandTint
+        )
+
+        splashBrandTint.set(Color.WHITE)
+        splashBrandTint.a = visibleAlpha
+        val textLeft = globeCenterX + globeRadius + bounds.height * 0.18f
+        val textRight = bounds.right - bounds.height * 0.24f
+        drawText(
+            "dailyseeto.com",
+            (textLeft + textRight) * 0.5f,
+            bounds.bottom + bounds.height * 0.62f,
+            color = splashBrandTint,
+            fontScale = 1.05f,
+            maxWidth = textRight - textLeft,
+            maxHeight = bounds.height * 0.68f,
+            bold = true
+        )
+    }
+
+    fun drawVictoryResultsPanel(bounds: UiBounds, rowCount: Int, alpha: Float = 1f) {
+        val panel = configuredPanelBounds(bounds)
+        val visibleAlpha = alpha.coerceIn(0f, 1f)
+        val radius = min(18f, panel.height * 0.1f) * (developerConfig?.borderRadiusScale ?: 1f)
+        victoryTint.set(VICTORY_RESULTS_SHADOW)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(panel.left, panel.bottom - 3f, panel.width, panel.height),
+            radius,
+            victoryTint
+        )
+        victoryTint.set(VICTORY_RESULTS_BORDER)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(panel, radius, victoryTint)
+        victoryTint.set(VICTORY_RESULTS_FACE)
+        victoryTint.a *= visibleAlpha
+        fillRoundRect(
+            UiBounds(panel.left + 2.5f, panel.bottom + 2.5f, panel.width - 5f, panel.height - 5f),
+            max(1f, radius - 2f),
+            victoryTint
+        )
+        if (rowCount <= 1) return
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        victoryTint.set(VICTORY_RESULTS_DIVIDER)
+        victoryTint.a *= alpha.coerceIn(0f, 1f)
+        shapes.color = victoryTint
+        repeat(rowCount - 1) { index ->
+            val y = victoryStatsDividerY(panel.top, panel.height, rowCount, index + 1)
+            shapes.rect(
+                panel.left + panel.width * 0.075f,
+                y,
+                panel.width * 0.85f,
+                max(1f, viewport.unitsPerPixel)
+            )
+        }
+        shapes.end()
     }
 
     private fun drawModernPanelRaw(bounds: UiBounds, fillAlpha: Float = 0.94f, accent: Boolean = false) {
@@ -2024,6 +3277,10 @@ class ScreenUi(
         drawSpriteFit(path, homeImageButtonBounds(bounds, pressed))
     }
 
+    fun drawHomeHudImageButton(bounds: UiBounds, path: String, pressed: Boolean = false) {
+        drawSprite(path, homeImageButtonBounds(bounds, pressed))
+    }
+
     private fun homeImageButtonBounds(bounds: UiBounds, pressed: Boolean): UiBounds {
         val configuredBounds = configuredButtonBounds(bounds)
         val pressScale = if (pressed) 0.97f else 1f
@@ -2032,6 +3289,245 @@ class ScreenUi(
             configuredBounds.bottom + configuredBounds.height * (1f - pressScale) / 2f,
             configuredBounds.width * pressScale,
             configuredBounds.height * pressScale
+        )
+    }
+
+    fun drawCoinBalanceButton(bounds: UiBounds, pressed: Boolean = false) {
+        val configuredBounds = configuredButtonBounds(bounds)
+        val pressScale = if (pressed) 0.97f else 1f
+        val bounds = UiBounds(
+            configuredBounds.left + configuredBounds.width * (1f - pressScale) / 2f,
+            configuredBounds.bottom + configuredBounds.height * (1f - pressScale) / 2f,
+            configuredBounds.width * pressScale,
+            configuredBounds.height * pressScale
+        )
+        val radius = min(bounds.height / 2f, bounds.width / 2f)
+        val glow = max(1f, bounds.height * 0.025f)
+        val rim = max(1.5f, bounds.height * 0.035f)
+        val faceInset = rim + 1f
+
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = HOME_HUD_CYAN_GLOW
+        fillHomeRoundRect(
+            bounds.left - glow,
+            bounds.bottom - glow,
+            bounds.width + glow * 2f,
+            bounds.height + glow * 2f,
+            radius + glow
+        )
+        shapes.color = HOME_SHADOW
+        fillHomeRoundRect(
+            bounds.left,
+            bounds.bottom - if (pressed) 1f else 3f,
+            bounds.width,
+            bounds.height,
+            radius
+        )
+        shapes.color = HOME_BLUE_BORDER
+        fillHomeRoundRect(bounds.left, bounds.bottom, bounds.width, bounds.height, radius)
+        fillHomeGradientRoundRect(
+            bounds.left + faceInset,
+            bounds.bottom + faceInset,
+            bounds.width - faceInset * 2f,
+            bounds.height - faceInset * 2f,
+            radius - faceInset,
+            HOME_BLUE_FACE,
+            if (pressed) HOME_BLUE_PRESSED else HOME_BLUE_HIGHLIGHT
+        )
+        shapes.color = HOME_HUD_WALLET_GLOSS
+        fillHomeRoundRect(
+            bounds.left + bounds.width * 0.08f,
+            bounds.bottom + bounds.height * 0.72f,
+            bounds.width * 0.84f,
+            bounds.height * 0.07f,
+            bounds.height * 0.06f
+        )
+        shapes.end()
+    }
+
+    fun drawHomeHudButton(bounds: UiBounds, style: UiHomeButtonStyle, pressed: Boolean = false) {
+        require(style == UiHomeButtonStyle.BLUE || style == UiHomeButtonStyle.PURPLE)
+        val configuredBounds = configuredButtonBounds(bounds)
+        val pressScale = if (pressed) 0.97f else 1f
+        val button = UiBounds(
+            configuredBounds.left + configuredBounds.width * (1f - pressScale) / 2f,
+            configuredBounds.bottom + configuredBounds.height * (1f - pressScale) / 2f,
+            configuredBounds.width * pressScale,
+            configuredBounds.height * pressScale
+        )
+        val awardsStyle = style == UiHomeButtonStyle.PURPLE
+        val radius = min(button.height * 0.24f, button.width * 0.20f)
+        val glow = max(1f, button.height * 0.025f)
+        val outerRim = max(1.5f, button.height * 0.04f)
+        val faceInset = outerRim + 1f
+        val glowColor = if (awardsStyle) HOME_HUD_PURPLE_GLOW else HOME_HUD_CYAN_GLOW
+        val outerColor = if (awardsStyle) HOME_PURPLE_BORDER else HOME_BLUE_BORDER
+        val faceTop = if (awardsStyle) HOME_PURPLE_HIGHLIGHT else HOME_BLUE_HIGHLIGHT
+        val faceBottom = when {
+            awardsStyle && pressed -> HOME_PURPLE_PRESSED
+            pressed -> HOME_BLUE_PRESSED
+            awardsStyle -> HOME_PURPLE_FACE
+            else -> HOME_BLUE_FACE
+        }
+        val glossColor = if (awardsStyle) HOME_HUD_PURPLE_GLOSS else HOME_HUD_BLUE_GLOSS
+
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = glowColor
+        fillHomeRoundRect(
+            button.left - glow * 0.55f,
+            button.bottom - glow * 0.3f,
+            button.width + glow * 1.1f,
+            button.height + glow * 0.7f,
+            radius + glow * 0.55f
+        )
+        shapes.color = HOME_SHADOW
+        fillHomeRoundRect(
+            button.left,
+            button.bottom - max(2f, button.height * 0.045f),
+            button.width,
+            button.height,
+            radius
+        )
+        shapes.color = HOME_SHADOW
+        fillHomeRoundRect(button.left, button.bottom, button.width, button.height, radius)
+        shapes.color = outerColor
+        fillHomeRoundRect(
+            button.left + 1.5f,
+            button.bottom + 1.5f,
+            button.width - 3f,
+            button.height - 3f,
+            max(1f, radius - 1.5f)
+        )
+        fillHomeGradientRoundRect(
+            button.left + faceInset,
+            button.bottom + faceInset,
+            button.width - faceInset * 2f,
+            button.height - faceInset * 2f,
+            max(1f, radius - faceInset),
+            faceBottom,
+            faceTop
+        )
+        shapes.color = glossColor
+        fillHomeRoundRect(
+            button.left + button.width * 0.09f,
+            button.bottom + button.height * 0.86f,
+            button.width * 0.82f,
+            max(1f, button.height * 0.018f),
+            max(1f, radius * 0.35f)
+        )
+        shapes.end()
+    }
+
+    fun drawHomeHudText(
+        text: String,
+        bounds: UiBounds,
+        fontScaleFactor: Float,
+        baselineRatio: Float = 0.48f,
+        italic: Boolean = false
+    ) {
+        val centerX = bounds.left + bounds.width / 2f
+        val baselineY = bounds.bottom + bounds.height * baselineRatio
+        val textScale = scale * fontScaleFactor
+        val shear = if (italic) HOME_ACTION_ITALIC_SHEAR else 0f
+        drawText(
+            text,
+            centerX + 1.2f,
+            baselineY - 1.8f,
+            HOME_BUTTON_TEXT_SHADOW,
+            textScale,
+            bounds.width,
+            bounds.height,
+            italicShear = shear,
+            bold = true
+        )
+        drawText(
+            text,
+            centerX,
+            baselineY,
+            Color.WHITE,
+            textScale,
+            bounds.width,
+            bounds.height,
+            italicShear = shear,
+            bold = true
+        )
+    }
+
+    fun drawHomeHudNotification(bounds: UiBounds) {
+        val diameter = min(min(bounds.width, bounds.height), 28f)
+        val radius = diameter * 0.5f
+        val centerX = bounds.left + bounds.width / 2f
+        val centerY = bounds.bottom + bounds.height / 2f
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = HOME_SHADOW
+        shapes.circle(
+            centerX + radius * 0.12f,
+            centerY - radius * 0.18f,
+            radius * 1.08f,
+            HOME_ROUNDED_CORNER_SEGMENTS
+        )
+        shapes.color = HOME_HUD_BADGE_RIM
+        shapes.circle(centerX, centerY, radius, HOME_ROUNDED_CORNER_SEGMENTS)
+        shapes.color = HOME_HUD_BADGE_RED
+        shapes.circle(centerX, centerY, radius * 0.82f, HOME_ROUNDED_CORNER_SEGMENTS)
+        shapes.color = HOME_HUD_BADGE_GLOSS
+        shapes.circle(
+            centerX - radius * 0.27f,
+            centerY + radius * 0.30f,
+            radius * 0.22f,
+            HOME_ROUNDED_CORNER_SEGMENTS
+        )
+        shapes.end()
+    }
+
+    fun drawPauseBoosterButton(bounds: UiBounds, pressed: Boolean = false) {
+        val configuredBounds = configuredButtonBounds(bounds)
+        val pressScale = if (pressed) 0.97f else 1f
+        val button = UiBounds(
+            configuredBounds.left + configuredBounds.width * (1f - pressScale) / 2f,
+            configuredBounds.bottom + configuredBounds.height * (1f - pressScale) / 2f,
+            configuredBounds.width * pressScale,
+            configuredBounds.height * pressScale
+        )
+        drawFittedSpriteExact(PAUSE_BOOSTERS_BUTTON_PATH, button, pressed)
+        val iconSize = min(button.height * 0.72f, button.width * 0.18f)
+        val iconLeft = button.left + button.width * 0.13f
+        val iconBottom = button.bottom + (button.height - iconSize) / 2f
+        val glyphInset = iconSize * 0.13f
+        drawHomeGlyph(
+            UiBounds(
+                iconLeft + glyphInset,
+                iconBottom + glyphInset,
+                iconSize - glyphInset * 2f,
+                iconSize - glyphInset * 2f
+            ),
+            UiHomeGlyph.GAMES
+        )
+        val labelLeft = iconLeft + iconSize + button.width * 0.035f
+        val labelRight = button.right - button.width * 0.04f
+        val labelCenterX = (labelLeft + labelRight) / 2f
+        val labelCenterY = button.bottom + button.height * 0.49f
+        val labelWidth = labelRight - labelLeft
+        val labelHeight = button.height * 0.58f
+        drawText(
+            "BOOSTERS",
+            labelCenterX + 1.2f,
+            labelCenterY - 1.5f,
+            HOME_BUTTON_TEXT_SHADOW,
+            scale * 1.04f,
+            labelWidth,
+            labelHeight,
+            bold = true
+        )
+        drawText(
+            "BOOSTERS",
+            labelCenterX,
+            labelCenterY,
+            Color.WHITE,
+            scale * 1.04f,
+            labelWidth,
+            labelHeight,
+            bold = true
         )
     }
 
@@ -2156,11 +3652,17 @@ class ScreenUi(
             drawHomeGlyph(iconBounds, it)
         }
         if (label.isNotBlank()) {
-            val labelCenter = if (compact) bounds.left + bounds.width / 2f else
-                bounds.left + bounds.width * if (glyph == null) 0.5f else 0.61f
+            val labelCenter = bounds.left + bounds.width * when {
+                compact || glyph == null -> 0.5f
+                else -> 0.66f
+            }
             val labelY = bounds.bottom + if (compact) bounds.height * 0.17f else bounds.height * 0.45f
             val labelScale = scale * if (compact) 0.58f else 0.95f
-            val labelWidth = bounds.width * if (compact) 0.94f else if (glyph == null) 0.88f else 0.68f
+            val labelWidth = bounds.width * when {
+                compact -> 0.94f
+                glyph == null -> 0.88f
+                else -> 0.60f
+            }
             val labelHeight = bounds.height * if (compact) 0.3f else 0.58f
             val textShadow = HOME_BUTTON_TEXT_SHADOW
             val labelShear = if (compact) 0f else HOME_ACTION_ITALIC_SHEAR
@@ -2233,7 +3735,7 @@ class ScreenUi(
             arrowHeight
         )
         batch.color = Color.WHITE
-        batch.end()
+        endBatch()
     }
 
     fun drawHomeIconButton(bounds: UiBounds, glyph: UiHomeGlyph, pressed: Boolean = false) {
@@ -2289,7 +3791,7 @@ class ScreenUi(
                 shapes.end()
                 drawText("?", centerX, centerY - size * 0.08f, HOME_PURPLE_FACE, scale * 1.35f, size * 0.72f, size * 0.82f)
             }
-            UiHomeGlyph.STAR -> drawFittedSprite(STAR_GOLD_PATH, bounds)
+            UiHomeGlyph.STAR -> drawFittedSprite(VICTORY_STAR_GOLD_PATH, bounds)
             UiHomeGlyph.GAMES -> {
                 shapes.begin(ShapeRenderer.ShapeType.Filled)
                 shapes.color = Color.WHITE
@@ -2464,45 +3966,82 @@ class ScreenUi(
         stars: Int,
         state: LevelCardState,
         glowAlpha: Float,
-        pressed: Boolean = false
+        pressed: Boolean = false,
+        recommended: Boolean = false,
+        difficultyLabel: String? = null
     ) {
         val locked = state == LevelCardState.LOCKED
-        val cardTint = when {
-            pressed -> PRESSED_ICON_TINT
-            locked -> LEVEL_CARD_LOCKED_TINT
-            else -> Color.WHITE
-        }
-        drawNinePatch(levelSelectTilePatch, bounds, cardTint)
+        val cardPath = "ui/level-select/tile-background-tight.png"
+        drawFittedSpriteExact(cardPath, bounds, pressed)
         if (state == LevelCardState.CURRENT) {
-            drawNinePatch(
-                levelSelectTilePatch,
-                bounds,
-                Color(0.2f, 1f, 0.05f, (0.25f + glowAlpha).coerceIn(0f, 0.5f))
-            )
+            levelSelectPulseTint.a = glowAlpha * 0.35f
+            drawTintedSprite(cardPath, bounds, levelSelectPulseTint)
         }
+        val faceInsetX = bounds.width * 0.08f
+        val faceInsetY = bounds.height * 0.08f
+        val faceBounds = UiBounds(
+            bounds.left + faceInsetX,
+            bounds.bottom + faceInsetY,
+            bounds.width - faceInsetX * 2f,
+            bounds.height - faceInsetY * 2f
+        )
+        val faceColor = when (state) {
+            LevelCardState.CURRENT -> LEVEL_SELECT_CURRENT_FACE
+            LevelCardState.COMPLETED, LevelCardState.UNLOCKED -> LEVEL_SELECT_COMPLETE_FACE
+            LevelCardState.LOCKED -> LEVEL_SELECT_LOCKED_FACE
+        }
+        fillRoundRect(faceBounds, faceBounds.height * 0.08f, faceColor)
         val centerX = bounds.left + bounds.width / 2f
         drawText(
             levelNumber.toString().padStart(2, '0'),
             centerX,
-            bounds.bottom + bounds.height * 0.56f,
+            bounds.bottom + bounds.height * 0.79f,
             Color.WHITE,
-            scale * 1.16f,
+            scale * 1.30f,
             bounds.width * 0.78f,
-            bounds.height * 0.42f
+            bounds.height * 0.30f,
+            bold = true,
+            boldOffsetPixels = 1.6f
         )
+        difficultyLabel?.let {
+            drawText(
+                it,
+                centerX,
+                bounds.bottom + bounds.height * 0.56f,
+                Color.valueOf("E1EBF7"),
+                scale * 0.64f,
+                bounds.width * 0.90f,
+                bounds.height * 0.10f,
+                bold = true,
+                boldOffsetPixels = 1.6f
+            )
+        }
+        if (recommended) {
+            drawText(
+                "NEXT",
+                centerX,
+                bounds.bottom + bounds.height * 0.42f,
+                Color.valueOf("FFE28A"),
+                scale * 0.58f,
+                bounds.width * 0.64f,
+                bounds.height * 0.09f,
+                bold = true,
+                boldOffsetPixels = 1.6f
+            )
+        }
         if (locked) {
             drawFittedSpriteExact(
                 "ui/level-select/lock-tight.png",
                 UiBounds(
                     centerX - bounds.width * 0.135f,
-                    bounds.bottom + bounds.height * 0.12f,
+                    bounds.bottom + bounds.height * 0.08f,
                     bounds.width * 0.27f,
-                    bounds.height * 0.34f
+                    bounds.height * 0.26f
                 )
             )
         } else {
-            val starSize = min(bounds.width * 0.22f, bounds.height * 0.27f)
-            val starGap = starSize * 0.12f
+            val starSize = min(bounds.width * 0.23f, bounds.height * 0.28f)
+            val starGap = starSize * 0.14f
             val starsWidth = starSize * 3f + starGap * 2f
             val firstStarX = centerX - starsWidth / 2f
             repeat(3) { starIndex ->
@@ -2515,7 +4054,7 @@ class ScreenUi(
                     starPath,
                     UiBounds(
                         firstStarX + starIndex * (starSize + starGap),
-                        bounds.bottom + bounds.height * 0.12f,
+                        bounds.bottom + bounds.height * 0.08f,
                         starSize,
                         starSize
                     )
@@ -2527,22 +4066,6 @@ class ScreenUi(
 
     fun drawLevelSelectPanel(bounds: UiBounds) {
         drawNinePatch(levelSelectPanelPatch, bounds, Color.WHITE)
-    }
-
-    fun drawLevelSelectDecorations(signBounds: UiBounds, signPostBounds: UiBounds, coneBounds: UiBounds) {
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = Color.valueOf("35465A")
-        shapes.rect(
-            signPostBounds.left - signPostBounds.width * 0.35f,
-            signPostBounds.bottom,
-            signPostBounds.width * 1.7f,
-            signPostBounds.height
-        )
-        shapes.color = Color.valueOf("C2CFDB")
-        shapes.rect(signPostBounds.left, signPostBounds.bottom, signPostBounds.width, signPostBounds.height)
-        shapes.end()
-        drawFittedSpriteExact("ui/level-select/parking-sign.png", signBounds)
-        drawFittedSpriteExact("ui/level-select/cone.png", coneBounds)
     }
 
     fun drawModernSwitch(bounds: UiBounds, enabled: Boolean, pressed: Boolean = false) {
@@ -2606,7 +4129,13 @@ class ScreenUi(
         shapes.end()
     }
 
-    fun drawSettingsSlider(bounds: UiBounds, value: Float, pressed: Boolean = false) {
+    fun drawSettingsSlider(
+        bounds: UiBounds,
+        value: Float,
+        pressed: Boolean = false,
+        accessibilityLabel: String? = null
+    ) {
+        accessibilityLabel?.let { registerAccessibleSlider(it, bounds, value) }
         val bounds = configuredButtonBounds(bounds)
         val radius = bounds.height * 1.2f
         val track = UiBounds(
@@ -2680,7 +4209,7 @@ class ScreenUi(
         val texture = carTextures[path] ?: error("No loaded car texture is mapped to '$path'.")
         batch.begin()
         drawTextureFit(texture, bounds)
-        batch.end()
+        endBatch()
     }
 
     fun drawSlider(bounds: UiBounds, value: Float, pressed: Boolean = false) {
@@ -2726,7 +4255,11 @@ class ScreenUi(
         fontScale: Float = scale,
         maxWidth: Float = Float.MAX_VALUE,
         maxHeight: Float = Float.MAX_VALUE,
-        italicShear: Float = 0f
+        italicShear: Float = 0f,
+        bold: Boolean = false,
+        leftAligned: Boolean = false,
+        rightAligned: Boolean = false,
+        boldOffsetPixels: Float = 1.2f
     ) {
         val oldX = font.data.scaleX
         val oldY = font.data.scaleY
@@ -2734,18 +4267,22 @@ class ScreenUi(
         val effectiveScale = fontScale * uiSettings.settings.uiScale * (config?.fontScale ?: 1f)
         font.data.setScale(GameFont.atlasScale(effectiveScale))
         glyphs.setText(font, text)
-        val widthFit = if (glyphs.width > maxWidth) maxWidth / glyphs.width else 1f
         val heightLimit = if (maxHeight == Float.MAX_VALUE) max(viewport.worldHeight * 0.08f, 16f) else maxHeight
-        val heightFit = if (glyphs.height > heightLimit) heightLimit / glyphs.height else 1f
-        val fit = min(widthFit, heightFit)
+        val fit = textFitScale(glyphs.width, glyphs.height, maxWidth, heightLimit)
         if (fit < 1f) {
             font.data.setScale(GameFont.atlasScale(effectiveScale * fit))
             glyphs.setText(font, text)
         }
         val containerWidth = maxWidth.takeIf { it.isFinite() && it < Float.MAX_VALUE } ?: glyphs.width
-        val textX = when (config?.textAlignment) {
-            DeveloperTextAlignment.LEFT -> centerX - containerWidth / 2f
-            DeveloperTextAlignment.RIGHT -> centerX + containerWidth / 2f - glyphs.width
+        val textX = when {
+            leftAligned ->
+                centerX - containerWidth / 2f
+            rightAligned ->
+                centerX + containerWidth / 2f - glyphs.width
+            config?.textAlignment == DeveloperTextAlignment.LEFT ->
+                centerX - containerWidth / 2f
+            config?.textAlignment == DeveloperTextAlignment.RIGHT ->
+                centerX + containerWidth / 2f - glyphs.width
             else -> centerX - glyphs.width / 2f
         }
         val x = GameFont.snapToPixel(textX, viewport.unitsPerPixel)
@@ -2760,8 +4297,13 @@ class ScreenUi(
         }
         batch.begin()
         font.color = color
+        if (bold) {
+            val weightOffset = viewport.unitsPerPixel * boldOffsetPixels
+            font.draw(batch, text, x - weightOffset, y)
+            font.draw(batch, text, x + weightOffset, y)
+        }
         font.draw(batch, text, x, y)
-        batch.end()
+        endBatch()
         if (italicShear != 0f) batch.setTransformMatrix(savedTextTransform)
         font.data.setScale(oldX, oldY)
     }
@@ -2772,7 +4314,13 @@ class ScreenUi(
         batch.color = tint
         batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
         batch.color = Color.WHITE
+        endBatch()
+    }
+
+    private fun endBatch() {
         batch.end()
+        Gdx.gl.glEnable(GL20.GL_BLEND)
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
     }
 
     private fun drawNinePatch(patch: NinePatch, bounds: UiBounds, tint: Color) {
@@ -2780,7 +4328,28 @@ class ScreenUi(
         batch.color = tint
         patch.draw(batch, bounds.left, bounds.bottom, bounds.width, bounds.height)
         batch.color = Color.WHITE
-        batch.end()
+        endBatch()
+    }
+
+    fun drawNinePatchSprite(
+        path: String,
+        bounds: UiBounds,
+        leftInset: Int,
+        rightInset: Int,
+        topInset: Int,
+        bottomInset: Int,
+        tint: Color = Color.WHITE
+    ) {
+        require(leftInset >= 0 && rightInset >= 0 && topInset >= 0 && bottomInset >= 0)
+        val key = "$path:$leftInset:$rightInset:$topInset:$bottomInset"
+        val patch = customNinePatches.getOrPut(key) {
+            val texture = textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
+            require(leftInset + rightInset <= texture.width && topInset + bottomInset <= texture.height) {
+                "Nine-patch insets exceed the dimensions of '$path'."
+            }
+            NinePatch(texture, leftInset, rightInset, topInset, bottomInset)
+        }
+        drawNinePatch(patch, bounds, tint)
     }
 
     fun configuredButtonBounds(bounds: UiBounds): UiBounds =
@@ -2809,7 +4378,7 @@ class ScreenUi(
             height
         )
         batch.color = Color.WHITE
-        batch.end()
+        endBatch()
     }
 
     fun drawFittedSprite(path: String, box: UiBounds, pressed: Boolean = false) {
@@ -2829,7 +4398,7 @@ class ScreenUi(
             batch.color = PRESSED_ICON_TINT
             batch.draw(texture, spriteBounds.left, spriteBounds.bottom, spriteBounds.width, spriteBounds.height)
             batch.color = Color.WHITE
-            batch.end()
+            endBatch()
         } else {
             drawSprite(path, spriteBounds)
         }
@@ -2837,6 +4406,65 @@ class ScreenUi(
 
     fun drawFittedSpriteExact(path: String, bounds: UiBounds, pressed: Boolean = false) {
         drawSpriteFit(path, bounds, if (pressed) PRESSED_ICON_TINT else Color.WHITE)
+    }
+
+    fun drawAwardsNinePatch(path: String, bounds: UiBounds) {
+        var patch = awardsNinePatches[path]
+        if (patch == null) {
+            val horizontalInset = when (path) {
+                "ui/awards/achievement-row-blue.png",
+                "ui/awards/achievement-row-gold.png" -> 18
+                "ui/awards/progress-track.png",
+                "ui/awards/progress-fill.png" -> 12
+                "ui/awards/value-pill.png" -> 18
+                else -> error("Unsupported Awards nine-patch '$path'.")
+            }
+            val verticalInset = when (path) {
+                "ui/awards/achievement-row-blue.png",
+                "ui/awards/achievement-row-gold.png",
+                "ui/awards/value-pill.png" -> 10
+                else -> 12
+            }
+            val texture = textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
+            patch = NinePatch(texture, horizontalInset, horizontalInset, verticalInset, verticalInset)
+            awardsNinePatches[path] = patch
+        }
+        drawNinePatch(patch, bounds, Color.WHITE)
+    }
+
+    fun drawAwardsContainer(bounds: UiBounds) {
+        val radius = min(bounds.height * 0.045f, 16f)
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - 3f, bounds.width, bounds.height),
+            radius,
+            awardsPanelShadow
+        )
+        fillRoundRect(bounds, radius, awardsPanelBorder)
+        val face = UiBounds(
+            bounds.left + 2f,
+            bounds.bottom + 2f,
+            bounds.width - 4f,
+            bounds.height - 4f
+        )
+        fillRoundRect(face, max(1f, radius - 2f), awardsPanelFace)
+        fillRoundRect(
+            UiBounds(
+                face.left + 8f,
+                face.top - 5f,
+                face.width - 16f,
+                2f
+            ),
+            1f,
+            awardsPanelHighlight
+        )
+    }
+
+    fun drawAwardsProgressBar(bounds: UiBounds, progress: Float) {
+        drawAwardsNinePatch("ui/awards/progress-track.png", bounds)
+        val fraction = progress.coerceIn(0f, 1f)
+        if (fraction <= 0f) return
+        val fillWidth = max(bounds.height, bounds.width * fraction).coerceAtMost(bounds.width)
+        drawSprite("ui/awards/progress-fill.png", UiBounds(bounds.left, bounds.bottom, fillWidth, bounds.height))
     }
 
     fun drawTintedSprite(path: String, bounds: UiBounds, tint: Color) {
@@ -2859,7 +4487,7 @@ class ScreenUi(
         )
         batch.begin()
         batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
-        batch.end()
+        endBatch()
         return true
     }
 
@@ -2892,9 +4520,79 @@ class ScreenUi(
     }
 
     fun dispose() {
+        victoryConfetti.reset()
         batch.dispose()
         shapes.dispose()
         font.dispose()
+    }
+
+    private fun scaledBounds(bounds: UiBounds, scale: Float): UiBounds {
+        val width = bounds.width * scale
+        val height = bounds.height * scale
+        return UiBounds(
+            bounds.left + (bounds.width - width) / 2f,
+            bounds.bottom + (bounds.height - height) / 2f,
+            width,
+            height
+        )
+    }
+
+    private fun drawVictoryCannon(
+        renderer: ShapeRenderer,
+        anchorX: Float,
+        anchorY: Float,
+        size: Float,
+        direction: Float
+    ) {
+        val bodyWidth = size * 0.34f
+        val bodyLength = size * 0.82f
+        val centerX = anchorX + direction * size * 0.28f
+        val centerY = anchorY + size * 0.2f
+        val bodyX = centerX - bodyWidth / 2f
+        val bodyY = centerY - bodyLength / 2f
+        val angle = -direction * 43f
+        val originX = bodyWidth / 2f
+        val originY = bodyLength / 2f
+        renderer.color = VICTORY_CANNON_SHADOW
+        renderer.rect(
+            bodyX - size * 0.025f,
+            bodyY - size * 0.025f,
+            originX + size * 0.025f,
+            originY + size * 0.025f,
+            bodyWidth + size * 0.05f,
+            bodyLength + size * 0.05f,
+            1f,
+            1f,
+            angle
+        )
+        renderer.color = Color.WHITE
+        renderer.rect(bodyX, bodyY, originX, originY, bodyWidth, bodyLength, 1f, 1f, angle)
+        val stripeHeight = bodyLength / 5f
+        repeat(5) { index ->
+            if (index % 2 == 0) {
+                renderer.color = VICTORY_CANNON_RED
+                renderer.rect(
+                    bodyX,
+                    bodyY + index * stripeHeight,
+                    originX,
+                    originY - index * stripeHeight,
+                    bodyWidth,
+                    stripeHeight,
+                    1f,
+                    1f,
+                    angle
+                )
+            }
+        }
+        val radians = Math.toRadians(angle.toDouble())
+        val mouthX = centerX - sin(radians).toFloat() * bodyLength / 2f
+        val mouthY = centerY + cos(radians).toFloat() * bodyLength / 2f
+        renderer.color = VICTORY_CANNON_GOLD
+        renderer.circle(mouthX, mouthY, size * 0.2f, 20)
+        renderer.color = VICTORY_CANNON_RED
+        renderer.circle(mouthX, mouthY, size * 0.15f, 20)
+        renderer.color = VICTORY_CANNON_MOUTH
+        renderer.circle(mouthX, mouthY, size * 0.1f, 20)
     }
 
     private fun drawCityBackdrop(backdrop: UiBackdrop) {
@@ -2912,12 +4610,8 @@ class ScreenUi(
             drawVictoryBackdrop(width, height)
             return
         }
-        if (backdrop == UiBackdrop.FAILED) {
-            drawFailureBackdrop(width, height)
-            return
-        }
         if (backdrop == UiBackdrop.TUTORIAL) {
-            drawTutorialBackdrop(width, height)
+            drawTutorialBackdrop()
             return
         }
         if (backdrop == UiBackdrop.LOADING) {
@@ -2933,13 +4627,16 @@ class ScreenUi(
                 val fraction = (index + 1f) / SPLASH_SKY_GRADIENT_STEPS
                 val bottom = height * (0.39f + 0.61f * index / SPLASH_SKY_GRADIENT_STEPS)
                 val top = height * (0.39f + 0.61f * (index + 1) / SPLASH_SKY_GRADIENT_STEPS)
-                shapes.color = SPLASH_SKY_BOTTOM.cpy().lerp(SPLASH_SKY_TOP, fraction)
+                splashBrandTint.set(SPLASH_SKY_BOTTOM).lerp(SPLASH_SKY_TOP, fraction)
+                shapes.color = splashBrandTint
                 shapes.rect(0f, bottom, width, top - bottom + 1f)
             }
         }
-        shapes.color = CITY_HORIZON
-        shapes.rect(0f, height * 0.34f, width, height * 0.09f)
-        shapes.color = CITY_GROUND
+        shapes.color = if (backdrop == UiBackdrop.SPLASH) SPLASH_HORIZON else CITY_HORIZON
+        val horizonBottom = if (backdrop == UiBackdrop.SPLASH) height * 0.36f else height * 0.34f
+        val horizonHeight = if (backdrop == UiBackdrop.SPLASH) height * 0.06f else height * 0.09f
+        shapes.rect(0f, horizonBottom, width, horizonHeight)
+        shapes.color = if (backdrop == UiBackdrop.SPLASH) SPLASH_GROUND else CITY_GROUND
         shapes.rect(0f, 0f, width, height * 0.38f)
         shapes.end()
         if (backdrop == UiBackdrop.SPLASH) {
@@ -2947,10 +4644,7 @@ class ScreenUi(
         } else {
             drawCityRoad(width, height)
         }
-        val firstCloudWidth = width * 0.2f
-        val secondCloudWidth = width * 0.17f
-        drawCloud(animatedCloudCenterX(0.14f, firstCloudWidth, width), height * 0.97f, firstCloudWidth)
-        drawCloud(animatedCloudCenterX(0.84f, secondCloudWidth, width), height * 0.95f, secondCloudWidth)
+        drawAnimatedClouds(backdrop, width, height)
 
         batch.projectionMatrix = viewport.camera.combined
         batch.begin()
@@ -2994,7 +4688,25 @@ class ScreenUi(
             "nature/flower-beds/flower-bed-purple.png",
             UiBounds(width * 0.63f, height * 0.34f, width * 0.37f, height * 0.09f)
         )
-        batch.end()
+        if (backdrop == UiBackdrop.SPLASH) {
+            drawEnvironment(
+                "nature/trees/tree-green-leafy.png",
+                UiBounds(-width * 0.2f, height * 0.79f, width * 0.4f, height * 0.23f)
+            )
+            drawEnvironment(
+                "nature/trees/tree-green-leafy.png",
+                UiBounds(width * 0.8f, height * 0.79f, width * 0.4f, height * 0.23f)
+            )
+            drawEnvironment(
+                "nature/bushes/bush-dense-green.png",
+                UiBounds(-width * 0.04f, height * 0.005f, width * 0.28f, height * 0.12f)
+            )
+            drawEnvironment(
+                "nature/bushes/bush-dense-green.png",
+                UiBounds(width * 0.76f, height * 0.005f, width * 0.28f, height * 0.12f)
+            )
+        }
+        endBatch()
         if (backdrop == UiBackdrop.HOME) {
             if (carTextures.containsKey(HOME_CAR_PATH)) {
                 drawCarSprite(
@@ -3052,10 +4764,10 @@ class ScreenUi(
         fun roadWidth(t: Float) = width * (0.9f - 0.58f * t)
 
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = CITY_SIDEWALK
+        shapes.color = SPLASH_SIDEWALK
         shapes.triangle(0f, 0f, width * 0.08f, 0f, width * 0.38f, roadTop)
         shapes.triangle(width * 0.92f, 0f, width, 0f, width * 0.62f, roadTop)
-        shapes.color = CITY_ROAD
+        shapes.color = SPLASH_ROAD
         repeat(SPLASH_ROAD_SEGMENTS) { index ->
             val near = index.toFloat() / SPLASH_ROAD_SEGMENTS
             val far = (index + 1f) / SPLASH_ROAD_SEGMENTS
@@ -3068,7 +4780,7 @@ class ScreenUi(
             shapes.triangle(nearLeft, nearY, nearRight, nearY, farRight, farY)
             shapes.triangle(nearLeft, nearY, farRight, farY, farLeft, farY)
         }
-        shapes.color = LANE_MARKING
+        shapes.color = SPLASH_LANE_MARKING
         repeat(SPLASH_MARKING_COUNT) { index ->
             val t = 0.72f + index * 0.047f
             val nextT = t + 0.028f
@@ -3177,7 +4889,7 @@ class ScreenUi(
             "nature/bushes/bush-pink-flowering.png",
             UiBounds(width * 0.7f, height * 0.18f, width * 0.3f, height * 0.2f)
         )
-        batch.end()
+        endBatch()
     }
 
     private fun carAspectRatio(path: String): Float {
@@ -3285,7 +4997,7 @@ class ScreenUi(
         if (parkingSign != null) {
             batch.begin()
             drawTextureFit(parkingSign, bounds)
-            batch.end()
+            endBatch()
             return
         }
         val size = min(bounds.width, bounds.height * 0.8f)
@@ -3312,11 +5024,50 @@ class ScreenUi(
         shapes.end()
     }
 
-    private fun animatedCloudCenterX(initialFraction: Float, cloudWidth: Float, viewportWidth: Float): Float {
+    private fun drawAnimatedClouds(backdrop: UiBackdrop, width: Float, height: Float) {
+        val cloudTexture = textures[CLOUD_SPRITE_PATH] ?: return
+        val splash = backdrop == UiBackdrop.SPLASH
+        batch.projectionMatrix = viewport.camera.combined
+        batch.begin()
+        drawAnimatedCloud(cloudTexture, 0.10f, 0.16f, if (splash) 0.76f else 0.91f, 0.55f, width, height)
+        drawAnimatedCloud(cloudTexture, 0.38f, 0.13f, if (splash) 0.90f else 0.98f, 0.82f, width, height)
+        drawAnimatedCloud(cloudTexture, 0.66f, 0.19f, if (splash) 0.80f else 0.84f, 1.15f, width, height)
+        drawAnimatedCloud(cloudTexture, 0.93f, 0.15f, if (splash) 0.93f else 0.95f, 0.68f, width, height)
+        batch.end()
+    }
+
+    private fun drawAnimatedCloud(
+        texture: Texture,
+        initialFraction: Float,
+        widthFraction: Float,
+        heightFraction: Float,
+        speedMultiplier: Float,
+        viewportWidth: Float,
+        viewportHeight: Float
+    ) {
+        val cloudWidth = viewportWidth * widthFraction
+        val cloudHeight = cloudWidth * ANIMATED_CLOUD_HEIGHT_RATIO
+        val centerX = animatedCloudCenterX(initialFraction, cloudWidth, viewportWidth, speedMultiplier)
+        val centerY = viewportHeight * heightFraction
+        batch.draw(
+            texture,
+            centerX - cloudWidth / 2f,
+            centerY - cloudHeight / 2f,
+            cloudWidth,
+            cloudHeight
+        )
+    }
+
+    private fun animatedCloudCenterX(
+        initialFraction: Float,
+        cloudWidth: Float,
+        viewportWidth: Float,
+        speedMultiplier: Float
+    ): Float {
         val cloudFraction = cloudWidth / viewportWidth
         val cycleWidth = 1f + cloudFraction
         val start = initialFraction + cloudFraction / 2f
-        val drift = cityAmbientElapsed * CITY_CLOUD_DRIFT_SPEED
+        val drift = cityAmbientElapsed * CITY_CLOUD_DRIFT_SPEED * speedMultiplier
         return ((start + drift) % cycleWidth - cloudFraction / 2f) * viewportWidth
     }
 
@@ -3407,6 +5158,29 @@ class ScreenUi(
                 bounds.right - bounds.width * 0.12f,
                 bounds.bottom + bounds.height / 2f
             )
+            UiButtonSymbol.REPLAY -> {
+                val centerX = bounds.left + bounds.width / 2f
+                val centerY = bounds.bottom + bounds.height / 2f
+                val radius = min(bounds.width, bounds.height) * 0.4f
+                shapes.circle(centerX, centerY, radius, 24)
+                shapes.color = VICTORY_BLUE_FACE
+                shapes.circle(centerX, centerY, radius * 0.62f, 24)
+                shapes.rect(
+                    centerX + radius * 0.12f,
+                    centerY + radius * 0.22f,
+                    radius * 0.95f,
+                    radius * 0.62f
+                )
+                shapes.color = color
+                shapes.triangle(
+                    centerX + radius * 0.06f,
+                    centerY + radius * 0.84f,
+                    centerX + radius * 0.92f,
+                    centerY + radius * 0.76f,
+                    centerX + radius * 0.48f,
+                    centerY + radius * 0.2f
+                )
+            }
             UiButtonSymbol.GRID -> {
                 val gap = bounds.width * 0.1f
                 val side = (bounds.width - gap * 4f) / 3f
@@ -3444,12 +5218,17 @@ class ScreenUi(
     }
 
     companion object {
-        private const val VICTORY_GRADIENT_STEPS = 14
-        private const val VICTORY_CONFETTI_COUNT = 32
-        private const val FAILURE_GRADIENT_STEPS = 14
-        private const val TUTORIAL_GRADIENT_STEPS = 16
+        private const val VICTORY_CONFETTI_COUNT = 48
+        private const val GOLDEN_CELEBRATION_BURST_PATH =
+            "effects/celebration/golden-celebration-burst.png"
+        private const val VICTORY_SCENE_PATH = "ui/victory/background.png"
+        private const val STARTUP_PROGRESS_FRAME_PATH = "ui/startup/13_progress_bar_frame.png"
+        private const val STARTUP_PROGRESS_FILL_PATH = "ui/startup/14_progress_bar_fill.png"
+        private const val STARTUP_GEAR_LEFT_PATH = "ui/startup/02_gear_left.png"
+        private const val STARTUP_GEAR_CENTER_PATH = "ui/startup/02_gear_center.png"
+        private const val STARTUP_GEAR_RIGHT_PATH = "ui/startup/02_gear_right.png"
         private const val LOADING_ROTATIONS_PER_SECOND = 0.8f
-        private const val SPLASH_SKY_GRADIENT_STEPS = 12
+        private const val SPLASH_SKY_GRADIENT_STEPS = 96
         private const val SPLASH_ROAD_SEGMENTS = 18
         private const val SPLASH_MARKING_COUNT = 5
         private const val LOADING_SKY_GRADIENT_STEPS = 16
@@ -3467,10 +5246,35 @@ class ScreenUi(
         const val SETTINGS_PANEL_PATH = "ui/settings/settings-panel.png"
         const val COUNTER_BAR_PATH = "ui/hud/counter-bar.png"
         const val TROPHY_ICON_PATH = "ui/icons/trophy-icon.png"
+        const val VICTORY_STAR_GOLD_PATH = "ui/victory/star-gold.png"
+        const val VICTORY_STAR_EMPTY_PATH = "ui/victory/star-empty.png"
+        const val VICTORY_HERO_PATH = "ui/victory/victory-hero.png"
+        const val VICTORY_TROPHY_PATH = "ui/victory/trophy.png"
+        const val VICTORY_FLAG_LEFT_PATH = "ui/victory/flag-left.png"
+        const val VICTORY_FLAG_RIGHT_PATH = "ui/victory/flag-right.png"
+        const val VICTORY_LAUREL_LEFT_PATH = "ui/victory/laurel-left.png"
+        const val VICTORY_LAUREL_RIGHT_PATH = "ui/victory/laurel-right.png"
+        const val VICTORY_MOVES_ICON_PATH = "ui/victory/moves-icon.png"
+        const val VICTORY_BEST_MOVES_ICON_PATH = "ui/victory/best-moves-icon.png"
+        const val VICTORY_CAR_ICON_PATH = "ui/victory/car-icon.png"
+        const val VICTORY_CLOCK_ICON_PATH = "ui/awards/icon-stopwatch.png"
+        private const val VICTORY_COIN_PATH = "ui/icons/coin-icon.png"
+        const val VICTORY_PLAY_ICON_PATH = "ui/victory/play-icon.png"
+        const val VICTORY_REPLAY_ICON_PATH = "ui/victory/replay-icon.png"
+        const val VICTORY_LEVELS_ICON_PATH = "ui/victory/levels-icon.png"
+        const val VICTORY_CANNON_LEFT_PATH = "ui/victory/cannon-left.png"
+        const val VICTORY_CANNON_RIGHT_PATH = "ui/victory/cannon-right.png"
+        const val VICTORY_RAYS_PATH = "ui/victory/rays.png"
+        const val VICTORY_CENTER_GLOW_PATH = "ui/victory/center-glow.png"
+        const val VICTORY_SPARKLES_PATH = "ui/victory/sparkles.png"
         const val GAME_ICON_PATH = "ui/brand/game-icon.png"
         const val SPLASH_SCENE_PATH = "ui/brand/splash-scene.jpg"
         const val HOME_SCENE_PATH = "ui/brand/home-parking-scene.png"
         const val HOME_TITLE_PATH = "ui/brand/home-title.png"
+        const val HOME_HUD_WALLET_BACKGROUND_PATH = "ui/home-hud/wallet-background.png"
+        const val HOME_HUD_EVENTS_BUTTON_PATH = "ui/home-hud/events-button.png"
+        const val HOME_HUD_AWARDS_BUTTON_PATH = "ui/home-hud/awards-button.png"
+        const val HOME_HUD_PLUS_BUTTON_PATH = "ui/home-hud/plus-button.png"
         const val HOME_INFO_BUTTON_PATH = "ui/buttons/home-info-button.png"
         const val HOME_SETTINGS_BUTTON_PATH = "ui/buttons/home-settings-button.png"
         const val HOME_PLAY_BUTTON_PATH = "ui/buttons/home-play-button.png"
@@ -3480,6 +5284,22 @@ class ScreenUi(
         const val HOME_ABOUT_BUTTON_PATH = "ui/buttons/home-about-button.png"
         const val HOME_RATE_BUTTON_PATH = "ui/buttons/home-rate-button.png"
         const val HOME_EXIT_BUTTON_PATH = "ui/buttons/home-exit-button.png"
+        private const val PAUSE_BOOSTERS_BUTTON_PATH = "ui/pause/pause-boosters-button.png"
+        const val TUTORIAL_BACKGROUND_PATH = "ui/tutorial/tutorial-background.png"
+        const val TUTORIAL_PANEL_PATH = "ui/tutorial/tutorial-panel.png"
+        const val TUTORIAL_TITLE_BADGE_PATH = "ui/tutorial/tutorial-title-badge.png"
+        const val TUTORIAL_CHECKER_LEFT_PATH = "ui/tutorial/tutorial-checker-left.png"
+        const val TUTORIAL_CHECKER_RIGHT_PATH = "ui/tutorial/tutorial-checker-right.png"
+        const val TUTORIAL_INSTRUCTION_PATH = "ui/tutorial/tutorial-instruction.png"
+        const val TUTORIAL_COMPLETION_TIP_PATH = "ui/tutorial/tutorial-completion-tip.png"
+        const val TUTORIAL_BOARD_REFERENCE_PATH = "ui/tutorial/tutorial-board-reference.png"
+        const val TUTORIAL_START_BUTTON_PATH = "ui/tutorial/tutorial-start-button.png"
+        const val TUTORIAL_HAND_PATH = "ui/tutorial/tutorial-tap-hand.png"
+        const val TUTORIAL_ARROW_PATH = "ui/tutorial/tutorial-move-arrow.png"
+        const val TUTORIAL_PREVIOUS_BUTTON_PATH = "ui/tutorial/tutorial-button-previous.png"
+        const val TUTORIAL_NEXT_BUTTON_PATH = "ui/tutorial/tutorial-button-next.png"
+        const val TUTORIAL_DOT_ACTIVE_PATH = "ui/tutorial/tutorial-dot-active.png"
+        const val TUTORIAL_DOT_INACTIVE_PATH = "ui/tutorial/tutorial-dot-inactive.png"
         const val LEVEL_CARD_LOCKED_PATH = "ui/level-cards/level-card-locked.png"
         const val LEVEL_CARD_UNLOCKED_01_PATH = "ui/level-cards/level-card-unlocked-01.png"
         const val LEVEL_CARD_UNLOCKED_02_PATH = "ui/level-cards/level-card-unlocked-02.png"
@@ -3500,7 +5320,9 @@ class ScreenUi(
         private val MENU_PANEL = Color.valueOf("FFFFFF")
         private val MENU_PANEL_PRESSED = Color.valueOf("EAF1F4")
         private val MENU_BORDER = Color.valueOf("D5E0E7")
-        private val LEVEL_CARD_LOCKED_TINT = Color.valueOf("AAB6C4")
+        private val LEVEL_SELECT_CURRENT_FACE = Color.valueOf("006C00")
+        private val LEVEL_SELECT_COMPLETE_FACE = Color.valueOf("002665")
+        private val LEVEL_SELECT_LOCKED_FACE = Color.valueOf("112E56")
         private val MENU_ACCENT = Color.valueOf("247F79")
         private val MENU_ACCENT_BORDER = Color.valueOf("155D59")
         private val MENU_ACCENT_HIGHLIGHT = Color.valueOf("75C9BF")
@@ -3549,6 +5371,14 @@ class ScreenUi(
         private val HOME_PURPLE_FACE = Color.valueOf("5D12A7")
         private val HOME_PURPLE_PRESSED = Color.valueOf("5D1297")
         private val HOME_PURPLE_HIGHLIGHT = Color.valueOf("D348FF")
+        private val HOME_HUD_CYAN_GLOW = Color(0f, 0.78f, 1f, 0.18f)
+        private val HOME_HUD_PURPLE_GLOW = Color(0.82f, 0.18f, 1f, 0.16f)
+        private val HOME_HUD_BLUE_GLOSS = Color(0.82f, 0.97f, 1f, 0.42f)
+        private val HOME_HUD_PURPLE_GLOSS = Color(1f, 0.82f, 1f, 0.42f)
+        private val HOME_HUD_WALLET_GLOSS = Color(0.78f, 0.87f, 0.94f, 0.20f)
+        private val HOME_HUD_BADGE_RIM = Color.valueOf("FFD8DF")
+        private val HOME_HUD_BADGE_RED = Color.valueOf("F31B42")
+        private val HOME_HUD_BADGE_GLOSS = Color(1f, 1f, 1f, 0.88f)
         private val HOME_METAL_BORDER = Color.valueOf("536D82")
         private val HOME_METAL_FACE = Color.valueOf("0C1B2B")
         private val HOME_METAL_TOP_FACE = Color.valueOf("24394E")
@@ -3624,13 +5454,42 @@ class ScreenUi(
         private val SETTINGS_ROW_SHADOW = Color(0.12f, 0.19f, 0.25f, 0.12f)
         private val SETTINGS_ROW_BORDER = Color.valueOf("D5E0E7")
         private val SETTINGS_ROW_FACE = Color.valueOf("FFFFFF")
+        private val SETTINGS_FEATURE_GLOW = Color(0.05f, 0.72f, 1f, 0.36f)
+        private val SETTINGS_FEATURE_SHADOW = Color.valueOf("061139")
+        private val SETTINGS_FEATURE_BORDER = Color.valueOf("12D9FF")
+        private val SETTINGS_FEATURE_VIOLET = Color.valueOf("5946FF")
+        private val SETTINGS_FEATURE_FACE_BOTTOM = Color.valueOf("07194B")
+        private val SETTINGS_FEATURE_FACE_TOP = Color.valueOf("102D78")
+        private val SETTINGS_FEATURE_GLOSS = Color(0.64f, 0.84f, 1f, 0.12f)
+        private val SETTINGS_FEATURE_DIVIDER = Color.valueOf("78B8FF")
+        private val SETTINGS_FEATURE_ICON = Color.valueOf("FFD438")
         private val SETTINGS_SWITCH_OFF = Color.valueOf("C8D2DA")
         private val GOLD = Color.valueOf("9B661F")
         private val TITLE = Color.valueOf("1D6269")
         private val MUTED = Color.valueOf("657986")
-        private val VICTORY_BLUE_BOTTOM = Color.valueOf("EFF7F4")
-        private val VICTORY_BLUE_TOP = Color.valueOf("FAFCFB")
-        private val VICTORY_SCENE_DETAIL = Color(0.15f, 0.52f, 0.48f, 0.08f)
+        private val VICTORY_BACKDROP_TINT = Color(0.008f, 0.018f, 0.045f, 0.64f)
+        private val VICTORY_GLOW = Color(1f, 0.72f, 0.12f, 0.07f)
+        private val VICTORY_MESSAGE_GLOW = Color.valueOf("FFEAA1")
+        private val VICTORY_BUTTON_GOLD = Color.valueOf("D7B35A")
+        private val VICTORY_GREEN_FACE = Color.valueOf("188044")
+        private val VICTORY_GREEN_PRESSED = Color.valueOf("126536")
+        private val VICTORY_GREEN_DISABLED = Color.valueOf("355B4A")
+        private val VICTORY_DISABLED_TEXT = Color.valueOf("D4DEE4")
+        private val VICTORY_ACTION_FACE = Color.valueOf("123B63")
+        private val VICTORY_ACTION_PRESSED = Color.valueOf("0C2E4C")
+        private val VICTORY_ACTION_DISABLED = Color.valueOf("253747")
+        private val VICTORY_BLUE_SHADOW = Color.valueOf("052451")
+        private val VICTORY_BLUE_BORDER = Color.valueOf("22DBFF")
+        private val VICTORY_BLUE_FACE = Color.valueOf("0756C6")
+        private val VICTORY_BLUE_PRESSED = Color.valueOf("06429A")
+        private val VICTORY_BLUE_HIGHLIGHT = Color.valueOf("58EAFF")
+        private val VICTORY_MOVE_SHADOW = Color.valueOf("03275A")
+        private val VICTORY_MOVE_BORDER = Color.valueOf("24DFFF")
+        private val VICTORY_MOVE_FACE = Color.valueOf("0873D1")
+        private val VICTORY_CANNON_SHADOW = Color(0.04f, 0.03f, 0.12f, 0.55f)
+        private val VICTORY_CANNON_GOLD = Color.valueOf("FFD847")
+        private val VICTORY_CANNON_RED = Color.valueOf("F2344A")
+        private val VICTORY_CANNON_MOUTH = Color.valueOf("301021")
         private val VICTORY_CONFETTI_COLORS = arrayOf(
             Color.valueOf("FFD44A"),
             Color.valueOf("FF684D"),
@@ -3638,38 +5497,50 @@ class ScreenUi(
             Color.valueOf("5BE17A"),
             Color.valueOf("F06BD5")
         )
-        private val VICTORY_RIBBON_TAIL = Color.valueOf("1267B0")
-        private val VICTORY_RIBBON_BORDER = Color.valueOf("30B9F4")
-        private val VICTORY_RIBBON_FACE = Color.valueOf("167ED0")
-        private val FAILURE_BLUE_BOTTOM = Color.valueOf("F5F7F8")
-        private val FAILURE_RED_TOP = Color.valueOf("F8EBEC")
-        private val FAILURE_BOARD_FACE = Color(0.72f, 0.36f, 0.4f, 0.06f)
-        private val FAILURE_BOARD_GRID = Color(0.62f, 0.23f, 0.3f, 0.12f)
-        private val FAILURE_CAR_GHOST = Color(0.58f, 0.16f, 0.24f, 0.1f)
-        private val FAILURE_ICON_SHADOW = Color.valueOf("030A14")
-        private val FAILURE_ICON_BORDER = Color.valueOf("A91D2C")
-        private val FAILURE_ICON_FACE = Color.valueOf("F02D3C")
-        private val FAILURE_X_SHADOW = Color.valueOf("8A1827")
-        private val FAILURE_RIBBON_TAIL = Color.valueOf("921A2B")
-        private val FAILURE_RIBBON_BORDER = Color.valueOf("FF5963")
-        private val FAILURE_RIBBON_FACE = Color.valueOf("D52737")
-        private val FAILURE_BARRIER_BORDER = Color.valueOf("263444")
-        private val FAILURE_BARRIER_STAND = Color.valueOf("35485B")
-        private val FAILURE_BARRIER_ORANGE = Color.valueOf("F58A28")
-        private val TUTORIAL_BLUE_BOTTOM = Color.valueOf("ECF3F7")
-        private val TUTORIAL_BLUE_TOP = Color.valueOf("FCFDFE")
-        private val TUTORIAL_LIGHT = Color(0.16f, 0.54f, 0.52f, 0.035f)
-        private val TUTORIAL_BOARD_BORDER = Color.valueOf("4E8791")
-        private val TUTORIAL_BOARD_SURFACE = Color.valueOf("F8FAFB")
-        private val TUTORIAL_BOARD_GRID = Color(0.18f, 0.32f, 0.4f, 0.12f)
-        private val TUTORIAL_ARROW = Color.valueOf("52F067")
-        private val TUTORIAL_HAND = Color.valueOf("F3B783")
-        private val TUTORIAL_HAND_OUTLINE = Color.valueOf("624039")
-        private val TUTORIAL_DOT_BORDER = Color.valueOf("8096A3")
-        private val TUTORIAL_DOT = Color.valueOf("D9E3E9")
+        private val VICTORY_RESULTS_SHADOW = Color(0.02f, 0.08f, 0.15f, 0.38f)
+        private val VICTORY_RESULTS_BORDER = Color.valueOf("D7B35A")
+        private val VICTORY_RESULTS_FACE = Color.valueOf("08233F")
+        private val VICTORY_RESULTS_DIVIDER = Color(0.78f, 0.82f, 0.88f, 0.22f)
+        private val VICTORY_STAR_GLOW = Color(1f, 0.74f, 0.2f, 0.22f)
+        private val VICTORY_STAR_SHADOW = Color.valueOf("071A2E")
+        private val VICTORY_STAR_EARNED_EDGE = Color.valueOf("80520B")
+        private val VICTORY_STAR_GOLD = Color.valueOf("E8AA20")
+        private val VICTORY_STAR_HIGHLIGHT = Color.valueOf("FFE28A")
+        private val VICTORY_STAR_EMPTY = Color.valueOf("354F6B")
+        private val VICTORY_STAR_EMPTY_HIGHLIGHT = Color.valueOf("58728D")
+        private val VICTORY_TITLE_OVERLINE = Color.valueOf("8FE4F2")
+        private val VICTORY_TITLE_SHADOW = Color.valueOf("06162C")
+        private val VICTORY_TITLE_TEXT = Color.valueOf("FFF2C8")
+        private val TUTORIAL_TIP_GLOW = Color(0.02f, 0.72f, 1f, 0.24f)
+        private val TUTORIAL_TIP_BORDER = Color.valueOf("29BFFF")
+        private val TUTORIAL_TIP_FACE = Color.valueOf("072D68")
+        private val TUTORIAL_TEXT_GREEN = Color.valueOf("65F52B")
+        private val TUTORIAL_TEXT_YELLOW = Color.valueOf("FFD629")
+        private const val TUTORIAL_TEXT_ITALIC_SHEAR = 0.12f
+        private const val TUTORIAL_INSTRUCTION_FONT_SCALE = 1f
+        private val TUTORIAL_START_SHADOW = Color.valueOf("042E32")
+        private val TUTORIAL_START_GLOW = Color(0.48f, 1f, 0.02f, 0.24f)
+        private val TUTORIAL_START_BORDER = Color.valueOf("B1FF00")
+        private val TUTORIAL_START_FACE = Color.valueOf("16B900")
+        private val TUTORIAL_START_PRESSED = Color.valueOf("0E9400")
+        private val TUTORIAL_START_HIGHLIGHT = Color.valueOf("77FF28")
+        private val TUTORIAL_NAV_DISABLED = Color.valueOf("9CB0C7")
+        private val TUTORIAL_BOARD_GLOW = Color(0.02f, 0.78f, 1f, 0.42f)
+        private val TUTORIAL_BOARD_BORDER = Color.valueOf("3DCFFF")
+        private val TUTORIAL_BOARD_SURFACE = Color.valueOf("1A2E4E")
+        private val TUTORIAL_BOARD_GRID = Color(0.72f, 0.89f, 1f, 0.44f)
         private val CITY_SKY = Color(0.3f, 0.68f, 0.89f, 1f)
-        private val SPLASH_SKY_TOP = Color.valueOf("168FE8")
-        private val SPLASH_SKY_BOTTOM = Color.valueOf("60C7FA")
+        private val SPLASH_SKY_TOP = Color.valueOf("09285E")
+        private val SPLASH_SKY_BOTTOM = Color.valueOf("F5B079")
+        private val SPLASH_HORIZON = Color.valueOf("D98778")
+        private val SPLASH_GROUND = Color.valueOf("102B57")
+        private val SPLASH_ROAD = Color.valueOf("172844")
+        private val SPLASH_SIDEWALK = Color.valueOf("526581")
+        private val SPLASH_LANE_MARKING = Color.valueOf("F8E3B5")
+        private val SPLASH_BRAND_BORDER = Color.valueOf("F4CB4B")
+        private val SPLASH_BRAND_FACE = Color.valueOf("082857")
+        private val SPLASH_BRAND_GOLD = Color.valueOf("FFE28A")
+        private val SPLASH_BRAND_SWEEP = Color(1f, 0.94f, 0.72f, 0.9f)
         private val LOADING_SKY_TOP = Color.valueOf("EAF3F8")
         private val LOADING_SKY_BOTTOM = Color.valueOf("FBFDFE")
         private val LOADING_RAY = Color(0.2f, 0.54f, 0.64f, 0.035f)
@@ -3682,9 +5553,19 @@ class ScreenUi(
         private val HEDGE_DARK = Color.valueOf("20763E")
         private val PARKING_BORDER = Color.valueOf("F5FBFF")
         private val PARKING_ASPHALT = Color.valueOf("4B5962")
+        private val STARTUP_BAR_SHADOW = Color(0.01f, 0.08f, 0.18f, 0.85f)
+        private val STARTUP_BAR_TRACK = Color(0.015f, 0.075f, 0.16f, 0.96f)
+        private val STARTUP_BAR_FILL = Color.valueOf("FFC928")
+        private val STARTUP_GEAR = Color.valueOf("FFD02F")
+        private val STARTUP_GEAR_HOLE = Color.valueOf("073B68")
+        private val STARTUP_CYAN = Color.valueOf("48DFFF")
+        private val STARTUP_GREEN = Color.valueOf("42E36D")
+        private val STARTUP_PENDING = Color.valueOf("91A4B5")
         private val PROGRESS_BORDER = Color.valueOf("C9D8E1")
         private val PROGRESS_TRACK = Color.valueOf("E7EEF2")
         private val CLOUD_COLOR = Color(1f, 1f, 1f, 0.62f)
+        private const val CLOUD_SPRITE_PATH = "ui/clouds/animated-cloud.png"
+        private const val ANIMATED_CLOUD_HEIGHT_RATIO = 0.5f
         private const val CITY_CLOUD_DRIFT_SPEED = 0.006f
         private const val CITY_AMBIENT_LOOP_SECONDS = 7800f
         private val CITY_HORIZON = Color(0.63f, 0.8f, 0.67f, 1f)

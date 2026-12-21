@@ -23,6 +23,12 @@ sourceSets {
     }
 }
 
+tasks.processTestResources {
+    from("../android/src/main/assets/events") {
+        into("events")
+    }
+}
+
 tasks.jar {
     archiveFileName.set("traffic-escape-core.jar")
 }

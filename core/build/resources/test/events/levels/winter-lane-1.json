@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 6,
+  "levelId": "event-winter-lane-1",
+  "title": "Frosted Lane",
+  "difficulty": "EASY",
+  "optimalMoves": 1,
+  "board": {
+    "rows": 6,
+    "columns": 6,
+    "exits": [
+      { "side": "RIGHT", "position": 2 }
+    ]
+  },
+  "targetVehicleId": "winter-car",
+  "vehicles": [
+    {
+      "id": "winter-car",
+      "orientation": "HORIZONTAL",
+      "length": 2,
+      "row": 2,
+      "column": 3,
+      "frontSide": "RIGHT",
+      "skinId": "target"
+    }
+  ],
+  "pedestrianNavigation": {
+    "populationLimit": 0,
+    "randomSeed": 20261220,
+    "minimumSpeedCellsPerSecond": 0.35,
+    "maximumSpeedCellsPerSecond": 0.45,
+    "spawnIntervalSeconds": 2.8,
+    "walkableAreas": [],
+    "crossings": [],
+    "routes": []
+  }
+}

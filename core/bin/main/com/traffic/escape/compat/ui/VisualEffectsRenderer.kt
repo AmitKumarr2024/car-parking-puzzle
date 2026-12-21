@@ -148,6 +148,7 @@ class VisualEffectsRenderer(
 ) {
     var projection: Matrix4 = Matrix4()
     var uiProjection: Matrix4 = Matrix4()
+    var decorativeEffectsEnabled: Boolean = true
     private val motionEffects = Array(MAX_MOTION_EFFECTS) { MotionEffect() }
     private val skidEffects = Array(MAX_SKID_EFFECTS) { SkidEffect() }
     private val dustPuffs = Array(MAX_DUST_PUFFS) { DustPuff() }
@@ -268,6 +269,7 @@ class VisualEffectsRenderer(
         layout: GameLayout,
         driveMotions: List<ExitMotion>
     ) {
+        if (!decorativeEffectsEnabled) return
         batch.projectionMatrix = projection
         batch.begin()
         drawSkids()
@@ -278,7 +280,7 @@ class VisualEffectsRenderer(
     }
 
     fun drawVictoryCelebration(ui: GameUiLayout) {
-        if (!victoryTimeline.isActive) return
+        if (!decorativeEffectsEnabled || !victoryTimeline.isActive) return
         batch.projectionMatrix = uiProjection
         batch.begin()
         drawVictory(ui)

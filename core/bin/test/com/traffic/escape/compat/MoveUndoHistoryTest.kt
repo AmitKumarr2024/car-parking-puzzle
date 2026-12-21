@@ -4,6 +4,7 @@ import com.traffic.escape.compat.engine.MoveCounter
 import com.traffic.escape.compat.engine.MoveResult
 import com.traffic.escape.compat.engine.MoveUndoHistory
 import com.traffic.escape.compat.engine.PuzzleEngine
+import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
@@ -13,6 +14,7 @@ import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.Vehicle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -62,6 +64,71 @@ class MoveUndoHistoryTest {
         history.record(result, engine.initialState, movesBefore = 0, exitRequested = true)
 
         assertFalse(history.canUndo)
+    }
+
+    @Test
+    fun `exited vehicles cannot be restored by undo`() {
+        val engine = PuzzleEngine(level())
+        val history = MoveUndoHistory()
+        val result = engine.applyMove(engine.initialState, Move("car", -3, escapes = true))
+
+        assertTrue(result is MoveResult.Success)
+        history.record(result, engine.initialState, movesBefore = 0)
+        assertFalse(history.canUndo)
+    }
+
+    @Test
+    fun `undo refuses invalid snapshots and keeps them available only for validation`() {
+        val engine = PuzzleEngine(level())
+        val history = MoveUndoHistory()
+        val move = engine.applyMove(engine.initialState, Move("car", 1))
+        assertTrue(move is MoveResult.Success)
+
+        history.record(move, engine.initialState, movesBefore = 0)
+        assertEquals(null, history.takeLast { false })
+        assertTrue(history.canUndo)
+        assertEquals(engine.initialState, history.takeLast(engine::isValidState)?.state)
+        assertFalse(history.canUndo)
+
+        assertFailsWith<IllegalStateException> {
+            history.record(move, engine.initialState.copy(positions = emptyList()), movesBefore = 0, isValidState = engine::isValidState)
+        }
+    }
+
+    @Test
+    fun `undo is blocked during movement exits and completed levels`() {
+        assertFalse(
+            undoIsAllowed(
+                hasValidHistory = true,
+                hasActiveExit = false,
+                hasActiveMovement = true,
+                levelComplete = false
+            )
+        )
+        assertFalse(
+            undoIsAllowed(
+                hasValidHistory = true,
+                hasActiveExit = true,
+                hasActiveMovement = false,
+                levelComplete = false
+            )
+        )
+        assertFalse(
+            undoIsAllowed(
+                hasValidHistory = true,
+                hasActiveExit = false,
+                hasActiveMovement = false,
+                levelComplete = true
+            )
+        )
+        assertTrue(
+            undoIsAllowed(
+                hasValidHistory = true,
+                hasActiveExit = false,
+                hasActiveMovement = false,
+                levelComplete = false
+            )
+        )
     }
 
     private fun level() = LevelDefinition(

@@ -1,12 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.traffic.escape.compat.GameUiLayoutTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-17T15:33:45.412Z" hostname="ASUS-TUF-AMIT" time="0.021">
+<testsuite name="com.traffic.escape.compat.GameUiLayoutTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-21T05:43:34.323Z" hostname="ASUS-TUF-AMIT" time="0.29">
   <properties/>
-  <testcase name="UI artwork preserves aspect and stays within portrait screens()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.001"/>
-  <testcase name="hint badge count formats single double and capped values()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.003"/>
-  <testcase name="parking board stays clear of HUD and action hit regions in portrait()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.005"/>
-  <testcase name="hint budget runs out and refills when the level restarts()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
-  <testcase name="level moves and cars text stay inside their panels in portrait()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.001"/>
-  <testcase name="gameplay HUD fits responsive screens with only move level and car cards()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.004"/>
+  <testcase name="UI artwork preserves aspect and stays within portrait screens()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.131"/>
+  <testcase name="hint messages wrap at word boundaries without losing text()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.039"/>
+  <testcase name="hint badge count formats single double and capped values()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="pause booster and coin button artwork is registered()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="parking board stays clear of HUD and action hit regions in portrait()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.038"/>
+  <testcase name="gameplay level number uses the active level id from one through thirty()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.018"/>
+  <testcase name="screen text scale fits both width and height without changing fitting text()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.004"/>
+  <testcase name="hint budget runs out and refills when the level restarts()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.005"/>
+  <testcase name="short hint messages remain on one line()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.003"/>
+  <testcase name="victory hero sprite is registered at high resolution()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="level moves and cars text stay inside their panels in portrait()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="reduced motion suppresses decorative gameplay counter pulses()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="animated cloud sprite is available during splash preload()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.001"/>
+  <testcase name="collision message panel scales to phone screen bounds()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.001"/>
+  <testcase name="victory time stat uses the packaged stopwatch image()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="home hud button image backgrounds are registered()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.002"/>
+  <testcase name="gameplay HUD fits responsive screens with only move level and car cards()" classname="com.traffic.escape.compat.GameUiLayoutTest" time="0.008"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

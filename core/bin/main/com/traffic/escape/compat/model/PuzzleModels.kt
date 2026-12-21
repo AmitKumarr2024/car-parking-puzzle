@@ -12,6 +12,12 @@ enum class ExitSide {
     BOTTOM
 }
 
+enum class LevelDifficulty {
+    EASY,
+    MEDIUM,
+    HARD
+}
+
 data class Position(val row: Int, val column: Int)
 
 data class Vehicle(
@@ -45,7 +51,8 @@ data class LevelDefinition(
     val vehicles: List<Vehicle>,
     val schemaVersion: Int = 2,
     val optimalMoveCount: Int? = null,
-    val pedestrianNavigation: PedestrianNavigationConfig? = null
+    val pedestrianNavigation: PedestrianNavigationConfig? = null,
+    val difficulty: LevelDifficulty? = null
 ) {
     val exit: Exit
         get() = exits.first()
@@ -80,7 +87,8 @@ data class Move(
 data class LevelCompletionStats(
     val moves: Int,
     val elapsedTimeMillis: Long,
-    val carsCleared: Int
+    val carsCleared: Int,
+    val withoutObstructionOrRollback: Boolean = true
 )
 
 enum class PedestrianArea {

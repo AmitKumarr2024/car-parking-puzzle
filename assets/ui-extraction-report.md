@@ -91,3 +91,14 @@ Dimensions are in pixels.
 - The settings gear and sound/music state icons include their original square navy button tiles; the source does not contain isolated glyph-only versions.
 - The panel, cards, buttons, and rows contain baked-in text or decorative artwork. They are not suitable for direct nine-slice scaling without distorting content. Keep their aspect ratios; a nine-slice-ready background would require separate source layers, which are not present.
 - No manual corrections were needed for the exported crops. Separating the embedded counter segments or panel buttons would require layered source artwork or manual redesign, so those assets were left intact rather than fabricated.
+
+## Awards Screen Assets
+
+- **Additional assets:** 27 PNG crops in `assets/ui/awards/`, plus one screen-specific top-left Back button crop.
+- **Awards sprite-sheet source:** `assets/source/awards-ui-sprite-sheet.png` (SHA-256 `DED1553252D6F79864CA56EEB4DE551ADA96D365173118C3686319BDE8167249`). The source is the user-supplied Awards asset sheet; it is separate from the existing `assets/source/ui-sprite-sheet.png`.
+- **Back-button source:** the supplied Awards reference screenshot. A 100 × 95 PNG was cropped with a rounded alpha mask to isolate its blue Back control; the screen renders it only on Awards and keeps the original touch bounds and navigation callback.
+- All 28 Awards PNGs were verified in the final Android APK, and the packaged Back button matches the source file byte-for-byte. The existing City backdrop was intentionally retained. The sheet's illustrative achievement labels/data were not used to replace the game's existing achievement catalog or player values.
+
+The exported Awards files are:
+
+`achievement-row-blue.png`, `achievement-row-gold.png`, `awards-header.png`, `footer-back-button.png`, `icon-calendar.png`, `icon-directions.png`, `icon-puzzle.png`, `icon-rocket.png`, `icon-star-dark.png`, `icon-star-gold.png`, `icon-star-silver.png`, `icon-stopwatch.png`, `icon-target.png`, `icon-trophy.png`, `indicator-claimed.png`, `indicator-locked.png`, `next-button.png`, `previous-button.png`, `progress-fill.png`, `progress-track.png`, `stat-best-time.png`, `stat-daily-streak.png`, `stat-levels.png`, `stat-play-time.png`, `stat-stars.png`, `stat-total-moves.png`, `top-back-button.png`, and `value-pill.png`.

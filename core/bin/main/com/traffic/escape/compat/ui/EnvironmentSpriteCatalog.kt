@@ -67,23 +67,36 @@ object EnvironmentSpriteCatalog {
     val grassPaths = assetPaths.filter { it.startsWith("nature/grass/") }
     val flowerbedPaths = assetPaths.filter { it.startsWith("nature/flower-beds/") }
     val gardenPaths = assetPaths.filter { it.startsWith("nature/gardens/") }
+    val splashAssetPaths = setOf(
+        "city/buildings/cafe/cafe-building.png",
+        "city/buildings/convenience-store/convenience-store.png",
+        "city/buildings/apartment/apartment-building.png",
+        "city/buildings/office/office-building.png",
+        "nature/trees/tree-green-leafy.png",
+        "nature/trees/tree-pink-flowering.png",
+        "nature/bushes/bush-pink-flowering.png",
+        "nature/bushes/bush-yellow-green-ornamental.png",
+        "nature/bushes/bush-dense-green.png",
+        "nature/flower-beds/flower-bed-purple.png"
+    )
 
     private val byPath = sprites.associateBy(EnvironmentSprite::path)
 
     init {
         require(sprites.all { it.width > 0 && it.height > 0 })
         require(assetPaths.size == assetPaths.distinct().size)
+        require(splashAssetPaths.all(byPath::containsKey))
     }
 
-    fun queue(manager: AssetManager) {
-        sprites.forEach { sprite ->
-            val parameters = TextureLoader.TextureParameter().apply {
-                minFilter = Texture.TextureFilter.Linear
-                magFilter = Texture.TextureFilter.Linear
-                wrapU = Texture.TextureWrap.ClampToEdge
-                wrapV = Texture.TextureWrap.ClampToEdge
-            }
-            manager.load(sprite.path, Texture::class.java, parameters)
+    fun queueSplash(manager: AssetManager) {
+        sprites.filter { it.path in splashAssetPaths }.forEach { sprite ->
+            queueSprite(manager, sprite)
+        }
+    }
+
+    fun queue(manager: AssetManager, excludedPaths: Set<String> = emptySet()) {
+        sprites.filterNot { it.path in excludedPaths }.forEach { sprite ->
+            queueSprite(manager, sprite)
         }
     }
 
@@ -106,6 +119,16 @@ object EnvironmentSpriteCatalog {
         byPath[path] ?: requireNotNull(byPath[FALLBACK_TREE_PATH]) {
             "Environment fallback sprite '$FALLBACK_TREE_PATH' is not registered."
         }
+
+    private fun queueSprite(manager: AssetManager, sprite: EnvironmentSprite) {
+        val parameters = TextureLoader.TextureParameter().apply {
+            minFilter = Texture.TextureFilter.Linear
+            magFilter = Texture.TextureFilter.Linear
+            wrapU = Texture.TextureWrap.ClampToEdge
+            wrapV = Texture.TextureWrap.ClampToEdge
+        }
+        manager.load(sprite.path, Texture::class.java, parameters)
+    }
 
     private const val FALLBACK_TREE_PATH = "nature/trees/tree-green-leafy.png"
 }

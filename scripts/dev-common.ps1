@@ -515,3 +515,90 @@ function Test-WorkflowProcessOwner {
         -ExpectedExecutablePath $OwnerExecutablePath
     return ($identity.Status -eq 'Match')
 }
+
+function Receive-WorkflowServiceOutput {
+    param([Parameter(Mandatory = $true)][object]$Service)
+
+    $line = $null
+    while ($Service.OutputQueue.TryDequeue([ref]$line)) {
+        $Service.LastOutput = $line
+        if ($Service.Name -eq 'Logcat' -and
+            $line -match '^\s*Logcat:\s+LOGCAT_READY:') {
+            $Service.Ready = $true
+        }
+        Write-Host $line
+        $line = $null
+    }
+}
+
+function Test-AssetSyncMetadataReady {
+    param(
+        [Parameter(Mandatory = $true)][string]$ReadyFile,
+        [Parameter(Mandatory = $true)][object]$SyncService
+    )
+
+    if (-not (Test-Path -LiteralPath $ReadyFile -PathType Leaf)) {
+        return $false
+    }
+
+    try {
+        $metadata = Get-Content -LiteralPath $ReadyFile -Raw | ConvertFrom-Json
+        $processId = [int]$metadata.ProcessId
+        $startTimeTicks = ConvertTo-WorkflowStartTimeUtcTicks -Metadata $metadata
+        $executablePath = [string]$metadata.ExecutablePath
+        $stopFile = [string]$metadata.StopFile
+        if ($processId -ne $SyncService.Process.Id -or
+            [Math]::Abs($startTimeTicks - $SyncService.ProcessStartTimeUtcTicks) -gt [TimeSpan]::TicksPerSecond -or
+            $executablePath -ine $SyncService.ProcessPath -or
+            $stopFile -ine $SyncService.StopFile) {
+            throw 'Asset-sync ownership metadata does not match the started service.'
+        }
+        $identity = Get-WorkflowProcessIdentity -ProcessId $processId `
+            -ExpectedStartTimeUtcTicks $startTimeTicks -ExpectedExecutablePath $executablePath
+        if ($identity.Status -ne 'Match') {
+            throw "Asset-sync process identity is not valid (status: $($identity.Status))."
+        }
+    } catch {
+        throw "Could not verify asset-sync readiness: $($_.Exception.Message)"
+    }
+
+    return $true
+}
+
+function Test-WorkflowStartupServicesReady {
+    param(
+        [Parameter(Mandatory = $true)][object]$LogcatService,
+        [Parameter(Mandatory = $true)][object]$AssetSyncService,
+        [Parameter(Mandatory = $true)][string]$AssetSyncReadyFile
+    )
+
+    if (-not $LogcatService.Ready) {
+        return $false
+    }
+    $logcatIdentity = Get-WorkflowProcessIdentity -ProcessId $LogcatService.Process.Id `
+        -ExpectedStartTimeUtcTicks $LogcatService.ProcessStartTimeUtcTicks `
+        -ExpectedExecutablePath $LogcatService.ProcessPath
+    if ($logcatIdentity.Status -ne 'Match') {
+        return $false
+    }
+    return (Test-AssetSyncMetadataReady -ReadyFile $AssetSyncReadyFile -SyncService $AssetSyncService)
+}
+
+function Get-WorkflowStartupReadinessDecision {
+    param(
+        [Parameter(Mandatory = $true)][object]$LogcatService,
+        [Parameter(Mandatory = $true)][object]$AssetSyncService,
+        [Parameter(Mandatory = $true)][string]$AssetSyncReadyFile,
+        [Parameter(Mandatory = $true)][double]$ElapsedSeconds,
+        [double]$TimeoutSeconds = 30
+    )
+
+    if (Test-WorkflowStartupServicesReady -LogcatService $LogcatService `
+            -AssetSyncService $AssetSyncService -AssetSyncReadyFile $AssetSyncReadyFile) {
+        return 'Ready'
+    }
+    if ($ElapsedSeconds -ge $TimeoutSeconds) {
+        return 'TimedOut'
+    }
+    return 'Waiting'
+}

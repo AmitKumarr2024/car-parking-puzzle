@@ -189,19 +189,22 @@ class CarSpriteCatalogTest {
 
         for (cellSize in listOf(30f, 50f, 100f)) {
             for (length in 2..3) {
-                CarSpriteCatalog.sprites.forEach { sprite ->
-                    val bounds = sprite.visibleBounds
-                    val fit = VehicleSpriteLayout.fitForVehicle(
-                        maxWidth = cellSize * 0.95f,
-                        maxHeight = length * cellSize * 0.95f,
-                        sourceWidth = bounds.width.toFloat(),
-                        sourceHeight = bounds.height.toFloat(),
-                        vehicleLength = length
-                    )
-                    assertTrue(fit.width <= cellSize * 0.95f + 0.001f)
-                    assertTrue(fit.height <= length * cellSize * 0.95f + 0.001f)
-                    assertEquals(bounds.width.toFloat() / bounds.height, fit.width / fit.height, 0.001f)
-                }
+                val horizontal = Vehicle("horizontal", Orientation.HORIZONTAL, length, 1, 0, ExitSide.RIGHT)
+                val vertical = Vehicle("vertical", Orientation.VERTICAL, length, 0, 1, ExitSide.BOTTOM)
+                val horizontalFit =
+                    VehicleSpriteLayout.visibleFitForVehicle(horizontal, horizontal.id, cellSize)
+                val verticalFit =
+                    VehicleSpriteLayout.visibleFitForVehicle(vertical, vertical.id, cellSize)
+
+                assertTrue(horizontalFit.width <= length * cellSize * 0.95f + 0.001f)
+                assertTrue(horizontalFit.height <= cellSize * 0.95f + 0.001f)
+                assertTrue(verticalFit.width <= cellSize * 0.95f + 0.001f)
+                assertTrue(verticalFit.height <= length * cellSize * 0.95f + 0.001f)
+                assertEquals(
+                    horizontalFit.width / horizontalFit.height,
+                    verticalFit.height / verticalFit.width,
+                    0.001f
+                )
             }
         }
     }

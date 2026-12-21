@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 5,
+  "levelId": "level-32",
+  "title": "Vertical Gate Cycle - Route Shift 1",
+  "optimalMoves": 4,
+  "board": {
+    "rows": 12,
+    "columns": 8,
+    "exits": [
+      {
+        "side": "TOP",
+        "position": 4
+      },
+      {
+        "side": "RIGHT",
+        "position": 2
+      },
+      {
+        "side": "BOTTOM",
+        "position": 6
+      },
+      {
+        "side": "LEFT",
+        "position": 5
+      }
+    ]
+  },
+  "targetVehicleId": "target",
+  "vehicles": [
+    {
+      "id": "target",
+      "orientation": "VERTICAL",
+      "length": 3,
+      "row": 7,
+      "column": 4,
+      "frontSide": "TOP"
+    },
+    {
+      "id": "h-north-lane",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 2,
+      "column": 3,
+      "frontSide": "RIGHT"
+    },
+    {
+      "id": "v-east-lane",
+      "orientation": "VERTICAL",
+      "length": 3,
+      "row": 7,
+      "column": 6,
+      "frontSide": "BOTTOM"
+    },
+    {
+      "id": "h-south-lane",
+      "orientation": "HORIZONTAL",
+      "length": 3,
+      "row": 5,
+      "column": 2,
+      "frontSide": "LEFT"
+    }
+  ],
+  "pedestrianNavigation": {
+    "populationLimit": 1,
+    "randomSeed": 32840,
+    "minimumSpeedCellsPerSecond": 0.35,
+    "maximumSpeedCellsPerSecond": 0.45,
+    "spawnIntervalSeconds": 2.8,
+    "walkableAreas": [
+      "SIDEWALK",
+      "PARKING_CORRIDOR"
+    ],
+    "crossings": [
+      {
+        "id": "west-midblock",
+        "side": "LEFT",
+        "fraction": 0.35
+      },
+      {
+        "id": "east-midblock",
+        "side": "RIGHT",
+        "fraction": 0.65
+      }
+    ],
+    "routes": [
+      {
+        "id": "market-loop",
+        "spawn": {
+          "area": "SIDEWALK",
+          "side": "TOP",
+          "fraction": 0.12
+        },
+        "destination": {
+          "area": "SIDEWALK",
+          "side": "BOTTOM",
+          "fraction": 0.88
+        },
+        "crossings": [
+          "west-midblock",
+          "east-midblock"
+        ]
+      }
+    ]
+  }
+}

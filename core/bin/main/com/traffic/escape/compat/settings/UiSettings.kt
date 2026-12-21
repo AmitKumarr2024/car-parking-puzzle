@@ -6,7 +6,9 @@ import com.badlogic.gdx.Preferences
 data class UiSettings(
     val vibrationEnabled: Boolean = false,
     val uiScale: Float = DEFAULT_UI_SCALE,
-    val tutorialSeen: Boolean = false
+    val tutorialSeen: Boolean = false,
+    val reducedMotionEnabled: Boolean = false,
+    val particleEffectsEnabled: Boolean = true
 ) {
     init {
         require(uiScale in MIN_UI_SCALE..MAX_UI_SCALE) {
@@ -35,7 +37,9 @@ class PreferencesUiSettingsStore(
         return UiSettings(
             vibrationEnabled = preferences.getBoolean(VIBRATION_ENABLED_KEY, false),
             uiScale = scale,
-            tutorialSeen = preferences.getBoolean(TUTORIAL_SEEN_KEY, false)
+            tutorialSeen = preferences.getBoolean(TUTORIAL_SEEN_KEY, false),
+            reducedMotionEnabled = preferences.getBoolean(REDUCED_MOTION_ENABLED_KEY, false),
+            particleEffectsEnabled = preferences.getBoolean(PARTICLE_EFFECTS_ENABLED_KEY, true)
         )
     }
 
@@ -43,6 +47,8 @@ class PreferencesUiSettingsStore(
         preferences.putBoolean(VIBRATION_ENABLED_KEY, settings.vibrationEnabled)
         preferences.putFloat(UI_SCALE_KEY, settings.uiScale)
         preferences.putBoolean(TUTORIAL_SEEN_KEY, settings.tutorialSeen)
+        preferences.putBoolean(REDUCED_MOTION_ENABLED_KEY, settings.reducedMotionEnabled)
+        preferences.putBoolean(PARTICLE_EFFECTS_ENABLED_KEY, settings.particleEffectsEnabled)
         preferences.flush()
     }
 
@@ -51,10 +57,15 @@ class PreferencesUiSettingsStore(
         const val VIBRATION_ENABLED_KEY = "vibration-enabled"
         const val UI_SCALE_KEY = "ui-scale"
         const val TUTORIAL_SEEN_KEY = "tutorial-seen"
+        const val REDUCED_MOTION_ENABLED_KEY = "reduced-motion-enabled"
+        const val PARTICLE_EFFECTS_ENABLED_KEY = "particle-effects-enabled"
     }
 }
 
-class UiSettingsRepository(private val store: UiSettingsStore) {
+class UiSettingsRepository(
+    private val store: UiSettingsStore,
+    private val systemReducedMotionPreference: ReducedMotionPreference = NoReducedMotionPreference
+) {
     var settings: UiSettings = store.load()
         private set
 
@@ -65,6 +76,17 @@ class UiSettingsRepository(private val store: UiSettingsStore) {
     fun setUiScale(scale: Float) {
         update(settings.copy(uiScale = scale.coerceIn(UiSettings.MIN_UI_SCALE, UiSettings.MAX_UI_SCALE)))
     }
+
+    fun setReducedMotionEnabled(enabled: Boolean) {
+        update(settings.copy(reducedMotionEnabled = enabled))
+    }
+
+    fun setParticleEffectsEnabled(enabled: Boolean) {
+        update(settings.copy(particleEffectsEnabled = enabled))
+    }
+
+    fun isReducedMotionEnabled(): Boolean =
+        settings.reducedMotionEnabled || systemReducedMotionPreference.isReducedMotionEnabled()
 
     fun markTutorialSeen() {
         update(settings.copy(tutorialSeen = true))

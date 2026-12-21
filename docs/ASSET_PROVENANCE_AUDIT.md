@@ -17,7 +17,7 @@ The checker found **318 manifest output-file references; all 318 resolve**. It f
 | Pedestrians | 8 sheets and 128 frames | The shared asset manager queues the existing sprite sheets; gameplay uses `PedestrianRenderer` for at most four walkers on clear sidewalk routes. |
 | UI | 27 assets | `UiAssetCatalog` loads the collection; screens and `GameHud` render UI textures. |
 | Effects | 22 assets | `EffectAssetCatalog` is queued; `VisualEffectsRenderer` is instantiated by `GameScreen` and uses effect textures. |
-| Audio | 16 MP3 files | `AudioAssetCatalog` and `GameAudioManager` are wired into the game lifecycle and event flow. No audible-purpose match or current device playback was verified in this audit. |
+| Audio | 16 MP3 files | `AudioAssetCatalog` and `GameAudioManager` route three music tracks and ten SFX through the game lifecycle and gameplay events. No audible-purpose match or current device playback was verified in this audit. |
 
 The menu's environment backdrop is not evidence that the city-decoration layer is active around the gameplay board. Likewise, the existence of pedestrian and road-tile layout/catalog code is not evidence those sprite renderers are running in gameplay.
 
@@ -28,6 +28,7 @@ The menu's environment backdrop is not evidence that the city-decoration layer i
 - The road, city, nature, pedestrian, effects, and UI manifests point to source sheets under `assets/source/`, and those six references resolve. Their manifests document crop geometry and/or alpha handling, but do not establish creator identity, acquisition terms, or redistribution rights.
 - The UI manifest records a SHA-256 for its source sheet. The audio manifest records file hashes. These integrity values do not establish copyright ownership or permission.
 - No asset manifest provides a license or copyright grant for the image or audio collections. This is an evidence gap, not a determination that the assets are unlicensed or infringing.
+- The user confirmed ownership or redistribution permission for the existing `assets/audio/` files. This is user-provided confirmation, not an independently verified license record; the image-asset evidence gaps remain unresolved.
 - `assets/fonts/OFL.txt` supplies the Open Font License for the included Noto Sans font. This license evidence does not extend to other assets.
 - The audio audit reports 16 decodable candidate files and zero audibly confirmed purpose matches. `Main menu music.mp3` and `calm puzzle music loop.mp3` are byte-identical with SHA-256 `220db3cca8487f8c87e79130f98510c42f6dd11df084005b8f3299fb38336043`.
 

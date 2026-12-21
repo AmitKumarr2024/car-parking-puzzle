@@ -14,6 +14,14 @@ The expected `assets/audio/sfx/` and `assets/audio/music/` organization already 
 
 FFprobe verified the MP3 streams and metadata, and FFmpeg decoded every file without errors. Spectrogram and silence-envelope inspection was also performed. These checks help identify duration and broad signal characteristics, but cannot confirm the exact perceived sound or quality. Therefore, matches below remain candidates and no category is marked complete pending manual listening.
 
+## Phase 17 Runtime Integration
+
+- `GameAudioManager` routes the existing main-menu, gameplay, and victory tracks. It enables looping, avoids restarting a track when the same track is requested, transitions between tracks, and responds to application pause/resume. Source tests verify loop configuration and same-track continuity; actual full-track playback and loop seams were not auditioned.
+- Ten existing files are mapped to UI/gameplay SFX. One-shot effects replace active one-shots to prevent overlap; a coin-reward cue interrupted by level-complete/victory feedback is played afterward. Multiple exiting vehicles share a single driving loop.
+- The Android APK packages the three mapped music files and ten mapped SFX. The other three files in the original 16-file inventory are not runtime-mapped.
+- The user confirmed that they own or have redistribution permission for the existing `assets/audio/` files. This is user-provided confirmation; no formal license or creator records were added, and rights were not independently verified.
+- The Galaxy M12 was connected during verification, but the new APK was not installed/launched to avoid touching real player data. Audible output, event-to-sound matching, device lifecycle, and loop seams remain unverified.
+
 ## Required Sounds
 
 | Required sound | Matched filename | Status |
@@ -67,7 +75,7 @@ Sample rates range from 24 kHz to 48 kHz; bitrates range from 160 to 256 kbps. E
 
 ## Outstanding Checks
 
-- Manually listen to all 16 files before treating the candidate purpose mappings as complete.
+- Manually listen to the 13 runtime-mapped files before treating the candidate purpose mappings as complete.
 - Review the long `Car engine start.mp3` and `car acceleration.mp3` files for trimming or sustained-loop use.
 - Confirm whether the byte-identical main-menu/calm-puzzle tracks are intentionally duplicated.
 - Confirm whether `Pause.mp3` should also be used for resume or whether a separate resume cue is needed.
