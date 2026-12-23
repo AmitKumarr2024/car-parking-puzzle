@@ -180,15 +180,18 @@ class LiveEventsTest {
         val clock = MutableClock(1_000L)
         val first = repository(clock, eventStore, walletStore)
 
+        assertEquals(0, first.bestStars(EVENT_ID, LEVEL_B))
         val bRun = assertNotNull(first.beginLevel(EVENT_ID, LEVEL_B))
         assertEquals(
             LiveEventCompletionStatus.RECORDED,
             first.recordCompletion(bRun, "completion-b", moves = 4, stars = 2)
         )
+        assertEquals(2, first.bestStars(EVENT_ID, LEVEL_B))
         assertEquals(
             LiveEventCompletionStatus.DUPLICATE,
             first.recordCompletion(bRun, "completion-b", moves = 1, stars = 3)
         )
+        assertEquals(2, first.bestStars(EVENT_ID, LEVEL_B))
         complete(first, LEVEL_A, "completion-a", moves = 4, stars = 2)
         var view = first.events().single()
         assertEquals(2, view.completedLevelCount)
@@ -198,6 +201,7 @@ class LiveEventsTest {
         assertEquals(false, view.canClaimReward)
 
         complete(first, LEVEL_A, "completion-a-retry", moves = 2, stars = 3)
+        assertEquals(3, first.bestStars(EVENT_ID, LEVEL_A))
         complete(first, LEVEL_B, "completion-b-retry", moves = 3, stars = 2)
         view = first.events().single()
         assertEquals(LiveEventStatus.COMPLETED, view.status)
@@ -207,6 +211,8 @@ class LiveEventsTest {
 
         val restored = repository(clock, eventStore, walletStore)
         assertEquals(LiveEventStatus.COMPLETED, restored.events().single().status)
+        assertEquals(3, restored.bestStars(EVENT_ID, LEVEL_A))
+        assertEquals(2, restored.bestStars(EVENT_ID, LEVEL_B))
         assertEquals(LiveEventClaimStatus.CLAIMED, restored.claimReward(EVENT_ID))
         assertEquals(LiveEventClaimStatus.ALREADY_CLAIMED, restored.claimReward(EVENT_ID))
         assertEquals(50, CoinWalletRepository(walletStore).balance)

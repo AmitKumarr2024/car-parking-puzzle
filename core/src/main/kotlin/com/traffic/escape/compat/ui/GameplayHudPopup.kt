@@ -25,7 +25,7 @@ internal enum class GameplayHudFeature(
         GameControl.SlowMotion,
         "ui/hud/gameplay-footer-slow-motion.png",
         "Slow Motion",
-        "Slows effects for 8 seconds; cars move normally."
+        "Slows visual effects temporarily; gameplay remains unchanged."
     ),
     HINT(
         GameControl.Hint,
@@ -46,24 +46,41 @@ internal data class GameplayHudPopupContent(
     val availableLabel: String,
     val useEnabled: Boolean,
     val iconBadgeCount: Int? = null,
-    val message: String? = null
+    val message: String? = null,
+    val description: String? = null,
+    val slowMotionDurationSeconds: Int? = null
 )
 
+internal interface GameplayFeaturePopupBounds {
+    val panel: UiBounds
+    val closeButton: UiBounds
+    val useButton: UiBounds
+}
+
 internal data class GameplayHudPopupLayout(
-    val panel: UiBounds,
+    override val panel: UiBounds,
     val icon: UiBounds,
-    val featureIcon: UiBounds,
+    val chargeBadge: UiBounds,
+    val divider: UiBounds,
     val title: UiBounds,
     val description: UiBounds,
-    val costRow: UiBounds,
-    val availableRow: UiBounds,
+    val infoBar: UiBounds,
+    val coinIcon: UiBounds,
+    val costText: UiBounds,
+    val infoDivider: UiBounds,
+    val availabilityIcon: UiBounds,
+    val availableText: UiBounds,
     val message: UiBounds,
-    val closeButton: UiBounds,
-    val useButton: UiBounds
-) {
+    override val closeButton: UiBounds,
+    override val useButton: UiBounds
+) : GameplayFeaturePopupBounds {
     companion object {
-        private const val POPUP_MAX_HEIGHT = 178f
-        private const val USE_BUTTON_ASPECT_RATIO = 348f / 112f
+        private const val PANEL_ASPECT_RATIO = 940f / 500f
+        private const val INFO_BAR_ASPECT_RATIO = 963f / 119f
+        private const val DIVIDER_ASPECT_RATIO = 30f / 143f
+        private const val USE_BUTTON_ASPECT_RATIO = 655f / 166f
+        private const val TITLE_ASPECT_RATIO = 441f / 86f
+        private const val LIGHTNING_ASPECT_RATIO = 87f / 119f
 
         fun create(
             screenWidth: Float,
@@ -71,92 +88,148 @@ internal data class GameplayHudPopupLayout(
             boardTop: Float,
             topHudBottom: Float
         ): GameplayHudPopupLayout {
-            require(screenWidth > 0f && screenHeight > 0f)
-            require(boardTop >= 0f && topHudBottom <= screenHeight && topHudBottom > boardTop)
-            val margin = max(8f, screenWidth * 0.03f)
-            val panelWidth = min(screenWidth - margin * 2f, min(440f, screenWidth * 0.96f))
-            val verticalGap = max(6f, screenHeight * 0.008f)
-            val boardClearance = max(verticalGap, screenHeight * 0.06f)
-            val availableHeight = (topHudBottom - boardTop - boardClearance - verticalGap).coerceAtLeast(1f)
-            val panelHeight = min(
-                min(POPUP_MAX_HEIGHT, screenHeight * 0.205f),
-                availableHeight
-            )
-            val panel = UiBounds(
-                (screenWidth - panelWidth) / 2f,
-                topHudBottom - verticalGap - panelHeight,
-                panelWidth,
-                panelHeight
-            )
-            val iconSize = min(86f, min(panelHeight * 0.42f, panelWidth * 0.22f))
-            val textLeft = panel.left + panel.width * 0.30f
-            val textRight = panel.right - panel.width * 0.055f
-            val closeSize = min(42f, panelHeight * 0.22f)
-            val rowGap = panel.width * 0.025f
-            val rowWidth = ((panel.width * 0.9f - rowGap) / 2f).coerceAtLeast(1f)
-            val rowHeight = min(34f, panelHeight * 0.18f)
-            val useHeight = min(48f, panelHeight * 0.25f)
-            val useWidth = min(min(190f, panel.width * 0.6f), useHeight * USE_BUTTON_ASPECT_RATIO)
-            val iconBounds = UiBounds(
-                panel.left + panel.width * 0.055f,
-                panel.bottom + panelHeight * 0.5f,
-                iconSize,
-                iconSize
-            )
-            val iconInset = iconSize * 0.1f
+                require(screenWidth > 0f && screenHeight > 0f)
+                require(boardTop >= 0f && topHudBottom <= screenHeight && topHudBottom > boardTop)
 
-            return GameplayHudPopupLayout(
-                panel = panel,
-                icon = iconBounds,
-                featureIcon = UiBounds(
-                    iconBounds.left + iconInset,
-                    iconBounds.bottom + iconInset,
-                    iconBounds.width - iconInset * 2f,
-                    iconBounds.height - iconInset * 2f
-                ),
-                title = UiBounds(
-                    textLeft,
-                    panel.bottom + panelHeight * 0.81f,
-                    (textRight - textLeft - closeSize - panel.width * 0.025f).coerceAtLeast(1f),
-                    panelHeight * 0.14f
-                ),
-                description = UiBounds(
-                    textLeft,
-                    panel.bottom + panelHeight * 0.6f,
-                    (textRight - textLeft).coerceAtLeast(1f),
-                    panelHeight * 0.18f
-                ),
-                costRow = UiBounds(
+                val margin = max(8f, screenWidth * 0.03f)
+                val verticalGap = max(6f, screenHeight * 0.008f)
+                val boardClearance = max(verticalGap, screenHeight * 0.06f)
+                val availableHeight =
+                    (topHudBottom - boardTop - boardClearance - verticalGap).coerceAtLeast(1f)
+                val maxPanelWidth = min(screenWidth - margin * 2f, min(440f, screenWidth * 0.96f))
+                val panelWidth = min(maxPanelWidth, availableHeight * PANEL_ASPECT_RATIO)
+                    .coerceAtLeast(1f)
+                val panelHeight = panelWidth / PANEL_ASPECT_RATIO
+                val panel = UiBounds(
+                    (screenWidth - panelWidth) / 2f,
+                    topHudBottom - verticalGap - panelHeight,
+                    panelWidth,
+                    panelHeight
+                )
+
+                val iconSize = min(panel.width * 0.19f, panel.height * 0.36f)
+                val icon = UiBounds(
+                    panel.left + panel.width * 0.065f,
+                    panel.bottom + panel.height * 0.55f,
+                    iconSize,
+                    iconSize
+                )
+                val badgeSize = iconSize * 0.46f
+                val chargeBadge = UiBounds(
+                    icon.right - badgeSize,
+                    icon.top - badgeSize,
+                    badgeSize,
+                    badgeSize
+                )
+
+                val dividerHeight = panel.height * 0.32f
+                val dividerWidth = dividerHeight * DIVIDER_ASPECT_RATIO
+                val divider = UiBounds(
+                    panel.left + panel.width * 0.275f,
+                    panel.bottom + panel.height * 0.59f,
+                    dividerWidth,
+                    dividerHeight
+                )
+                val titleWidth = panel.width * 0.43f
+                val titleHeight = titleWidth / TITLE_ASPECT_RATIO
+                val title = UiBounds(
+                    panel.left + panel.width * 0.33f,
+                    panel.bottom + panel.height * 0.77f,
+                    titleWidth,
+                    titleHeight
+                )
+                val description = UiBounds(
+                    panel.left + panel.width * 0.33f,
+                    panel.bottom + panel.height * 0.59f,
+                    panel.width * 0.59f,
+                    panel.height * 0.16f
+                )
+
+                val infoWidth = panel.width * 0.90f
+                val infoHeight = infoWidth / INFO_BAR_ASPECT_RATIO
+                val infoBar = UiBounds(
                     panel.left + panel.width * 0.05f,
-                    panel.bottom + panelHeight * 0.385f,
-                    rowWidth,
-                    rowHeight
-                ),
-                availableRow = UiBounds(
-                    panel.left + panel.width * 0.05f + rowWidth + rowGap,
-                    panel.bottom + panelHeight * 0.385f,
-                    rowWidth,
-                    rowHeight
-                ),
-                message = UiBounds(
-                    panel.left + panel.width * 0.06f,
-                    panel.bottom + panelHeight * 0.285f,
-                    panel.width * 0.88f,
-                    panelHeight * 0.08f
-                ),
-                closeButton = UiBounds(
-                    panel.right - closeSize - panel.width * 0.035f,
-                    panel.top - closeSize - panelHeight * 0.035f,
+                    panel.bottom + panel.height * 0.35f,
+                    infoWidth,
+                    infoHeight
+                )
+                val coinSize = infoBar.height * 0.70f
+                val coinIcon = UiBounds(
+                    infoBar.left + infoBar.width * 0.085f,
+                    infoBar.bottom + (infoBar.height - coinSize) / 2f,
+                    coinSize,
+                    coinSize
+                )
+                val infoDividerHeight = infoBar.height * 0.68f
+                val infoDividerWidth = infoDividerHeight * DIVIDER_ASPECT_RATIO
+                val infoDivider = UiBounds(
+                    infoBar.left + (infoBar.width - infoDividerWidth) / 2f,
+                    infoBar.bottom + (infoBar.height - infoDividerHeight) / 2f,
+                    infoDividerWidth,
+                    infoDividerHeight
+                )
+                val costTextLeft = coinIcon.right + infoBar.width * 0.018f
+                val costText = UiBounds(
+                    costTextLeft,
+                    infoBar.bottom,
+                    infoDivider.left - infoBar.width * 0.025f - costTextLeft,
+                    infoBar.height
+                )
+                val lightningHeight = infoBar.height * 0.72f
+                val lightningWidth = lightningHeight * LIGHTNING_ASPECT_RATIO
+                val availabilityIcon = UiBounds(
+                    infoDivider.right + infoBar.width * 0.035f,
+                    infoBar.bottom + (infoBar.height - lightningHeight) / 2f,
+                    lightningWidth,
+                    lightningHeight
+                )
+                val availableTextLeft = availabilityIcon.right + infoBar.width * 0.018f
+                val availableText = UiBounds(
+                    availableTextLeft,
+                    infoBar.bottom,
+                    infoBar.right - infoBar.width * 0.08f - availableTextLeft,
+                    infoBar.height
+                )
+
+                val closeSize = min(panel.width * 0.095f, panel.height * 0.19f)
+                val closeButton = UiBounds(
+                    panel.right - closeSize - panel.width * 0.04f,
+                    panel.top - closeSize - panel.height * 0.045f,
                     closeSize,
                     closeSize
-                ),
-                useButton = UiBounds(
+                )
+                val useWidth = panel.width * 0.36f
+                val useHeight = useWidth / USE_BUTTON_ASPECT_RATIO
+                val useButton = UiBounds(
                     (screenWidth - useWidth) / 2f,
-                    panel.bottom + panelHeight * 0.02f,
+                    panel.bottom + panel.height * 0.07f,
                     useWidth,
                     useHeight
                 )
-            )
+                val message = UiBounds(
+                    panel.left + panel.width * 0.09f,
+                    panel.bottom + panel.height * 0.285f,
+                    panel.width * 0.82f,
+                    panel.height * 0.045f
+                )
+
+                return GameplayHudPopupLayout(
+                    panel = panel,
+                    icon = icon,
+                    chargeBadge = chargeBadge,
+                    divider = divider,
+                    title = title,
+                    description = description,
+                    infoBar = infoBar,
+                    coinIcon = coinIcon,
+                    costText = costText,
+                    infoDivider = infoDivider,
+                    availabilityIcon = availabilityIcon,
+                    availableText = availableText,
+                    message = message,
+                    closeButton = closeButton,
+                    useButton = useButton
+                )
         }
     }
 }

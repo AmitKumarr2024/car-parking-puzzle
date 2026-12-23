@@ -5,7 +5,6 @@ import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameHudLayout
 import com.traffic.escape.compat.ui.GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
 import com.traffic.escape.compat.ui.GameLayout
-import com.traffic.escape.compat.ui.GameplayHudFeature
 import com.traffic.escape.compat.ui.GameplayHudPopupLayout
 import com.traffic.escape.compat.ui.UiBounds
 import kotlin.math.abs
@@ -15,7 +14,7 @@ import kotlin.test.assertTrue
 
 class GameplayHudPopupTest {
     @Test
-    fun `feature popups fit above the fixed board and below the top HUD`() {
+    fun `feature popups share the reference card and fit responsively`() {
         listOf(
             320f to 720f,
             360f to 640f,
@@ -33,41 +32,56 @@ class GameplayHudPopupTest {
             )
             val topHudBottom = GameHudLayout.create(screen, controls).levelPanel.bottom
 
-            GameplayHudFeature.entries.forEach {
-                val popup = GameplayHudPopupLayout.create(
-                    width,
-                    height,
-                    board.top,
-                    topHudBottom
-                )
-
-                assertTrue(popup.panel.left >= 0f && popup.panel.right <= width)
-                assertTrue(popup.panel.bottom >= board.top + maxOf(6f, height * 0.06f) - 0.01f)
-                assertTrue(popup.panel.top <= topHudBottom)
-                assertTrue(popup.panel.top <= height)
-                assertTrue(popup.panel.bottom > controls.undo.top)
-                assertTrue(popup.panel.bottom > controls.coinBalance.top)
-                assertTrue(popup.useButton.bottom >= board.top)
-                assertTrue(popup.useButton.top <= popup.panel.top)
-                assertTrue(popup.useButton.left >= popup.panel.left)
-                assertTrue(popup.useButton.right <= popup.panel.right)
-                assertTrue(popup.closeButton.left >= popup.panel.left)
-                assertTrue(popup.closeButton.right <= popup.panel.right)
-                assertTrue(popup.closeButton.bottom >= popup.panel.bottom)
-                assertTrue(popup.closeButton.top <= popup.panel.top)
-                assertTrue(popup.featureIcon.left > popup.icon.left)
-                assertTrue(popup.featureIcon.right < popup.icon.right)
-                assertTrue(popup.featureIcon.bottom > popup.icon.bottom)
-                assertTrue(popup.featureIcon.top < popup.icon.top)
-                assertTrue(popup.title.left >= popup.icon.right)
-                assertTrue(abs(popup.title.left - popup.description.left) < 0.001f)
-                assertTrue(popup.title.right <= popup.closeButton.left)
-                assertTrue(popup.description.bottom >= popup.costRow.top)
-                assertTrue(popup.costRow.bottom >= popup.message.top)
-                assertTrue(popup.message.bottom >= popup.useButton.top)
-                assertTrue(popup.availableRow.right <= popup.panel.right)
-                assertTrue(abs(popup.useButton.width / popup.useButton.height - 348f / 112f) < 0.001f)
+            val popup = GameplayHudPopupLayout.create(width, height, board.top, topHudBottom)
+            fun assertInside(inner: UiBounds, outer: UiBounds) {
+                assertTrue(inner.left >= outer.left - 0.01f && inner.right <= outer.right + 0.01f)
+                assertTrue(inner.bottom >= outer.bottom - 0.01f && inner.top <= outer.top + 0.01f)
             }
+
+            assertTrue(popup.panel.left >= 0f && popup.panel.right <= width)
+            assertTrue(popup.panel.bottom >= board.top + maxOf(6f, height * 0.06f) - 0.01f)
+            assertTrue(popup.panel.top <= topHudBottom)
+            assertTrue(popup.panel.bottom > controls.undo.top)
+            assertTrue(popup.panel.bottom > controls.coinBalance.top)
+            assertInside(popup.icon, popup.panel)
+            assertInside(popup.chargeBadge, popup.panel)
+            assertEquals(popup.chargeBadge.width, popup.chargeBadge.height, 0.001f)
+            assertEquals(popup.icon.width * 0.46f, popup.chargeBadge.width, 0.001f)
+            assertEquals(popup.icon.right, popup.chargeBadge.right, 0.001f)
+            assertEquals(popup.icon.top, popup.chargeBadge.top, 0.001f)
+            assertTrue(popup.panel.top - popup.chargeBadge.top >= popup.panel.height * 0.055f)
+            assertInside(popup.divider, popup.panel)
+            assertInside(popup.title, popup.panel)
+            assertInside(popup.description, popup.panel)
+            assertInside(popup.infoBar, popup.panel)
+            assertTrue(popup.infoBar.left - popup.panel.left >= popup.panel.width * 0.049f)
+            assertTrue(popup.panel.right - popup.infoBar.right >= popup.panel.width * 0.049f)
+            assertInside(popup.coinIcon, popup.infoBar)
+            assertTrue(popup.coinIcon.left - popup.infoBar.left >= popup.infoBar.width * 0.084f)
+            assertInside(popup.infoDivider, popup.infoBar)
+            assertInside(popup.availabilityIcon, popup.infoBar)
+            assertInside(popup.costText, popup.infoBar)
+            assertInside(popup.availableText, popup.infoBar)
+            assertInside(popup.message, popup.panel)
+            assertInside(popup.useButton, popup.panel)
+            assertInside(popup.closeButton, popup.panel)
+            assertEquals(popup.closeButton.width, popup.closeButton.height, 0.001f)
+            assertTrue(popup.closeButton.left > popup.panel.left + popup.panel.width * 0.8f)
+            assertTrue(popup.panel.right - popup.closeButton.right >= popup.panel.width * 0.039f)
+            assertTrue(popup.panel.top - popup.closeButton.top >= popup.panel.height * 0.044f)
+            assertTrue(popup.icon.right <= popup.divider.left)
+            assertTrue(popup.title.left >= popup.divider.right)
+            assertEquals(popup.title.left, popup.description.left, 0.001f)
+            assertTrue(popup.title.right < popup.closeButton.left)
+            assertTrue(popup.description.bottom > popup.infoBar.top)
+            assertTrue(popup.costText.right < popup.infoDivider.left)
+            assertTrue(popup.availableText.left > popup.infoDivider.right)
+            assertTrue(popup.infoBar.right - popup.availableText.right >= popup.infoBar.width * 0.079f)
+            assertTrue(popup.message.bottom > popup.useButton.top)
+            assertTrue(popup.useButton.bottom - popup.panel.bottom >= popup.panel.height * 0.07f - 0.01f)
+            assertTrue(abs(popup.panel.width / popup.panel.height - 940f / 500f) < 0.001f)
+            assertTrue(abs(popup.useButton.width / popup.panel.width - 0.36f) < 0.001f)
+            assertTrue(abs(popup.useButton.width / popup.useButton.height - 655f / 166f) < 0.001f)
         }
     }
 

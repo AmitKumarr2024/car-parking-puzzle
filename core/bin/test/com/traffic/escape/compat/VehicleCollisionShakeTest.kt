@@ -81,6 +81,20 @@ class VehicleCollisionShakeTest {
     }
 
     @Test
+    fun `impact bounce moves both cars away from each other throughout the animation`() {
+        val shake = VehicleCollisionShake()
+        val cellSize = 100f
+
+        shake.startImpact("moving", "blocker", normalX = 1f, normalY = 0f)
+        repeat(40) {
+            shake.advance(0.28f / 40f)
+
+            assertTrue(shake.horizontalOffsetFor("moving", cellSize) <= 0f)
+            assertTrue(shake.horizontalOffsetFor("blocker", cellSize) >= 0f)
+        }
+    }
+
+    @Test
     fun `reset clears the active shake for restart or screen transition`() {
         val shake = VehicleCollisionShake()
         shake.start("target")

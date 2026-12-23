@@ -5,6 +5,8 @@ import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
 import kotlin.math.abs
 
+internal const val SIDE_EXIT_OPENING_WIDTH_CELL_RATIO = 1f
+
 data class ParkingCurbSegment(
     val id: String,
     val side: ExitSide,
@@ -68,9 +70,11 @@ object ParkingBoardGeometry {
                 .filter { it.side == side }
                 .map { exit ->
                     when (side) {
-                        ExitSide.LEFT, ExitSide.RIGHT ->
-                            layout.boardTop - (exit.position + 1) * layout.cellSize to
-                                layout.boardTop - exit.position * layout.cellSize
+                        ExitSide.LEFT, ExitSide.RIGHT -> {
+                            val center = layout.boardTop - (exit.position + 0.5f) * layout.cellSize
+                            val halfWidth = layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO / 2f
+                            center - halfWidth to center + halfWidth
+                        }
                         ExitSide.TOP, ExitSide.BOTTOM ->
                             layout.boardLeft + exit.position * layout.cellSize to
                                 layout.boardLeft + (exit.position + 1) * layout.cellSize
@@ -132,24 +136,26 @@ object ParkingBoardGeometry {
     fun accessAprons(level: LevelDefinition, layout: GameLayout): List<BoardAccessApron> {
         val roadMetrics = RoadEnvironmentLayout.roadMetrics(layout)
         val halfRoadSurfaceWidth = roadMetrics.roadWidth / 2f + roadMetrics.curbWidth
+        val halfSideExitOpeningWidth = layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO / 2f
         val apronDepth = accessApronDepth(layout)
         return level.parkingAccesses.distinct().map { exit ->
             val bounds = when (exit.side) {
                 ExitSide.LEFT, ExitSide.RIGHT -> {
                     val centerY = layout.boardTop - (exit.position + 0.5f) * layout.cellSize
+                    val halfWidth = halfSideExitOpeningWidth
                     if (exit.side == ExitSide.LEFT) {
                         DecorationBounds(
                             layout.boardLeft,
-                            centerY - halfRoadSurfaceWidth,
+                            centerY - halfWidth,
                             layout.boardLeft + apronDepth,
-                            centerY + halfRoadSurfaceWidth
+                            centerY + halfWidth
                         )
                     } else {
                         DecorationBounds(
                             layout.boardRight - apronDepth,
-                            centerY - halfRoadSurfaceWidth,
+                            centerY - halfWidth,
                             layout.boardRight,
-                            centerY + halfRoadSurfaceWidth
+                            centerY + halfWidth
                         )
                     }
                 }

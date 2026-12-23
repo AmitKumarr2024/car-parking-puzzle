@@ -9,6 +9,23 @@ import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.Vehicle
 
+internal const val HINT_ARROW_ANIMATION_PERIOD = 2.4f
+
+internal fun hintArrowAnimationProgress(animationTimeSeconds: Float): Float =
+    (animationTimeSeconds % HINT_ARROW_ANIMATION_PERIOD) / HINT_ARROW_ANIMATION_PERIOD
+
+internal fun hintMotionLineStartDistance(
+    lineIndex: Int,
+    progress: Float,
+    pathLength: Float,
+    lineSpacing: Float,
+    lineLength: Float
+): Float {
+    val loopLength = pathLength + lineSpacing - lineLength
+    val loopDistance = (progress * loopLength + lineIndex * lineSpacing) % loopLength
+    return if (loopDistance >= pathLength) loopDistance - loopLength else loopDistance
+}
+
 class BoardRenderer(
     private val shapes: ShapeRenderer,
     private val batch: SpriteBatch,
@@ -38,7 +55,11 @@ class BoardRenderer(
         collisionShake: VehicleCollisionShake? = null,
         elasticObstacleResponse: ElasticObstacleResponse? = null,
         hint: VehicleHint? = null,
-        selectedVehicleId: String? = null
+        selectedVehicleId: String? = null,
+        contactAdjustedVehicleId: String? = selectedVehicleId,
+        pinnedContactOffsets: Map<String, RenderPosition> = emptyMap(),
+        hintAnimationTimeSeconds: Float = 0f,
+        preferredContactVehicleId: String? = null
     ) {
         val left = layout.boardLeft
         val bottom = layout.boardBottom
@@ -96,12 +117,22 @@ class BoardRenderer(
                     .let { it.orientation == Orientation.VERTICAL && it.column == exit.position }
             }
         }?.side
+        val visibleVehicles = level.vehicles.filter { it.id !in hiddenVehicleIds }
+        val displayPositions = VehicleSpriteLayout.contactAdjustedPositions(
+            visibleVehicles,
+            level.targetVehicleId,
+            cell,
+            positions,
+            contactAdjustedVehicleId,
+            pinnedContactOffsets,
+            preferredContactVehicleId
+        )
         prepareVehicleOrder(level, layout, positions, hiddenVehicleIds)
         batch.projectionMatrix = projection
         batch.begin()
         for (index in 0 until orderedVehicleCount) {
             val vehicle = level.vehicles[orderedVehicleIndices[index]]
-            val position = positions.getValue(vehicle.id)
+            val position = displayPositions.getValue(vehicle.id)
             vehicleRenderer.drawSprite(
                 vehicle,
                 level.targetVehicleId,
@@ -115,12 +146,19 @@ class BoardRenderer(
         }
         batch.end()
         selectedVehicleId?.let {
-            drawSelectionHighlight(level, layout, positions, it, level.targetVehicleId)
+            drawSelectionHighlight(level, layout, displayPositions, it, level.targetVehicleId)
         }
         hint?.takeIf { it.vehicleId !in hiddenVehicleIds }?.let { vehicleHint ->
             val vehicle = level.vehicles.firstOrNull { it.id == vehicleHint.vehicleId } ?: return@let
-            val position = positions[vehicle.id] ?: return@let
-            drawHintArrow(vehicle, position, layout, vehicleHint.direction)
+            val position = displayPositions[vehicle.id] ?: return@let
+            drawHintArrow(
+                vehicle,
+                level.targetVehicleId,
+                position,
+                layout,
+                vehicleHint.direction,
+                hintAnimationTimeSeconds
+            )
         }
     }
 
@@ -250,9 +288,11 @@ class BoardRenderer(
 
     private fun drawHintArrow(
         vehicle: Vehicle,
+        targetVehicleId: String,
         position: RenderPosition,
         layout: GameLayout,
-        direction: ExitSide
+        direction: ExitSide,
+        animationTimeSeconds: Float
     ) {
         val cell = layout.cellSize
         val horizontal = vehicle.orientation == Orientation.HORIZONTAL
@@ -260,24 +300,13 @@ class BoardRenderer(
         val top = layout.boardBottom + layout.boardHeight - position.row * cell
         val width = (if (horizontal) vehicle.length else 1) * cell
         val height = (if (horizontal) 1 else vehicle.length) * cell
-        val bottom = top - height
-        val frameWidth = if (horizontal) {
-            minOf(width * HINT_FRAME_LONG_AXIS_RATIO, cell * HINT_FRAME_MAX_LENGTH_CELLS)
-        } else {
-            cell * HINT_FRAME_SHORT_AXIS_RATIO
-        }
-        val frameHeight = if (horizontal) {
-            cell * HINT_FRAME_SHORT_AXIS_RATIO
-        } else {
-            minOf(height * HINT_FRAME_LONG_AXIS_RATIO, cell * HINT_FRAME_MAX_LENGTH_CELLS)
-        }
-        drawHintFrame(
-            left + (width - frameWidth) / 2f,
-            bottom + (height - frameHeight) / 2f,
-            frameWidth,
-            frameHeight,
-            cell
-        )
+        val centerX = left + width / 2f
+        val centerY = top - height / 2f
+        val visibleFit = VehicleSpriteLayout.visibleFitForVehicle(vehicle, targetVehicleId, cell)
+        val visibleLeft = centerX - visibleFit.width / 2f
+        val visibleRight = centerX + visibleFit.width / 2f
+        val visibleBottom = centerY - visibleFit.height / 2f
+        val visibleTop = centerY + visibleFit.height / 2f
         val (dx, dy) = when (direction) {
             ExitSide.LEFT -> -1f to 0f
             ExitSide.RIGHT -> 1f to 0f
@@ -285,19 +314,20 @@ class BoardRenderer(
             ExitSide.BOTTOM -> 0f to -1f
         }
         val edgeX = when {
-            dx < 0f -> left
-            dx > 0f -> left + width
-            else -> left + width / 2f
+            dx < 0f -> visibleLeft
+            dx > 0f -> visibleRight
+            else -> centerX
         }
         val edgeY = when {
-            dy < 0f -> top - height
-            dy > 0f -> top
-            else -> top - height / 2f
+            dy < 0f -> visibleBottom
+            dy > 0f -> visibleTop
+            else -> centerY
         }
-        val startX = edgeX + dx * cell * HINT_ARROW_START_OFFSET
-        val startY = edgeY + dy * cell * HINT_ARROW_START_OFFSET
-        val tipX = edgeX + dx * cell * HINT_ARROW_LENGTH
-        val tipY = edgeY + dy * cell * HINT_ARROW_LENGTH
+        val arrowOffset = cell * HINT_ARROW_START_OFFSET
+        val startX = edgeX + dx * arrowOffset
+        val startY = edgeY + dy * arrowOffset
+        val tipX = startX + dx * cell * HINT_ARROW_LENGTH
+        val tipY = startY + dy * cell * HINT_ARROW_LENGTH
 
         shapes.projectionMatrix = projection
         shapes.begin(ShapeRenderer.ShapeType.Filled)
@@ -325,50 +355,62 @@ class BoardRenderer(
             cell * HINT_ARROW_HEAD_LENGTH,
             HINT_ARROW
         )
-        shapes.end()
-    }
-
-    private fun drawHintFrame(
-        left: Float,
-        bottom: Float,
-        width: Float,
-        height: Float,
-        cellSize: Float
-    ) {
-        shapes.projectionMatrix = projection
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        drawRectangleFrame(
-            left - cellSize * HINT_FRAME_OUTER_INSET,
-            bottom - cellSize * HINT_FRAME_OUTER_INSET,
-            width + cellSize * HINT_FRAME_OUTER_INSET * 2f,
-            height + cellSize * HINT_FRAME_OUTER_INSET * 2f,
-            cellSize * HINT_FRAME_OUTER_THICKNESS,
-            HINT_ARROW_OUTLINE
-        )
-        drawRectangleFrame(
-            left - cellSize * HINT_FRAME_INNER_INSET,
-            bottom - cellSize * HINT_FRAME_INNER_INSET,
-            width + cellSize * HINT_FRAME_INNER_INSET * 2f,
-            height + cellSize * HINT_FRAME_INNER_INSET * 2f,
-            cellSize * HINT_FRAME_INNER_THICKNESS,
-            HINT_ARROW
+        drawHintMotionLines(
+            edgeX,
+            edgeY,
+            dx,
+            dy,
+            cell,
+            arrowOffset,
+            animationTimeSeconds
         )
         shapes.end()
     }
 
-    private fun drawRectangleFrame(
-        left: Float,
-        bottom: Float,
-        width: Float,
-        height: Float,
-        thickness: Float,
-        color: Color
+    private fun drawHintMotionLines(
+        edgeX: Float,
+        edgeY: Float,
+        dx: Float,
+        dy: Float,
+        cellSize: Float,
+        arrowPathLength: Float,
+        animationTimeSeconds: Float
     ) {
-        shapes.color = color
-        shapes.rect(left, bottom, width, thickness)
-        shapes.rect(left, bottom + height - thickness, width, thickness)
-        shapes.rect(left, bottom + thickness, thickness, height - thickness * 2f)
-        shapes.rect(left + width - thickness, bottom + thickness, thickness, height - thickness * 2f)
+        val lineLength = cellSize * HINT_MOTION_LINE_LENGTH
+        val lineThickness = cellSize * HINT_MOTION_LINE_THICKNESS
+        val lineSpacing = lineLength + cellSize * HINT_MOTION_LINE_GAP
+        val animationProgress = hintArrowAnimationProgress(animationTimeSeconds)
+        shapes.color = HINT_MOTION_LINE
+        for (lineIndex in 0 until HINT_MOTION_LINE_COUNT) {
+            val lineStartDistance = hintMotionLineStartDistance(
+                lineIndex,
+                animationProgress,
+                arrowPathLength,
+                lineSpacing,
+                lineLength
+            )
+            val visibleStartDistance = maxOf(0f, lineStartDistance)
+            val visibleEndDistance = minOf(arrowPathLength, lineStartDistance + lineLength)
+            val visibleLength = visibleEndDistance - visibleStartDistance
+            if (visibleLength <= 0f) continue
+            val startX = edgeX + dx * visibleStartDistance
+            val startY = edgeY + dy * visibleStartDistance
+            if (dx != 0f) {
+                shapes.rect(
+                    minOf(startX, startX + dx * visibleLength),
+                    startY - lineThickness / 2f,
+                    visibleLength,
+                    lineThickness
+                )
+            } else {
+                shapes.rect(
+                    startX - lineThickness / 2f,
+                    minOf(startY, startY + dy * visibleLength),
+                    lineThickness,
+                    visibleLength
+                )
+            }
+        }
     }
 
     private fun drawHintArrowPass(
@@ -560,21 +602,20 @@ class BoardRenderer(
         const val GRAIN_THICKNESS_RATIO = 0.02f
         const val GRAIN_DARK_FREQUENCY = 5
         const val BOARD_GRID_LINE_RATIO = 0.012f
-        const val HINT_ARROW_START_OFFSET = 0.15f
-        const val HINT_ARROW_LENGTH = 0.88f
-        const val HINT_ARROW_HEAD_LENGTH = 0.24f
-        const val HINT_ARROW_SHAFT_WIDTH = 0.15f
-        const val HINT_ARROW_HEAD_WIDTH = 0.4f
-        const val HINT_ARROW_OUTLINE_SHAFT_WIDTH = 0.25f
-        const val HINT_ARROW_OUTLINE_HEAD_LENGTH = 0.31f
-        const val HINT_ARROW_OUTLINE_HEAD_WIDTH = 0.56f
-        const val HINT_FRAME_LONG_AXIS_RATIO = 0.35f
-        const val HINT_FRAME_SHORT_AXIS_RATIO = 0.28f
-        const val HINT_FRAME_MAX_LENGTH_CELLS = 1.1f
-        const val HINT_FRAME_OUTER_INSET = 0.15f
-        const val HINT_FRAME_OUTER_THICKNESS = 0.1f
-        const val HINT_FRAME_INNER_INSET = 0.05f
-        const val HINT_FRAME_INNER_THICKNESS = 0.05f
+        const val HINT_ARROW_LENGTH = 0.48f
+        const val HINT_ARROW_HEAD_LENGTH = 0.18f
+        const val HINT_ARROW_SHAFT_WIDTH = 0.13f
+        const val HINT_ARROW_HEAD_WIDTH = 0.34f
+        const val HINT_ARROW_OUTLINE_SHAFT_WIDTH = 0.22f
+        const val HINT_ARROW_OUTLINE_HEAD_LENGTH = 0.23f
+        const val HINT_ARROW_OUTLINE_HEAD_WIDTH = 0.46f
+        const val HINT_MOTION_LINE_COUNT = 4
+        const val HINT_MOTION_LINE_LENGTH = 0.2f
+        const val HINT_MOTION_LINE_GAP = 0.08f
+        const val HINT_MOTION_LINE_THICKNESS = 0.09f
+        const val HINT_ARROW_START_OFFSET =
+            HINT_MOTION_LINE_COUNT * HINT_MOTION_LINE_LENGTH +
+                (HINT_MOTION_LINE_COUNT - 1) * HINT_MOTION_LINE_GAP
         const val NOISE_MULTIPLIER_ONE = 0x7feb352d
         const val NOISE_MULTIPLIER_TWO = 0x5bd1e995
         val BOARD_FRONT_FACE = Color(0.25f, 0.24f, 0.22f, 1f)
@@ -589,5 +630,6 @@ class BoardRenderer(
         val GRAIN_DARK = Color(0.12f, 0.15f, 0.19f, 0.12f)
         val HINT_ARROW = Color(0.08f, 0.84f, 0.88f, 1f)
         val HINT_ARROW_OUTLINE = Color(0.02f, 0.08f, 0.13f, 1f)
+        val HINT_MOTION_LINE = Color(0.78f, 1f, 1f, 0.95f)
     }
 }

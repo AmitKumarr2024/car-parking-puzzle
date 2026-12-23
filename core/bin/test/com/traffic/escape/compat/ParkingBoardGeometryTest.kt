@@ -2,14 +2,18 @@ package com.traffic.escape.compat
 
 import com.badlogic.gdx.files.FileHandle
 import com.traffic.escape.compat.data.LevelRepository
+import com.traffic.escape.compat.model.BoardSize
+import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.Position
 import com.traffic.escape.compat.model.ExitSide
+import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.solver.BfsSolver
 import com.traffic.escape.compat.solver.SolverResult
 import com.traffic.escape.compat.ui.DecorationBounds
 import com.traffic.escape.compat.ui.GameLayout
 import com.traffic.escape.compat.ui.GameUiLayout
 import com.traffic.escape.compat.ui.ParkingBoardGeometry
+import com.traffic.escape.compat.ui.SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
 import com.traffic.escape.compat.ui.PedestrianLayout
 import com.traffic.escape.compat.ui.RoadDepartureLayout
 import com.traffic.escape.compat.ui.WorldProjection
@@ -70,6 +74,65 @@ class ParkingBoardGeometryTest {
                 .parkingAccessPoint
             assertTrue(access.first in apron.bounds.left..apron.bounds.right)
             assertTrue(access.second in apron.bounds.bottom..apron.bounds.top)
+        }
+    }
+
+    @Test
+    fun `east and west curb openings and aprons are wider while north and south stay unchanged`() {
+        val board = BoardSize(8, 8)
+        val exits = listOf(
+            Exit(ExitSide.LEFT, 3),
+            Exit(ExitSide.RIGHT, 4),
+            Exit(ExitSide.TOP, 2),
+            Exit(ExitSide.BOTTOM, 5)
+        )
+        val level = LevelDefinition(
+            id = "widened-side-openings",
+            title = "Widened Side Openings",
+            board = board,
+            exits = exits,
+            targetVehicleId = "target",
+            vehicles = emptyList(),
+            schemaVersion = 5
+        )
+        val layout = GameLayout.create(400f, 800f, board)
+        val curbSegments = ParkingBoardGeometry.curbSegments(level, layout)
+        val aprons = ParkingBoardGeometry.accessAprons(level, layout).associateBy { it.exit }
+        val crossings = PedestrianLayout.crossingMarkings(level, layout).associateBy { it.exit }
+
+        exits.forEach { exit ->
+            val segments = curbSegments.filter { it.side == exit.side }.sortedBy { it.start }
+            assertEquals(2, segments.size)
+            val openingWidth = segments[1].start - segments[0].end
+            val expectedWidth = if (exit.side == ExitSide.LEFT || exit.side == ExitSide.RIGHT) {
+                layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
+            } else {
+                layout.cellSize
+            }
+            assertEquals(expectedWidth, openingWidth, 0.01f)
+
+            val apron = requireNotNull(aprons[exit])
+            val apronWidth = if (exit.side == ExitSide.LEFT || exit.side == ExitSide.RIGHT) {
+                apron.bounds.top - apron.bounds.bottom
+            } else {
+                apron.bounds.right - apron.bounds.left
+            }
+            assertEquals(expectedWidth, apronWidth, 0.01f)
+
+            val crossing = requireNotNull(crossings[exit])
+            when (exit.side) {
+                ExitSide.LEFT, ExitSide.RIGHT -> assertEquals(
+                    layout.boardTop - (exit.position + 0.5f) * layout.cellSize,
+                    crossing.centerY,
+                    0.01f
+                )
+                ExitSide.TOP, ExitSide.BOTTOM -> assertEquals(
+                    layout.boardLeft + (exit.position + 0.5f) * layout.cellSize,
+                    crossing.centerX,
+                    0.01f
+                )
+            }
+            assertTrue(crossing.roadWidth <= expectedWidth)
         }
     }
 

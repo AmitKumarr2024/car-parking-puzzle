@@ -452,6 +452,11 @@ class MoveCounter {
         return moves
     }
 
+    fun recordMovement(): Int {
+        moves++
+        return moves
+    }
+
     fun reset() {
         moves = 0
     }

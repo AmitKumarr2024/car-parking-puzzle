@@ -32,6 +32,7 @@ import com.traffic.escape.compat.settings.UiSettingsRepository
 import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiBackdrop
+import com.traffic.escape.compat.ui.formatCoinBalance
 import com.traffic.escape.compat.ui.UiAboutActionGlyph
 import com.traffic.escape.compat.ui.UiButtonStyle
 import com.traffic.escape.compat.ui.UiButtonSymbol
@@ -963,7 +964,7 @@ class LevelSelectionScreen(
         )
         ui.drawFittedSpriteExact(LEVEL_SELECT_SELECTED_OBJECTIVE, overlay.objective)
         ui.drawFittedSpriteExact(LEVEL_SELECT_SELECTED_PLAY, overlay.playButton)
-        ui.drawFittedSpriteExact(LEVEL_SELECT_SELECTED_CLOSE, overlay.closeButton)
+        ui.drawCloseButton(overlay.closeButton, buttonPressed(overlay.closeButton))
         ui.registerAccessibleText(
             "Level $levelNumber, ${level.board.rows} by ${level.board.columns} grid, " +
                 "${level.vehicles.size} cars, best moves $bestMoves, $earnedStars stars",
@@ -1125,7 +1126,6 @@ class LevelSelectionScreen(
             "ui/level-select/selected-level-stat-best-moves.png"
         const val LEVEL_SELECT_SELECTED_OBJECTIVE = "ui/level-select/selected-level-objective.png"
         const val LEVEL_SELECT_SELECTED_PLAY = "ui/level-select/selected-level-play.png"
-        const val LEVEL_SELECT_SELECTED_CLOSE = "ui/level-select/selected-level-close.png"
         const val LEVEL_SELECT_SELECTED_STAR_FULL = "ui/level-select/selected-level-star-full.png"
         const val LEVEL_SELECT_SELECTED_STAR_EMPTY = "ui/level-select/selected-level-star-empty.png"
     }
@@ -1950,7 +1950,7 @@ class PauseScreen(
         drawCoinBalance(
             ui,
             currentLayout.walletBalance,
-            coinWallet.balance.toString(),
+            formatCoinBalance(coinWallet.balance),
             pressed = false,
             backgroundPath = PAUSE_COIN_BUTTON_PATH
         )

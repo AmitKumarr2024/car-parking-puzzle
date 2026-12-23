@@ -63,7 +63,11 @@ class CityDecorationRenderer(
         )
         val roadBounds = preparedRoadBounds
             ?: RoadDepartureLayout.roadSurfaceBounds(level, layout, worldProjection)
-        sidewalkTiles = RoadEnvironmentLayout.sidewalkDecorationTiles(layout, roadBounds)
+        sidewalkTiles = RoadEnvironmentLayout.sidewalkDecorationTiles(
+            layout,
+            blockedBounds = roadBounds,
+            flowerFreeExitBounds = RoadEnvironmentLayout.exitFlowerClearanceBounds(level, layout)
+        )
         val candidates = preparedPlacements
             ?: CityDecorationLayout.create(level, layout, worldProjection, roadBounds)
         backgroundPlacements = orderByDepth(candidates.filter(CityDecorationPlacement::isBackground))

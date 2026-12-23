@@ -6,6 +6,7 @@ import com.traffic.escape.compat.engine.MoveUndoHistory
 import com.traffic.escape.compat.engine.PuzzleEngine
 import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardSize
+import com.traffic.escape.compat.model.ContinuousPosition
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
@@ -33,6 +34,7 @@ class MoveUndoHistoryTest {
 
         val snapshot = history.takeLast()
         assertEquals(engine.initialState, snapshot?.state)
+        assertEquals("car", snapshot?.movedVehicleId)
         counter.restore(snapshot?.moves ?: -1)
         assertEquals(0, counter.moves)
         assertFalse(history.canUndo)
@@ -52,6 +54,25 @@ class MoveUndoHistoryTest {
         assertFalse(history.canUndo)
         assertEquals(0, counter.moves)
         assertEquals(null, history.takeLast())
+    }
+
+    @Test
+    fun `continuous undo snapshot restores the exact fractional vehicle position`() {
+        val engine = PuzzleEngine(level())
+        val history = MoveUndoHistory()
+        val positions = mapOf("car" to ContinuousPosition(1f, 1.35f))
+
+        history.recordContinuous(
+            previousState = engine.initialState,
+            previousPositions = positions,
+            movesBefore = 4,
+            movedVehicleId = "car",
+            isValidState = engine::isValidState
+        )
+
+        val snapshot = history.takeLast(engine::isValidState)
+        assertEquals(positions, snapshot?.continuousPositions)
+        assertEquals(4, snapshot?.moves)
     }
 
     @Test

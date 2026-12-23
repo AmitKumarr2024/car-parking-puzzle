@@ -27,7 +27,14 @@ import com.traffic.escape.compat.ui.RoadCenterlinePoint
 import com.traffic.escape.compat.ui.RoadDepartureLayout
 import com.traffic.escape.compat.ui.RoadNetworkLayout
 import com.traffic.escape.compat.ui.RoadEnvironmentLayout
+import com.traffic.escape.compat.ui.RoadSurfaceQuad
 import com.traffic.escape.compat.ui.RoadSurfaceGeometry
+import com.traffic.escape.compat.ui.roadCrossingGeometry
+import com.traffic.escape.compat.ui.EAST_CROSSWALK_EXTENSION_SCREEN_RATIO
+import com.traffic.escape.compat.ui.SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
+import com.traffic.escape.compat.ui.SIDE_CROSSWALK_STRIPE_COUNT
+import com.traffic.escape.compat.ui.SIDE_CROSSWALK_STRIPE_SPAN_RATIO
+import com.traffic.escape.compat.ui.WEST_CROSSWALK_EXTENSION_SCREEN_RATIO
 import com.traffic.escape.compat.ui.WorldProjection
 import com.traffic.escape.compat.ui.DriveCollision
 import com.traffic.escape.compat.ui.DrivePose
@@ -544,6 +551,101 @@ class PedestrianAndTrafficTest {
     }
 
     @Test
+    fun `east and west crossings match the widened exit opening without a road end flare`() {
+        val board = BoardSize(8, 8)
+        val exits = listOf(Exit(ExitSide.LEFT, 3), Exit(ExitSide.RIGHT, 4))
+        val vehicles = listOf(
+            Vehicle("west", Orientation.HORIZONTAL, 2, 3, 0, ExitSide.LEFT),
+            Vehicle("east", Orientation.HORIZONTAL, 2, 4, 6, ExitSide.RIGHT)
+        )
+        val level = LevelDefinition(
+            id = "east-west-crossing-connection-test",
+            title = "East/West Crossing Connection Test",
+            board = board,
+            exits = exits,
+            targetVehicleId = vehicles.first().id,
+            vehicles = vehicles,
+            schemaVersion = 5
+        )
+        val layout = GameLayout.create(720f, 1600f, board)
+        val metrics = RoadEnvironmentLayout.roadMetrics(layout)
+        val roadInnerDistance = RoadEnvironmentLayout.roadCenterlineOffset(layout) -
+            metrics.roadWidth / 2f - metrics.curbWidth
+
+        PedestrianLayout.crossingMarkings(level, layout).forEach { crossing ->
+            val extension = layout.screenWidth * if (crossing.exit.side == ExitSide.LEFT) {
+                WEST_CROSSWALK_EXTENSION_SCREEN_RATIO
+            } else {
+                EAST_CROSSWALK_EXTENSION_SCREEN_RATIO
+            }
+            val originalBounds = RoadSurfaceGeometry.crossingBounds(crossing)
+            val extended = RoadSurfaceGeometry.extendCrossingTowardRoad(crossing, extension)
+            val extendedBounds = RoadSurfaceGeometry.crossingBounds(extended)
+            val boardFacingBefore = if (crossing.exit.side == ExitSide.LEFT) {
+                originalBounds.right
+            } else {
+                originalBounds.left
+            }
+            val boardFacingAfter = if (crossing.exit.side == ExitSide.LEFT) {
+                extendedBounds.right
+            } else {
+                extendedBounds.left
+            }
+            val roadFacingEdge = if (crossing.exit.side == ExitSide.LEFT) {
+                extendedBounds.left
+            } else {
+                extendedBounds.right
+            }
+            assertEquals(boardFacingBefore, boardFacingAfter, 0.01f)
+            assertTrue(
+                if (crossing.exit.side == ExitSide.LEFT) {
+                    originalBounds.left - roadFacingEdge >= extension * 0.95f
+                } else {
+                    roadFacingEdge - originalBounds.right >= extension * 0.95f
+                }
+            )
+
+            val surface = RoadSurfaceGeometry.crossingSurfaceToRoadEdge(extended, layout)
+            assertEquals(
+                crossing.centerY,
+                (surface.first.y + surface.fourth.y) / 2f,
+                0.01f
+            )
+            val surfaceRoadEdge = if (crossing.exit.side == ExitSide.LEFT) {
+                minOf(surface.first.x, surface.second.x, surface.third.x, surface.fourth.x)
+            } else {
+                maxOf(surface.first.x, surface.second.x, surface.third.x, surface.fourth.x)
+            }
+            val layoutRoadEdge = if (crossing.exit.side == ExitSide.LEFT) {
+                layout.boardLeft - roadInnerDistance
+            } else {
+                layout.boardRight + roadInnerDistance
+            }
+            assertEquals(
+                if (crossing.exit.side == ExitSide.LEFT) {
+                    minOf(roadFacingEdge, layoutRoadEdge)
+                } else {
+                    maxOf(roadFacingEdge, layoutRoadEdge)
+                },
+                surfaceRoadEdge,
+                0.01f
+            )
+            val roadStartWidth = kotlin.math.hypot(
+                    surface.first.x - surface.fourth.x,
+                    surface.first.y - surface.fourth.y
+            )
+            val roadEndWidth = kotlin.math.hypot(
+                    surface.second.x - surface.third.x,
+                    surface.second.y - surface.third.y
+            )
+            val expectedConnectorWidth =
+                layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
+            assertEquals(expectedConnectorWidth, roadStartWidth, 0.01f)
+            assertEquals(expectedConnectorWidth, roadEndWidth, 0.01f)
+        }
+    }
+
+    @Test
     fun `crossing markings and walkers cover every parking opening`() {
         val board = BoardSize(8, 8)
         val exits = listOf(
@@ -573,6 +675,111 @@ class PedestrianAndTrafficTest {
         )
         val layout = GameLayout.create(400f, 800f, board)
         val markings = PedestrianLayout.crossingMarkings(level, layout)
+        val roadGeometry = roadCrossingGeometry(level, layout)
+        assertEquals(markings.size, roadGeometry.surfaces.size)
+        var stripeOffset = 0
+        val sideStripeGaps = mutableMapOf<ExitSide, MutableList<Float>>()
+        markings.forEachIndexed { index, crossing ->
+            val baseStripes = RoadSurfaceGeometry.crossingStripes(crossing)
+            val surface = roadGeometry.surfaces[index]
+            val expectedStripeCount = when (crossing.exit.side) {
+                ExitSide.LEFT, ExitSide.RIGHT -> SIDE_CROSSWALK_STRIPE_COUNT
+                ExitSide.TOP, ExitSide.BOTTOM -> RoadSurfaceGeometry.CROSSWALK_STRIPE_COUNT
+            }
+            val expectedSpanScale = when (crossing.exit.side) {
+                ExitSide.LEFT, ExitSide.RIGHT -> SIDE_CROSSWALK_STRIPE_SPAN_RATIO
+                ExitSide.TOP, ExitSide.BOTTOM -> 1f
+            }
+            val alignedStripeCount = RoadSurfaceGeometry.crossingStripesToSurfaceEdge(
+                crossing,
+                surface,
+                expectedStripeCount,
+                expectedSpanScale
+            ).size
+            val alignedStripes = roadGeometry.stripes.subList(
+                stripeOffset,
+                stripeOffset + alignedStripeCount
+            )
+            stripeOffset += alignedStripeCount
+            val alongTangent: (RoadSurfaceQuad) -> List<Float> = { stripe ->
+                listOf(stripe.first, stripe.second, stripe.third, stripe.fourth).map {
+                    it.x * crossing.tangentX + it.y * crossing.tangentY
+                }
+            }
+            val stripeCenters = alignedStripes.map { stripe ->
+                alongTangent(stripe).average().toFloat()
+            }
+            val stripeGaps = stripeCenters.zipWithNext { first, second -> second - first }
+            if (crossing.exit.side == ExitSide.LEFT || crossing.exit.side == ExitSide.RIGHT) {
+                sideStripeGaps.getOrPut(crossing.exit.side) { mutableListOf() }
+                    .add(stripeGaps.average().toFloat())
+            }
+            val baseExtents = baseStripes.flatMap(alongTangent)
+            val alignedExtents = alignedStripes.flatMap(alongTangent)
+            val baseRoadwardEdge = checkNotNull(baseExtents.maxOrNull())
+            val baseBoardwardEdge = checkNotNull(baseExtents.minOrNull())
+            val alignedBoardwardEdge = checkNotNull(alignedExtents.minOrNull())
+            val surfaceRoadwardEdge =
+                ((surface.second.x + surface.third.x) / 2f) * crossing.tangentX +
+                    ((surface.second.y + surface.third.y) / 2f) * crossing.tangentY
+            val baseStripeThickness = kotlin.math.hypot(
+                baseStripes.first().second.x - baseStripes.first().first.x,
+                baseStripes.first().second.y - baseStripes.first().first.y
+            )
+            val stripeHalfLength = baseStripeThickness / 2f
+            alignedStripes.forEach { stripe ->
+                assertEquals(
+                    baseStripeThickness,
+                    kotlin.math.hypot(
+                        stripe.second.x - stripe.first.x,
+                        stripe.second.y - stripe.first.y
+                    ),
+                    0.001f,
+                    "Stripe thickness must match its crossing-specific scale."
+                )
+            }
+            assertTrue(
+                stripeGaps.maxOrNull()!! - stripeGaps.minOrNull()!! <= 0.001f,
+                "Stripe gaps must remain uniform within each crossing."
+            )
+            assertEquals(expectedStripeCount, alignedStripes.size)
+            val alignedRoadwardEdge = checkNotNull(alignedExtents.maxOrNull())
+            assertTrue(
+                alignedBoardwardEdge >= baseBoardwardEdge - 0.001f,
+                "The zebra bars must not extend onto the parking board."
+            )
+            assertTrue(
+                alignedRoadwardEdge <= surfaceRoadwardEdge + 0.001f,
+                "The zebra bars must not extend onto the perimeter road."
+            )
+            val alignedSpan = stripeGaps.average().toFloat() * (expectedStripeCount - 1)
+            val alignedCenter = (baseBoardwardEdge + surfaceRoadwardEdge) / 2f
+            assertEquals(
+                alignedCenter - alignedSpan / 2f - stripeHalfLength,
+                alignedBoardwardEdge,
+                0.001f
+            )
+            assertEquals(
+                alignedCenter + alignedSpan / 2f + stripeHalfLength,
+                alignedRoadwardEdge,
+                0.001f
+            )
+            if (crossing.exit.side == ExitSide.LEFT || crossing.exit.side == ExitSide.RIGHT) {
+                assertTrue(alignedBoardwardEdge > baseBoardwardEdge)
+                assertTrue(alignedRoadwardEdge < surfaceRoadwardEdge)
+            } else {
+                assertEquals(baseBoardwardEdge, alignedBoardwardEdge, 0.001f)
+                assertEquals(surfaceRoadwardEdge, alignedRoadwardEdge, 0.01f)
+            }
+            assertTrue(surfaceRoadwardEdge > baseRoadwardEdge)
+        }
+        assertEquals(
+            sideStripeGaps.getValue(ExitSide.LEFT).average(),
+            sideStripeGaps.getValue(ExitSide.RIGHT).average(),
+            0.001,
+            "East and West crossings must use consistent stripe spacing: $sideStripeGaps"
+        )
+        assertEquals(stripeOffset, roadGeometry.stripes.size)
         val routes = PedestrianLayout.create(
             level,
             layout,
@@ -625,6 +832,30 @@ class PedestrianAndTrafficTest {
             val zebraBounds = RoadSurfaceGeometry.crossingBounds(crossing)
             assertTrue(crossing.centerX in zebraBounds.left..zebraBounds.right)
             assertTrue(crossing.centerY in zebraBounds.bottom..zebraBounds.top)
+            if (crossing.exit.side == ExitSide.LEFT || crossing.exit.side == ExitSide.RIGHT) {
+                val surface = RoadSurfaceGeometry.crossingSurfaceToRoadEdge(crossing, layout)
+                val surfaceRoadEdge = when (crossing.exit.side) {
+                    ExitSide.LEFT -> minOf(
+                        surface.first.x,
+                        surface.second.x,
+                        surface.third.x,
+                        surface.fourth.x
+                    )
+                    ExitSide.RIGHT -> maxOf(
+                        surface.first.x,
+                        surface.second.x,
+                        surface.third.x,
+                        surface.fourth.x
+                    )
+                    else -> error("Only East/West crossings are checked here.")
+                }
+                val expectedRoadEdge = when (crossing.exit.side) {
+                    ExitSide.LEFT -> layout.boardLeft - greenLaneDepth
+                    ExitSide.RIGHT -> layout.boardRight + greenLaneDepth
+                    else -> error("Only East/West crossings are checked here.")
+                }
+                assertEquals(expectedRoadEdge, surfaceRoadEdge, 0.01f)
+            }
             val halfExtent = RoadSurfaceGeometry.crossingHalfExtent(
                 crossing.roadWidth,
                 crossing.stripeScale
@@ -722,6 +953,29 @@ class PedestrianAndTrafficTest {
             assertEquals(projectedCrossingCenter.x, projectedStripeCenter.x, 0.001f)
             assertEquals(projectedCrossingCenter.y, projectedStripeCenter.y, 0.001f)
         }
+    }
+
+    @Test
+    fun `background alignment extends top and footer crossings only toward the road`() {
+        val board = BoardSize(12, 8)
+        val layout = GameLayout.create(720f, 1600f, board)
+        val top = PedestrianLayout.crossingMarkings(levelFor(board, ExitSide.TOP), layout).single()
+        val bottom = PedestrianLayout.crossingMarkings(levelFor(board, ExitSide.BOTTOM), layout).single()
+        val topExtension = layout.screenHeight * 0.004f
+        val bottomExtension = layout.screenHeight * 0.009f
+        val topBefore = RoadSurfaceGeometry.crossingBounds(top)
+        val topAfter = RoadSurfaceGeometry.crossingBounds(
+            RoadSurfaceGeometry.extendCrossingTowardRoad(top, topExtension)
+        )
+        val bottomBefore = RoadSurfaceGeometry.crossingBounds(bottom)
+        val bottomAfter = RoadSurfaceGeometry.crossingBounds(
+            RoadSurfaceGeometry.extendCrossingTowardRoad(bottom, bottomExtension)
+        )
+
+        assertTrue(topAfter.top - topBefore.top >= topExtension * 0.97f)
+        assertEquals(topBefore.bottom, topAfter.bottom, 0.001f)
+        assertTrue(bottomBefore.bottom - bottomAfter.bottom >= bottomExtension * 0.97f)
+        assertEquals(bottomBefore.top, bottomAfter.top, 0.001f)
     }
 
     private fun levelFor(board: BoardSize, side: ExitSide): LevelDefinition {

@@ -1,6 +1,7 @@
 package com.traffic.escape.compat.ui
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -9,6 +10,7 @@ class VehicleCollisionShake {
     private var struckVehicleId: String? = null
     private var normalX = 1f
     private var normalY = 0f
+    private var impactBounce = false
 
     var vehicleId: String? = null
         private set
@@ -22,6 +24,7 @@ class VehicleCollisionShake {
         struckVehicleId = null
         normalX = 1f
         normalY = 0f
+        impactBounce = false
         elapsedSeconds = 0f
     }
 
@@ -38,6 +41,7 @@ class VehicleCollisionShake {
         this.struckVehicleId = struckVehicleId
         this.normalX = normalX
         this.normalY = normalY
+        impactBounce = true
         elapsedSeconds = 0f
     }
 
@@ -48,6 +52,7 @@ class VehicleCollisionShake {
         if (elapsedSeconds >= DURATION_SECONDS) {
             vehicleId = null
             struckVehicleId = null
+            impactBounce = false
         }
     }
 
@@ -68,13 +73,17 @@ class VehicleCollisionShake {
         }
         val progress = elapsedSeconds / DURATION_SECONDS
         val oscillation = sin(progress * PI.toFloat() * 2f * OSCILLATIONS)
-        return oscillation * exp(-DAMPING * progress) * cellSize * AMPLITUDE_CELLS * normal * direction
+        val displacement = if (impactBounce) abs(oscillation) else oscillation
+        val impactDirection = if (impactBounce) -direction else direction
+        return displacement * exp(-DAMPING * progress) * cellSize * AMPLITUDE_CELLS *
+            normal * impactDirection
     }
 
     fun reset() {
         vehicleId = null
         struckVehicleId = null
         elapsedSeconds = DURATION_SECONDS
+        impactBounce = false
     }
 
     fun clearVehicle(vehicleId: String) {

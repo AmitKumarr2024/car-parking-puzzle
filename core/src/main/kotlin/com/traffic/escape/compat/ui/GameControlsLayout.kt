@@ -14,7 +14,10 @@ enum class GameControl {
 }
 
 data class GameControlsLayout(
-    val topHud: UiBounds,
+    val headerBounds: UiBounds,
+    val movesPanel: UiBounds,
+    val levelShield: UiBounds,
+    val carsPanel: UiBounds,
     val pause: UiBounds,
     val restart: UiBounds,
     val undo: UiBounds,
@@ -79,39 +82,57 @@ data class GameControlsLayout(
                 (availableFooterHalfWidth - 2f * footerGap - 2f * footerSize) * 2f
             )
             val coinHeight = min(52f, min(height * 0.068f, footerSize))
-            val previousPauseSize = min(
-                60f,
-                min(width * 0.14f, height * 0.12f)
-            ).coerceAtLeast(44f)
-            val topHudSprite = UiAssetCatalog.sprite("gameplay-top-hud")
-            val topHudAspectRatio = topHudSprite.width.toFloat() / topHudSprite.height
-            val maxTopHudHeight = min(60f, min(height * 0.08f, previousPauseSize))
-            val topHudWidth = min(
-                (width - topMargin * 2f).coerceAtLeast(1f),
-                maxTopHudHeight * topHudAspectRatio
+            val shieldHeight = min(78f, maxOf(58f, width * 0.17f))
+            val rawHeaderBounds = UiBounds(
+                margin,
+                height - topMargin - shieldHeight,
+                width - margin * 2f,
+                shieldHeight
             )
-            val topHudHeight = topHudWidth / topHudAspectRatio
-            val topHudBounds = config?.panels?.apply(UiBounds(
-                (width - topHudWidth) / 2f,
-                height - topMargin - topHudHeight,
-                topHudWidth,
-                topHudHeight
-            )) ?: UiBounds(
-                (width - topHudWidth) / 2f,
-                height - topMargin - topHudHeight,
-                topHudWidth,
-                topHudHeight
-            )
-            val touchSize = min(44f, min(width, height))
-            val touchBottom = (topHudBounds.bottom + (topHudBounds.height - touchSize) / 2f)
-                .coerceIn(0f, height - touchSize)
+            val headerBounds = config?.panels?.apply(rawHeaderBounds) ?: rawHeaderBounds
+            val horizontalGap = maxOf(1f, width * 0.008f)
+            val buttonSize = min(48f, min(width, height)).coerceAtLeast(36f)
+            val levelShieldWidth = headerBounds.width * 0.23f
+            val sidePanelWidth = (
+                headerBounds.width - buttonSize * 2f - levelShieldWidth - horizontalGap * 4f
+                ) / 2f
+            require(sidePanelWidth > 0f) { "Gameplay HUD panels do not fit within the screen width." }
+            val sidePanelHeight = headerBounds.height * 0.66f
+            val sidePanelBottom = headerBounds.bottom + (headerBounds.height - sidePanelHeight) / 2f
+            val buttonBottom = headerBounds.bottom + (headerBounds.height - buttonSize) / 2f
             fun configured(bounds: UiBounds): UiBounds = config?.buttons?.apply(bounds) ?: bounds
-
-            fun topButton(centerRatio: Float): UiBounds {
-                val left = (topHudBounds.left + topHudBounds.width * centerRatio - touchSize / 2f)
-                    .coerceIn(0f, width - touchSize)
-                return configured(UiBounds(left, touchBottom, touchSize, touchSize))
-            }
+            val pause = configured(
+                UiBounds(headerBounds.left, buttonBottom, buttonSize, buttonSize)
+            )
+            val movesPanel =
+                UiBounds(
+                    pause.right + horizontalGap,
+                    sidePanelBottom,
+                    sidePanelWidth,
+                    sidePanelHeight
+                )
+            val levelShield =
+                UiBounds(
+                    movesPanel.right + horizontalGap,
+                    headerBounds.bottom,
+                    levelShieldWidth,
+                    headerBounds.height
+                )
+            val carsPanel =
+                UiBounds(
+                    levelShield.right + horizontalGap,
+                    sidePanelBottom,
+                    sidePanelWidth,
+                    sidePanelHeight
+                )
+            val restart = configured(
+                UiBounds(
+                    headerBounds.right - buttonSize,
+                    buttonBottom,
+                    buttonSize,
+                    buttonSize
+                )
+            )
 
             fun leftFooter(index: Int): UiBounds = configured(
                 UiBounds(
@@ -145,9 +166,12 @@ data class GameControlsLayout(
             )
 
             return GameControlsLayout(
-                topHud = topHudBounds,
-                pause = topButton(TOP_HUD_PAUSE_CENTER_X),
-                restart = topButton(TOP_HUD_RESTART_CENTER_X),
+                headerBounds = headerBounds,
+                movesPanel = movesPanel,
+                levelShield = levelShield,
+                carsPanel = carsPanel,
+                pause = pause,
+                restart = restart,
                 undo = leftFooter(0),
                 clearPath = leftFooter(1),
                 slowMotion = rightFooter(0),
@@ -157,7 +181,5 @@ data class GameControlsLayout(
             )
         }
 
-        private const val TOP_HUD_PAUSE_CENTER_X = 0.059f
-        private const val TOP_HUD_RESTART_CENTER_X = 0.946f
     }
 }

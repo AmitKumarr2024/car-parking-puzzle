@@ -3,6 +3,7 @@ package com.traffic.escape.compat.ui
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.Matrix4
+import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -15,6 +16,13 @@ data class RoadSurfaceQuad(
 )
 
 data class RoadLaneMarking(val points: List<RoadCenterlinePoint>)
+
+internal const val EAST_CROSSWALK_EXTENSION_SCREEN_RATIO = 0.046f
+internal const val WEST_CROSSWALK_EXTENSION_SCREEN_RATIO = 0.03f
+internal const val SIDE_CROSSWALK_STRIPE_COUNT = 5
+internal const val SIDE_CROSSWALK_STRIPE_SPAN_RATIO = 0.85f
+internal const val TOP_CROSSWALK_EXTENSION_SCREEN_RATIO = 0.004f
+internal const val BOTTOM_CROSSWALK_EXTENSION_SCREEN_RATIO = 0.009f
 
 object RoadSurfaceGeometry {
     fun connectorSurface(
@@ -116,14 +124,19 @@ object RoadSurfaceGeometry {
         return markings
     }
 
-    fun crossingStripes(crossing: PedestrianCrossingMarking): List<RoadSurfaceQuad> {
+    fun crossingStripes(
+        crossing: PedestrianCrossingMarking,
+        stripeLengthScale: Float = crossing.stripeScale,
+        stripeCount: Int = CROSSWALK_STRIPE_COUNT
+    ): List<RoadSurfaceQuad> {
+        require(stripeCount >= 2)
         val acrossX = -crossing.tangentY
         val acrossY = crossing.tangentX
         val halfRoadWidth = crossing.roadWidth / 2f
-        val stripeHalfLength = maxOf(1f, crossing.stripeScale * CROSSWALK_STRIPE_HALF_LENGTH_RATIO)
+        val stripeHalfLength = maxOf(1f, stripeLengthScale * CROSSWALK_STRIPE_HALF_LENGTH_RATIO)
         val stripeSpacing = crossing.stripeScale * CROSSWALK_STRIPE_SPACING_RATIO
-        return List(CROSSWALK_STRIPE_COUNT) { index ->
-            val offset = (index - (CROSSWALK_STRIPE_COUNT - 1) / 2f) * stripeSpacing
+        return List(stripeCount) { index ->
+            val offset = (index - (stripeCount - 1) / 2f) * stripeSpacing
             val centerX = crossing.centerX + crossing.tangentX * offset
             val centerY = crossing.centerY + crossing.tangentY * offset
             RoadSurfaceQuad(
@@ -147,17 +160,121 @@ object RoadSurfaceGeometry {
         }
     }
 
-    fun crossingSurface(crossing: PedestrianCrossingMarking): RoadSurfaceQuad {
+    fun crossingStripesToSurfaceEdge(
+        crossing: PedestrianCrossingMarking,
+        surface: RoadSurfaceQuad,
+        stripeCount: Int = CROSSWALK_STRIPE_COUNT,
+        spanScale: Float = 1f
+    ): List<RoadSurfaceQuad> {
+        require(stripeCount >= 2)
+        require(spanScale.isFinite() && spanScale > 0f && spanScale <= 1f)
+        val tangent = crossing.tangentX to crossing.tangentY
+        val centerAlongTangent =
+            crossing.centerX * tangent.first + crossing.centerY * tangent.second
+        val boardwardEdge = centerAlongTangent -
+            crossingHalfExtent(crossing.roadWidth, crossing.stripeScale)
+        val roadwardEdge = (
+            (surface.second.x + surface.third.x) / 2f
+                ) * tangent.first +
+            ((surface.second.y + surface.third.y) / 2f) * tangent.second
+        val stripeHalfLength =
+            maxOf(1f, crossing.stripeScale * CROSSWALK_STRIPE_HALF_LENGTH_RATIO)
+        val availableStripeSpan =
+            roadwardEdge - boardwardEdge - stripeHalfLength * 2f
+        require(availableStripeSpan > 0f) { "The road connector is too short for a zebra crossing." }
+        val spacingScale = availableStripeSpan * spanScale /
+            ((stripeCount - 1) * CROSSWALK_STRIPE_SPACING_RATIO)
+        val alignedCenter = (boardwardEdge + roadwardEdge) / 2f
+        val centerShift = alignedCenter - centerAlongTangent
+        val shifted = crossing.copy(
+            centerX = crossing.centerX + tangent.first * centerShift,
+            centerY = crossing.centerY + tangent.second * centerShift,
+            stripeScale = spacingScale
+        )
+        return crossingStripes(shifted, crossing.stripeScale, stripeCount)
+    }
+
+    fun crossingStripeAvailableSpan(
+        crossing: PedestrianCrossingMarking,
+        surface: RoadSurfaceQuad
+    ): Float {
+        val tangent = crossing.tangentX to crossing.tangentY
+        val centerAlongTangent = crossing.centerX * tangent.first + crossing.centerY * tangent.second
+        val boardwardEdge = centerAlongTangent -
+            crossingHalfExtent(crossing.roadWidth, crossing.stripeScale)
+        val roadwardEdge =
+            ((surface.second.x + surface.third.x) / 2f) * tangent.first +
+                ((surface.second.y + surface.third.y) / 2f) * tangent.second
+        val stripeHalfLength = maxOf(
+            1f,
+            crossing.stripeScale * CROSSWALK_STRIPE_HALF_LENGTH_RATIO
+        )
+        return roadwardEdge - boardwardEdge - stripeHalfLength * 2f
+    }
+
+    fun crossingSurface(
+        crossing: PedestrianCrossingMarking,
+        extensionTowardRoad: Float = 0f,
+        roadStartWidth: Float = crossing.roadWidth,
+        roadEndWidth: Float = crossing.roadWidth
+    ): RoadSurfaceQuad {
+        require(extensionTowardRoad.isFinite() && extensionTowardRoad >= 0f)
+        require(roadStartWidth.isFinite() && roadStartWidth > 0f)
+        require(roadEndWidth.isFinite() && roadEndWidth > 0f)
         val halfLength = crossingHalfExtent(crossing.roadWidth, crossing.stripeScale)
         val start = RoadCenterlinePoint(
             crossing.centerX - crossing.tangentX * halfLength,
             crossing.centerY - crossing.tangentY * halfLength
         )
         val end = RoadCenterlinePoint(
-            crossing.centerX + crossing.tangentX * halfLength,
-            crossing.centerY + crossing.tangentY * halfLength
+            crossing.centerX + crossing.tangentX * (halfLength + extensionTowardRoad),
+            crossing.centerY + crossing.tangentY * (halfLength + extensionTowardRoad)
         )
-        return connectorSurface(start, end, crossing.roadWidth, crossing.roadWidth)
+        return connectorSurface(start, end, roadStartWidth, roadEndWidth)
+    }
+
+    fun crossingSurfaceToRoadEdge(
+        crossing: PedestrianCrossingMarking,
+        layout: GameLayout
+    ): RoadSurfaceQuad {
+        val metrics = RoadEnvironmentLayout.roadMetrics(layout)
+        val roadInnerDistance = RoadEnvironmentLayout.roadCenterlineOffset(layout) -
+            metrics.roadWidth / 2f - metrics.curbWidth
+        val distanceFromBoard = when (crossing.exit.side) {
+            ExitSide.LEFT -> layout.boardLeft - crossing.centerX
+            ExitSide.RIGHT -> crossing.centerX - layout.boardRight
+            ExitSide.TOP -> crossing.centerY - layout.boardTop
+            ExitSide.BOTTOM -> layout.boardBottom - crossing.centerY
+        }
+        val extension = (
+            roadInnerDistance -
+                distanceFromBoard -
+                crossingHalfExtent(crossing.roadWidth, crossing.stripeScale)
+            ).coerceAtLeast(0f)
+        val isSideCrossing =
+            crossing.exit.side == ExitSide.LEFT || crossing.exit.side == ExitSide.RIGHT
+        val connectorWidth = if (isSideCrossing) {
+            layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
+        } else {
+            crossing.roadWidth
+        }
+        return crossingSurface(crossing, extension, connectorWidth, connectorWidth)
+    }
+
+    fun extendCrossingTowardRoad(
+        crossing: PedestrianCrossingMarking,
+        extension: Float
+    ): PedestrianCrossingMarking {
+        require(extension.isFinite() && extension >= 0f)
+        if (extension == 0f) return crossing
+        val expandedScale = crossing.stripeScale + extension
+        val centerShift = crossingHalfExtent(crossing.roadWidth, expandedScale) -
+            crossingHalfExtent(crossing.roadWidth, crossing.stripeScale)
+        return crossing.copy(
+            centerX = crossing.centerX + crossing.tangentX * centerShift,
+            centerY = crossing.centerY + crossing.tangentY * centerShift,
+            stripeScale = expandedScale
+        )
     }
 
     fun crossingHalfExtent(roadWidth: Float, stripeScale: Float = roadWidth): Float =
@@ -186,14 +303,14 @@ object RoadSurfaceGeometry {
     private const val STRAIGHT_SEGMENT_TOLERANCE = 0.001f
     private const val LANE_DASH_LENGTH_RATIO = 0.46f
     private const val LANE_DASH_GAP_RATIO = 0.32f
-    private const val CROSSWALK_STRIPE_COUNT = 5
-    private const val CROSSWALK_STRIPE_HALF_LENGTH_RATIO = 0.045f
+    internal const val CROSSWALK_STRIPE_COUNT = 5
+    private const val CROSSWALK_STRIPE_HALF_LENGTH_RATIO = 0.055f
     private const val CROSSWALK_STRIPE_SPACING_RATIO = 0.22f
 }
 
 internal object RoadSurfacePalette {
     val GROUND = Color(0.12f, 0.34f, 0.13f, 1f)
-    val ASPHALT = Color(0.17f, 0.18f, 0.2f, 1f)
+    val ASPHALT = Color(0.08f, 0.105f, 0.13f, 1f)
     val LANE_MARKING = Color(0.96f, 0.82f, 0.43f, 0.94f)
     val CROSSWALK = Color(0.92f, 0.91f, 0.84f, 1f)
     val RIVER_GRASS_BANK = Color(0.24f, 0.48f, 0.16f, 1f)
@@ -209,6 +326,83 @@ private data class RoadSurfaceStrip(
     val roadWidth: Float,
     val curbWidth: Float
 )
+
+internal data class RoadCrossingGeometry(
+    val surfaces: List<RoadSurfaceQuad>,
+    val stripes: List<RoadSurfaceQuad>
+)
+
+internal fun roadCrossingGeometry(
+    level: LevelDefinition,
+    layout: GameLayout,
+    worldProjection: WorldProjection? = null
+): RoadCrossingGeometry {
+    val crossings = PedestrianLayout.crossingMarkings(level, layout, worldProjection)
+    val crossingExtensions = crossings.map { crossing ->
+        val extension = when (crossing.exit.side) {
+            ExitSide.TOP -> layout.screenHeight * TOP_CROSSWALK_EXTENSION_SCREEN_RATIO
+            ExitSide.BOTTOM -> layout.screenHeight * BOTTOM_CROSSWALK_EXTENSION_SCREEN_RATIO
+            ExitSide.LEFT -> layout.screenWidth * WEST_CROSSWALK_EXTENSION_SCREEN_RATIO
+            ExitSide.RIGHT -> layout.screenWidth * EAST_CROSSWALK_EXTENSION_SCREEN_RATIO
+        }
+        crossing to extension
+    }
+    val roadAlignedCrossings = crossingExtensions.map { (crossing, extension) ->
+        if (extension == 0f) crossing else RoadSurfaceGeometry.extendCrossingTowardRoad(crossing, extension)
+    }
+    val surfaces = roadAlignedCrossings.map { crossing ->
+        when (crossing.exit.side) {
+            ExitSide.LEFT, ExitSide.RIGHT ->
+                RoadSurfaceGeometry.crossingSurfaceToRoadEdge(crossing, layout)
+            ExitSide.TOP, ExitSide.BOTTOM -> RoadSurfaceGeometry.crossingSurface(crossing)
+        }
+    }
+    val westReferenceCrossings = crossingExtensions.map { (crossing, _) ->
+        if (crossing.exit.side != ExitSide.RIGHT) return@map null
+        val westCrossing = crossing.copy(
+            exit = crossing.exit.copy(side = ExitSide.LEFT),
+            centerX = layout.boardLeft - (crossing.centerX - layout.boardRight),
+            tangentX = -1f
+        )
+        westCrossing to RoadSurfaceGeometry.crossingSurfaceToRoadEdge(
+            RoadSurfaceGeometry.extendCrossingTowardRoad(
+                westCrossing,
+                layout.screenWidth * WEST_CROSSWALK_EXTENSION_SCREEN_RATIO
+            ),
+            layout
+        )
+    }
+    return RoadCrossingGeometry(
+        surfaces = surfaces,
+        stripes = crossingExtensions.zip(surfaces).flatMapIndexed { index, (alignment, surface) ->
+            val crossing = alignment.first
+            val stripeCount = when (crossing.exit.side) {
+                ExitSide.LEFT, ExitSide.RIGHT -> SIDE_CROSSWALK_STRIPE_COUNT
+                ExitSide.TOP, ExitSide.BOTTOM -> RoadSurfaceGeometry.CROSSWALK_STRIPE_COUNT
+            }
+            val spanScale = when (crossing.exit.side) {
+                ExitSide.LEFT -> SIDE_CROSSWALK_STRIPE_SPAN_RATIO
+                ExitSide.RIGHT -> {
+                    val (westCrossing, westSurface) =
+                        requireNotNull(westReferenceCrossings[index])
+                    val westSpan =
+                        RoadSurfaceGeometry.crossingStripeAvailableSpan(westCrossing, westSurface)
+                    val eastSpan =
+                        RoadSurfaceGeometry.crossingStripeAvailableSpan(crossing, surface)
+                    (SIDE_CROSSWALK_STRIPE_SPAN_RATIO * westSpan / eastSpan)
+                        .coerceAtMost(1f)
+                }
+                ExitSide.TOP, ExitSide.BOTTOM -> 1f
+            }
+            RoadSurfaceGeometry.crossingStripesToSurfaceEdge(
+                crossing,
+                surface,
+                stripeCount,
+                spanScale
+            )
+        }
+    )
+}
 
 internal object RiverFlowGeometry {
     fun xAt(river: HeavenRiverPath, progress: Float): Float {
@@ -271,9 +465,10 @@ class RoadRenderer(private val shapes: ShapeRenderer) {
                 )
             )
         }.distinctBy { it.centerline to it.roadWidth }
-        val crossings = PedestrianLayout.crossingMarkings(level, layout, worldProjection)
-        crossingSurfaces = crossings.map(RoadSurfaceGeometry::crossingSurface)
-        crossingStripes = crossings.flatMap(RoadSurfaceGeometry::crossingStripes)
+        // The reconstructed background's road edges sit farther from the board than layout geometry.
+        val crossingGeometry = roadCrossingGeometry(level, layout, worldProjection)
+        crossingSurfaces = crossingGeometry.surfaces
+        crossingStripes = crossingGeometry.stripes
     }
 
     fun update(delta: Float) {

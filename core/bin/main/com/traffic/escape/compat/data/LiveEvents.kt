@@ -458,6 +458,16 @@ class LiveEventRepository(
     }
 
     @Synchronized
+    fun bestStars(eventId: String, levelId: String): Int {
+        val definition = definitionsById[eventId]
+            ?: error("Unknown live event '$eventId'.")
+        require(levelId in definition.levelIds) {
+            "Level '$levelId' does not belong to live event '$eventId'."
+        }
+        return snapshot.levelRecords[eventId]?.get(levelId)?.bestStars ?: 0
+    }
+
+    @Synchronized
     fun beginLevel(eventId: String, levelId: String): LiveEventRunToken? {
         val definition = definitionsById[eventId] ?: return null
         val now = observeTime()

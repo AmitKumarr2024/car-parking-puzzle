@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.Orientation
 import com.traffic.escape.compat.model.Vehicle
+import kotlin.math.abs
 import kotlin.math.min
 
 internal data class SpriteFit(
@@ -36,6 +37,166 @@ internal object VehicleSpriteLayout {
             fit
         }
     }
+
+    fun contactAdjustedPositions(
+        vehicles: List<Vehicle>,
+        targetVehicleId: String,
+        cellSize: Float,
+        positions: Map<String, RenderPosition>,
+        movingVehicleId: String?,
+        pinnedContactOffsets: Map<String, RenderPosition> = emptyMap(),
+        preferredContactVehicleId: String? = null
+    ): Map<String, RenderPosition> {
+        val blockerPositions = vehicles.associate { vehicle ->
+            val position = positions[vehicle.id] ?: RenderPosition(
+                vehicle.row.toFloat(),
+                vehicle.column.toFloat()
+            )
+            val pinnedOffset = pinnedContactOffsets[vehicle.id]
+                ?.let { laneConstrainedOffset(vehicle, it) }
+            vehicle.id to if (vehicle.id != movingVehicleId && pinnedOffset != null) {
+                position.copy(
+                    row = position.row + pinnedOffset.row,
+                    column = position.column + pinnedOffset.column
+                )
+            } else {
+                position
+            }
+        }
+        return vehicles.associate { vehicle ->
+            val position = blockerPositions.getValue(vehicle.id)
+            val pinnedOffset = pinnedContactOffsets[vehicle.id]
+                ?.let { laneConstrainedOffset(vehicle, it) }
+            vehicle.id to when {
+                vehicle.id == movingVehicleId && pinnedOffset != null -> position.copy(
+                    row = position.row + pinnedOffset.row,
+                    column = position.column + pinnedOffset.column
+                )
+                vehicle.id == movingVehicleId ->
+                    contactAdjustedPosition(
+                        vehicle,
+                        targetVehicleId,
+                        cellSize,
+                        vehicles,
+                        blockerPositions,
+                        preferredContactVehicleId
+                    )
+                else -> position
+            }
+        }
+    }
+
+    fun contactAdjustedPosition(
+        vehicle: Vehicle,
+        targetVehicleId: String,
+        cellSize: Float,
+        vehicles: List<Vehicle>,
+        positions: Map<String, RenderPosition>,
+        preferredContactVehicleId: String? = null
+    ): RenderPosition {
+        require(cellSize > 0f)
+        val position = positions[vehicle.id] ?: return RenderPosition(
+            vehicle.row.toFloat(),
+            vehicle.column.toFloat()
+        )
+        val ownFit = visibleFitForVehicle(vehicle, targetVehicleId, cellSize)
+        val horizontal = vehicle.orientation == Orientation.HORIZONTAL
+        val ownWidth = if (horizontal) vehicle.length.toFloat() else 1f
+        val ownHeight = if (horizontal) 1f else vehicle.length.toFloat()
+        val horizontalMargin = ((ownWidth - ownFit.width / cellSize) / 2f).coerceAtLeast(0f)
+        val verticalMargin = ((ownHeight - ownFit.height / cellSize) / 2f).coerceAtLeast(0f)
+        val horizontalContacts = mutableListOf<ContactCandidate>()
+        val verticalContacts = mutableListOf<ContactCandidate>()
+
+        vehicles.forEach { other ->
+            if (other.id == vehicle.id) return@forEach
+            if (preferredContactVehicleId != null &&
+                other.id != preferredContactVehicleId
+            ) return@forEach
+            val otherPosition = positions[other.id] ?: return@forEach
+            val otherHorizontal = other.orientation == Orientation.HORIZONTAL
+            val otherWidth = if (otherHorizontal) other.length.toFloat() else 1f
+            val otherHeight = if (otherHorizontal) 1f else other.length.toFloat()
+            val otherFit = visibleFitForVehicle(other, targetVehicleId, cellSize)
+            val otherHorizontalMargin =
+                ((otherWidth - otherFit.width / cellSize) / 2f).coerceAtLeast(0f)
+            val otherVerticalMargin =
+                ((otherHeight - otherFit.height / cellSize) / 2f).coerceAtLeast(0f)
+
+            val verticalOverlap = minOf(
+                position.row + ownHeight,
+                otherPosition.row + otherHeight
+            ) - maxOf(position.row, otherPosition.row)
+            if (verticalOverlap > CONTACT_ALIGNMENT_EPSILON_CELLS) {
+                when {
+                    otherPosition.column >= position.column + ownWidth -> {
+                        addContact(
+                            horizontalContacts,
+                            direction = 1f,
+                            gap = otherPosition.column - (position.column + ownWidth),
+                            alongOffset = horizontalMargin + otherHorizontalMargin
+                        )
+                    }
+
+                    position.column >= otherPosition.column + otherWidth -> {
+                        addContact(
+                            horizontalContacts,
+                            direction = -1f,
+                            gap = position.column - (otherPosition.column + otherWidth),
+                            alongOffset = horizontalMargin + otherHorizontalMargin
+                        )
+                    }
+                }
+            }
+
+            val horizontalOverlap = minOf(
+                position.column + ownWidth,
+                otherPosition.column + otherWidth
+            ) - maxOf(position.column, otherPosition.column)
+            if (horizontalOverlap > CONTACT_ALIGNMENT_EPSILON_CELLS) {
+                when {
+                    otherPosition.row >= position.row + ownHeight -> {
+                        addContact(
+                            verticalContacts,
+                            direction = 1f,
+                            gap = otherPosition.row - (position.row + ownHeight),
+                            alongOffset = verticalMargin + otherVerticalMargin
+                        )
+                    }
+
+                    position.row >= otherPosition.row + otherHeight -> {
+                        addContact(
+                            verticalContacts,
+                            direction = -1f,
+                            gap = position.row - (otherPosition.row + otherHeight),
+                            alongOffset = verticalMargin + otherVerticalMargin
+                        )
+                    }
+                }
+            }
+        }
+
+        val horizontalAdjustment = if (horizontal) {
+            contactAdjustment(horizontalContacts)
+        } else {
+            ContactAdjustment(0f)
+        }
+        val verticalAdjustment = if (horizontal) {
+            ContactAdjustment(0f)
+        } else {
+            contactAdjustment(verticalContacts)
+        }
+        return position.copy(
+            row = position.row + verticalAdjustment.alongOffset,
+            column = position.column + horizontalAdjustment.alongOffset
+        )
+    }
+
+    private fun laneConstrainedOffset(vehicle: Vehicle, offset: RenderPosition): RenderPosition =
+        when (vehicle.orientation) {
+            Orientation.HORIZONTAL -> RenderPosition(0f, offset.column)
+            Orientation.VERTICAL -> RenderPosition(offset.row, 0f)
+        }
 
     fun fitForVehicle(
         vehicleLength: Int,
@@ -78,6 +239,39 @@ internal object VehicleSpriteLayout {
     }
 
     private const val VEHICLE_INSET = 0.025f
+    private const val CONTACT_ALIGNMENT_EPSILON_CELLS = 0.0001f
+
+    private fun addContact(
+        contacts: MutableList<ContactCandidate>,
+        direction: Float,
+        gap: Float,
+        alongOffset: Float
+    ) {
+        if (gap in 0f..CONTACT_ALIGNMENT_EPSILON_CELLS) {
+            contacts += ContactCandidate(direction, gap, alongOffset)
+        }
+    }
+
+    private fun contactAdjustment(contacts: List<ContactCandidate>): ContactAdjustment {
+        val nearest = contacts.minByOrNull(ContactCandidate::gap) ?: return ContactAdjustment(0f)
+        if (contacts.any {
+                it.direction != nearest.direction &&
+                    abs(it.gap - nearest.gap) <= CONTACT_ALIGNMENT_EPSILON_CELLS
+            }
+        ) return ContactAdjustment(0f)
+
+        return ContactAdjustment(
+            alongOffset = nearest.direction * nearest.alongOffset
+        )
+    }
+
+    private data class ContactCandidate(
+        val direction: Float,
+        val gap: Float,
+        val alongOffset: Float
+    )
+
+    private data class ContactAdjustment(val alongOffset: Float)
 }
 
 data class VehicleHint(
@@ -182,12 +376,7 @@ class VehicleRenderer(
     ) {
         val skin = CarSpriteCatalog.skinFor(vehicle, targetVehicleId)
         val region = spriteOrPlaceholder(skin.id, spriteRegions, placeholderRegion)
-        val fit = VehicleSpriteLayout.fitForVehicle(
-            vehicleLength = vehicle.length,
-            cellSize = cellSize,
-            sourceWidth = region.regionWidth.toFloat(),
-            sourceHeight = region.regionHeight.toFloat()
-        )
+        val fit = VehicleSpriteLayout.fitForVehicle(vehicle, targetVehicleId, cellSize)
         batch.draw(
             region,
             centerX + offsetX - fit.width / 2f,

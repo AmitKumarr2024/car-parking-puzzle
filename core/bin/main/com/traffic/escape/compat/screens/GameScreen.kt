@@ -16,6 +16,8 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.traffic.escape.compat.audio.AudioCue
 import com.traffic.escape.compat.audio.GameAudioManager
 import com.traffic.escape.compat.audio.MusicTrack
@@ -36,17 +38,20 @@ import com.traffic.escape.compat.engine.TapExitResult
 import com.traffic.escape.compat.engine.VehicleMovementController
 import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardState
+import com.traffic.escape.compat.model.ContinuousPosition
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.LevelCompletionStats
 import com.traffic.escape.compat.settings.UiSettingsRepository
 import com.traffic.escape.compat.model.Move
 import com.traffic.escape.compat.model.Orientation
+import com.traffic.escape.compat.model.Position
 import com.traffic.escape.compat.model.Vehicle
 import com.traffic.escape.compat.solver.HintPlan
 import com.traffic.escape.compat.solver.HintPlanner
 import com.traffic.escape.compat.solver.HintUnavailableReason
 import com.traffic.escape.compat.ui.BoardRenderer
+import com.traffic.escape.compat.ui.HINT_ARROW_ANIMATION_PERIOD
 import com.traffic.escape.compat.ui.CarSpriteCatalog
 import com.traffic.escape.compat.ui.CityDecorationLayout
 import com.traffic.escape.compat.ui.CityDecorationRenderer
@@ -157,6 +162,7 @@ class GameScreen(
     private val boosterInventory: BoosterInventoryRepository,
     private val coinWallet: CoinWalletRepository,
     private val optimalMoveCount: Int,
+    private val earnedStars: Int,
     private val preparedScenes: List<PreparedCityScene>,
     private val onPauseRequest: () -> Unit,
     private val onVictory: (LevelCompletionStats) -> Unit,
@@ -194,6 +200,13 @@ class GameScreen(
     private lateinit var worldProjection: WorldProjection
 
     private var state: BoardState = engine.initialState
+    private val continuousPositions = engine.vehicles.mapIndexed { index, vehicle ->
+        val position = engine.initialState.positions[index]
+        vehicle.id to ContinuousPosition(position.row.toFloat(), position.column.toFloat())
+    }.toMap().toMutableMap()
+    private val pinnedContactOffsets = mutableMapOf<String, RenderPosition>()
+    private val pendingContactAlignmentVehicleIds = mutableSetOf<String>()
+    private val pendingContactBlockerVehicleIds = mutableMapOf<String, String>()
     private val undoHistory = MoveUndoHistory()
     private val renderPositions = engine.vehicles.associate { vehicle ->
         vehicle.id to RenderPosition(0f, 0f)
@@ -218,6 +231,7 @@ class GameScreen(
     private var hintText: String? = null
     private var vehicleHint: VehicleHint? = null
     private var hintTimer = 0f
+    private var hintAnimationTimeSeconds = 0f
     private var clearPathActive = false
     private var clearPathDirty = false
     private var slowMotionRemaining = 0f
@@ -373,7 +387,12 @@ class GameScreen(
             collisionShake = collisionShake,
             elasticObstacleResponse = elasticObstacleResponse,
             hint = vehicleHint,
-            selectedVehicleId = vehicleMovementController.activeVehicleId
+            selectedVehicleId = vehicleMovementController.activeVehicleId,
+            contactAdjustedVehicleId = vehicleMovementController.activeVehicleId,
+            pinnedContactOffsets = effectivePinnedContactOffsets(),
+            hintAnimationTimeSeconds = hintAnimationTimeSeconds,
+            preferredContactVehicleId = vehicleMovementController.activeVehicleId
+                ?.let(pendingContactBlockerVehicleIds::get)
         )
         effectsRenderer.decorativeEffectsEnabled =
             uiSettings.settings.particleEffectsEnabled && !uiSettings.isReducedMotionEnabled()
@@ -414,6 +433,7 @@ class GameScreen(
             slowMotionCharges = boosterInventory.count(BoosterType.SLOW_MOTION),
             delta = dt,
             coinBalance = coinWallet.balance,
+            earnedStars = earnedStars,
             selectedFeature = selectedHudFeature ?: transitionHudFeature,
             popupContent = (selectedHudFeature ?: transitionHudFeature)?.let(::popupContent),
             clearPathActive = clearPathActive,
@@ -452,7 +472,7 @@ class GameScreen(
             val popup = popupLayout()
             val content = popupContent(selectedFeature)
             accessibleControls += ScreenAccessibilityControl(
-                label = "${selectedFeature.title}. ${selectedFeature.description}. " +
+                label = "${selectedFeature.title}. ${content.description ?: selectedFeature.description}. " +
                     "Cost: ${content.costLabel}. Available: ${content.availableLabel}.",
                 bounds = popup.panel,
                 role = AccessibilityControlRole.TEXT
@@ -531,7 +551,7 @@ class GameScreen(
                 role = AccessibilityControlRole.TEXT
             )
             hintText?.let { message ->
-                val hintBounds = com.traffic.escape.compat.ui.hintMessageBounds(layout)
+                val hintBounds = com.traffic.escape.compat.ui.hintMessageBounds(layout, controls)
                 accessibleControls += ScreenAccessibilityControl(
                     label = "Hint: $message",
                     bounds = hintBounds,
@@ -597,6 +617,10 @@ class GameScreen(
 
     private fun updateAnimation(delta: Float) {
         val stateBeforeUpdate = state
+        if (!screenPaused) {
+            hintAnimationTimeSeconds =
+                (hintAnimationTimeSeconds + delta) % HINT_ARROW_ANIMATION_PERIOD
+        }
         collisionShake.advance(delta)
         elasticObstacleResponse.advance(delta)
         if (!screenPaused) {
@@ -705,11 +729,11 @@ class GameScreen(
     )
 
     private fun renderedPositions(): Map<String, RenderPosition> {
-        engine.vehicles.forEachIndexed { index, vehicle ->
-            val position = state.positions[index]
+        engine.vehicles.forEach { vehicle ->
+            val position = continuousPositions.getValue(vehicle.id)
             val renderPosition = renderPositions.getValue(vehicle.id)
-            renderPosition.row = position.row.toFloat()
-            renderPosition.column = position.column.toFloat()
+            renderPosition.row = position.row
+            renderPosition.column = position.column
         }
         vehicleMovementController.poses().forEach { pose ->
             val renderPosition = renderPositions.getValue(pose.vehicleId)
@@ -718,6 +742,89 @@ class GameScreen(
         }
         return renderPositions
     }
+
+    private fun renderedPositionsForHitTest(): Map<String, RenderPosition> {
+        val visibleVehicles = engine.vehicles.filterNot { vehicle ->
+            engine.isVehicleCleared(state, vehicle.id) || vehicle.id in exitDrives
+        }
+        val movingVehicleId = vehicleMovementController.activeVehicleId
+        return VehicleSpriteLayout.contactAdjustedPositions(
+            vehicles = visibleVehicles,
+            targetVehicleId = level.targetVehicleId,
+            cellSize = layout.cellSize,
+            positions = renderedPositions(),
+            movingVehicleId = movingVehicleId,
+            pinnedContactOffsets = effectivePinnedContactOffsets(),
+            preferredContactVehicleId = movingVehicleId
+                ?.let(pendingContactBlockerVehicleIds::get)
+        )
+    }
+
+    private fun continuousPositionSnapshot(): Map<String, ContinuousPosition> =
+        continuousPositions.toMap()
+
+    private fun resetContinuousPositions(boardState: BoardState) {
+        engine.vehicles.forEachIndexed { index, vehicle ->
+            val position = boardState.positions[index]
+            continuousPositions[vehicle.id] =
+                ContinuousPosition(position.row.toFloat(), position.column.toFloat())
+        }
+    }
+
+    private fun stateForContinuousPositions(requireGridAlignment: Boolean = false): BoardState? {
+        val positions = mutableListOf<Position>()
+        engine.vehicles.forEach { vehicle ->
+            val position = continuousPositions[vehicle.id] ?: return null
+            val row = position.row.roundToInt()
+            val column = position.column.roundToInt()
+            if (requireGridAlignment &&
+                (abs(position.row - row) > GRID_ALIGNMENT_EPSILON ||
+                    abs(position.column - column) > GRID_ALIGNMENT_EPSILON)
+            ) return null
+            positions += Position(row, column)
+        }
+        return state.copy(positions = positions).takeIf(engine::isValidState)
+    }
+
+    private fun gridAlignedState(): BoardState? = stateForContinuousPositions(requireGridAlignment = true)
+
+    private fun updatePinnedContactOffset(
+        vehicleId: String,
+        boardState: BoardState,
+        preferredContactVehicleId: String? = null
+    ) {
+        val contactVehicles = engine.vehicles.filterNot { currentVehicle ->
+            engine.isVehicleCleared(boardState, currentVehicle.id) ||
+                currentVehicle.id in boardState.departingVehicleIds ||
+                currentVehicle.id in exitDrives
+        }
+        val vehicle = contactVehicles.firstOrNull { it.id == vehicleId } ?: return
+        val positions = continuousPositions.mapValues { (currentVehicleId, position) ->
+            val pinnedOffset = pinnedContactOffsets[currentVehicleId]
+                ?.takeIf { currentVehicleId != vehicleId }
+            RenderPosition(
+                position.row + (pinnedOffset?.row ?: 0f),
+                position.column + (pinnedOffset?.column ?: 0f)
+            )
+        }
+        val position = positions.getValue(vehicleId)
+        val adjusted = VehicleSpriteLayout.contactAdjustedPosition(
+            vehicle,
+            level.targetVehicleId,
+            layout.cellSize,
+            contactVehicles,
+            positions,
+            preferredContactVehicleId = preferredContactVehicleId
+        )
+        val offset = RenderPosition(adjusted.row - position.row, adjusted.column - position.column)
+        if (offset.row == 0f && offset.column == 0f) {
+            pinnedContactOffsets.remove(vehicleId)
+        } else {
+            pinnedContactOffsets[vehicleId] = offset
+        }
+    }
+
+    private fun effectivePinnedContactOffsets(): Map<String, RenderPosition> = pinnedContactOffsets
 
     private fun screenToWorld(screenX: Int, screenY: Int): Vector3 {
         pointerWorld.set(screenX.toFloat(), screenY.toFloat(), 0f)
@@ -754,11 +861,15 @@ class GameScreen(
         dailyRunId = UUID.randomUUID().toString()
         notifiedVehicleExitIds.clear()
         experiencedObstructionOrRollback = false
+        pinnedContactOffsets.clear()
+        pendingContactAlignmentVehicleIds.clear()
+        pendingContactBlockerVehicleIds.clear()
         hintGeneration++
         hintSearchState = null
         hintBudget.refill()
         exitDrives.keys.toList().forEach(audioManager::stopVehicleDrivingSound)
         state = engine.initialState
+        resetContinuousPositions(state)
         undoHistory.clear()
         vehicleMovementController.reset()
         moveCounter.reset()
@@ -856,14 +967,25 @@ class GameScreen(
     }
 
     private fun requestHintPlan(purpose: HintPurpose) {
-        if (hintSearchState == state) {
+        val requestedState = gridAlignedState()
+        if (requestedState == null) {
+            if (purpose == HintPurpose.CLEAR_PATH) {
+                clearPathActive = false
+                clearPathDirty = false
+            }
+            hintSearchState = null
+            hintText = "Hints require cars aligned to grid cells"
+            vehicleHint = null
+            hintTimer = HINT_DISPLAY_SECONDS
+            return
+        }
+        if (hintSearchState == requestedState) {
             hintText = "Finding hint..."
             vehicleHint = null
             hintTimer = HINT_DISPLAY_SECONDS
             return
         }
         val generation = ++hintGeneration
-        val requestedState = state
         hintSearchState = requestedState
         vehicleHint = null
         hintText = if (purpose == HintPurpose.CLEAR_PATH) "Finding clear path..." else "Finding hint..."
@@ -873,7 +995,7 @@ class GameScreen(
             Gdx.app.postRunnable {
                 if (generation != hintGeneration) return@postRunnable
                 if (hintSearchState == requestedState) hintSearchState = null
-                if (screenPaused || winVisible || requestedState != state) {
+                if (screenPaused || winVisible || requestedState != gridAlignedState()) {
                     if (clearPathActive) clearPathDirty = true
                     return@postRunnable
                 }
@@ -912,6 +1034,7 @@ class GameScreen(
                             if (activatingClearPath) audioManager.play(AudioCue.BOOSTER_ACTIVATION)
                         }
                         vehicleHint = VehicleHint(result.move.vehicleId, result.direction)
+                        hintAnimationTimeSeconds = 0f
                         hintText = if (purpose == HintPurpose.CLEAR_PATH) {
                             clearPathStepMessage(
                                 result.remainingMoves,
@@ -959,26 +1082,60 @@ class GameScreen(
     }
 
     private fun completeVehicleMotion(completion: com.traffic.escape.compat.engine.VehicleMotionCompletion) {
-        completion.move?.let { move ->
-            when (val applied = engine.applyMove(state, move)) {
-                is com.traffic.escape.compat.engine.MoveResult.Success -> {
-                    undoHistory.record(
-                        applied,
+        val shouldPinContactOffset =
+            completion.vehicleId in pendingContactAlignmentVehicleIds
+        val preferredContactVehicleId =
+            pendingContactBlockerVehicleIds.remove(completion.vehicleId)
+        if (shouldPinContactOffset) {
+            pendingContactAlignmentVehicleIds.remove(completion.vehicleId)
+        }
+        if (completion.moved && completion.exitRequested) {
+            continuousPositions[completion.vehicleId] = completion.finalPosition
+            stateForContinuousPositions()?.let { state = it }
+        } else if (completion.moved) {
+            val previousPositions = continuousPositionSnapshot()
+            continuousPositions[completion.vehicleId] = completion.finalPosition
+            val committedState = stateForContinuousPositions()
+            if (committedState == null) {
+                val vehicleIndex = engine.vehicles.indexOfFirst { it.id == completion.vehicleId }
+                check(vehicleIndex >= 0) { "Unknown vehicle '${completion.vehicleId}' completed a drag." }
+                val savedPosition = state.positions[vehicleIndex]
+                continuousPositions[completion.vehicleId] = ContinuousPosition(
+                    savedPosition.row.toFloat(),
+                    savedPosition.column.toFloat()
+                )
+                experiencedObstructionOrRollback = true
+                if (shouldPinContactOffset) {
+                    updatePinnedContactOffset(
+                        completion.vehicleId,
                         state,
-                        moveCounter.moves,
-                        exitRequested = completion.exitRequested,
-                        isValidState = engine::isValidState
+                        preferredContactVehicleId
                     )
-                    state = applied.state
-                    if (!completion.exitRequested) {
-                        moveCounter.record(applied)
-                        audioManager.play(AudioCue.VEHICLE_MOVED)
-                    }
                 }
-                is com.traffic.escape.compat.engine.MoveResult.Failure -> {
-                    error("Vehicle movement controller generated an illegal move: ${applied.reason}")
-                }
+            } else {
+                undoHistory.recordContinuous(
+                    previousState = state,
+                    previousPositions = previousPositions,
+                    movesBefore = moveCounter.moves,
+                    movedVehicleId = completion.vehicleId,
+                    isValidState = engine::isValidState
+                )
+                state = committedState
+                updatePinnedContactOffset(
+                    completion.vehicleId,
+                    state,
+                    preferredContactVehicleId
+                )
+                moveCounter.recordMovement()
+                audioManager.play(AudioCue.VEHICLE_MOVED)
+                if (clearPathActive) clearPathDirty = true
             }
+        } else if (shouldPinContactOffset) {
+            updatePinnedContactOffset(
+                completion.vehicleId,
+                state,
+                preferredContactVehicleId
+            )
         }
         if (completion.exitRequested) {
             startVehicleExit(completion.vehicleId, completion.exitDirection)
@@ -999,6 +1156,11 @@ class GameScreen(
         hintGeneration++
         hintSearchState = null
         state = previous.state
+        if (previous.continuousPositions.isNotEmpty()) {
+            continuousPositions.clear()
+            continuousPositions.putAll(previous.continuousPositions)
+        }
+        updatePinnedContactOffset(previous.movedVehicleId, state)
         moveCounter.restore(previous.moves)
         vehicleMovementController.reset()
         hintText = null
@@ -1017,15 +1179,15 @@ class GameScreen(
         val availability = when (feature) {
             GameplayHudFeature.UNDO -> {
                 val canUndo = canUndoLastMove()
-                PopupAvailability("FREE", if (canUndo) "READY" else "UNAVAILABLE", canUndo, 0)
+                PopupAvailability("Free", if (canUndo) "Ready" else "Unavailable", canUndo, 0)
             }
             GameplayHudFeature.CLEAR_PATH -> {
                 val usesCharge = clearPathCharges > 0 || clearPathActive
                 val price = coinWallet.cost(CoinPurchase.CLEAR_PATH)
                 val cost = if (usesCharge) 0 else price
                 PopupAvailability(
-                    "$price COINS",
-                    if (clearPathActive) "ACTIVE" else "$clearPathCharges CHARGES",
+                    "$price Coins",
+                    if (clearPathActive) "Active" else "$clearPathCharges Charges",
                     canStartAction && (usesCharge || coinWallet.balance >= cost),
                     cost
                 )
@@ -1035,8 +1197,8 @@ class GameScreen(
                 val price = coinWallet.cost(CoinPurchase.SLOW_MOTION)
                 val cost = if (usesCharge) 0 else price
                 PopupAvailability(
-                    "$price COINS",
-                    if (slowMotionRemaining > 0f) "ACTIVE" else "$slowMotionCharges CHARGES",
+                    "$price Coins",
+                    if (slowMotionRemaining > 0f) "Active" else "$slowMotionCharges Charges",
                     canStartAction && slowMotionRemaining <= 0f &&
                         (usesCharge || coinWallet.balance >= cost),
                     cost
@@ -1047,8 +1209,8 @@ class GameScreen(
                 val price = coinWallet.cost(CoinPurchase.HINT)
                 val cost = if (usesCharge) 0 else price
                 PopupAvailability(
-                    "$price COINS",
-                    "${hintBudget.remaining} FREE USES",
+                    "$price Coins",
+                    "${hintBudget.remaining} Free Uses",
                     canStartAction && (usesCharge || coinWallet.balance >= cost),
                     cost
                 )
@@ -1075,7 +1237,15 @@ class GameScreen(
                 GameplayHudFeature.SLOW_MOTION -> slowMotionCharges.takeIf { it > 0 }
                 GameplayHudFeature.HINT -> hintBudget.remaining
             },
-            message = message
+            message = message,
+            description = if (feature == GameplayHudFeature.SLOW_MOTION) {
+                "Slows visual effects for ${SLOW_MOTION_DURATION_SECONDS.toInt()} seconds, then returns to normal."
+            } else {
+                feature.description
+            },
+            slowMotionDurationSeconds = if (feature == GameplayHudFeature.SLOW_MOTION) {
+                SLOW_MOTION_DURATION_SECONDS.toInt()
+            } else null
         )
     }
 
@@ -1095,12 +1265,11 @@ class GameScreen(
                 hintSearchState == null)
 
     private fun popupLayout(): GameplayHudPopupLayout {
-        return GameplayHudPopupLayout.create(
-            layout.screenWidth,
-            layout.screenHeight,
-            gameplayBoardBounds().top,
-            controls.topHud.bottom
-        )
+        val screenWidth = layout.screenWidth
+        val screenHeight = layout.screenHeight
+        val boardTop = gameplayBoardBounds().top
+        val topHudBottom = controls.headerBounds.bottom
+        return GameplayHudPopupLayout.create(screenWidth, screenHeight, boardTop, topHudBottom)
     }
 
     private fun openFeaturePopup(control: GameControl) {
@@ -1207,14 +1376,14 @@ class GameScreen(
             }
             is TapExitResult.Blocked -> {
                 experiencedObstructionOrRollback = true
-                collisionShake.start(vehicleId)
+                startExitCollisionShake(vehicleId, result.blockerId, requestedDirection)
                 audioManager.play(AudioCue.INVALID_MOVE)
                 hintText = "Blocked by another vehicle"
                 vehicleHint = null
                 hintTimer = COLLISION_FEEDBACK_SECONDS
             }
             is TapExitResult.Waiting -> {
-                collisionShake.start(vehicleId)
+                startExitCollisionShake(vehicleId, result.blockerId, requestedDirection)
             }
             TapExitResult.Ignored -> Unit
         }
@@ -1250,6 +1419,24 @@ class GameScreen(
             }
         }
         audioManager.play(AudioCue.VEHICLE_BUMP)
+    }
+
+    private fun startExitCollisionShake(
+        vehicleId: String,
+        struckVehicleId: String?,
+        requestedDirection: Int?
+    ) {
+        val vehicle = engine.vehicles.first { it.id == vehicleId }
+        val direction = requestedDirection?.compareTo(0)?.takeIf { it != 0 } ?: when (vehicle.frontSide) {
+            ExitSide.LEFT, ExitSide.TOP -> -1
+            ExitSide.RIGHT, ExitSide.BOTTOM -> 1
+        }
+        collisionShake.startImpact(
+            movingVehicleId = vehicleId,
+            struckVehicleId = struckVehicleId,
+            normalX = if (vehicle.orientation == Orientation.HORIZONTAL) direction.toFloat() else 0f,
+            normalY = if (vehicle.orientation == Orientation.VERTICAL) -direction.toFloat() else 0f
+        )
     }
 
     private fun maximumVehicleSpeed(vehicle: Vehicle): Float =
@@ -1295,37 +1482,56 @@ class GameScreen(
                 return true
             }
             val control = activeGameControlAt(uiPoint.x, uiPoint.y)
-            if (control != null) {
-                if (!pointerCapture.capture(pointer)) return true
-                pressedControl = control
-                pressedControlInside = true
-                return true
-            }
-            val world = screenToWorld(screenX, screenY)
-            if (winVisible) {
-                if (uiLayout.containsCompletionAction(world.x, world.y)) {
-                    pointerCapture.capture(pointer)
-                    completionActionPressed = true
+            if (winVisible || engine.isLevelComplete(state)) {
+                if (control != null) {
+                    if (!pointerCapture.capture(pointer)) return true
+                    pressedControl = control
+                    pressedControlInside = true
+                    return true
+                }
+                if (winVisible) {
+                    val world = screenToWorld(screenX, screenY)
+                    if (uiLayout.containsCompletionAction(world.x, world.y)) {
+                        pointerCapture.capture(pointer)
+                        completionActionPressed = true
+                    }
                 }
                 return true
             }
-            if (engine.isLevelComplete(state)) return true
             if (vehicleMovementController.isDragging) return true
+
+            val world = screenToWorld(screenX, screenY)
             val logical = worldProjection.unproject(world.x, world.y)
-            val vehicleId = when (
-                val target = resolveGameplayInputTarget(
-                    control,
-                    VehicleTouchGeometry.hitTest(engine, state, layout, logical.x, logical.y)
+            val vehicleId = VehicleTouchGeometry.hitTest(
+                engine,
+                state,
+                layout,
+                logical.x,
+                logical.y,
+                renderedPositionsForHitTest()
+            )
+            val selectedVehicleId = when (val target = resolveGameplayInputTarget(control, vehicleId)) {
+                is GameplayInputTarget.Control -> {
+                    if (!pointerCapture.capture(pointer)) return true
+                    pressedControl = target.control
+                    pressedControlInside = true
+                    return true
+                }
+                is GameplayInputTarget.Vehicle -> target.vehicleId
+                null -> return false
+            }
+            if (vehicleMovementController.isMoving(selectedVehicleId)) return true
+            if (!pointerCapture.capture(pointer)) return true
+            val vehicle = engine.vehicles.first { it.id == selectedVehicleId }
+            if (vehicleMovementController.begin(
+                    state,
+                    selectedVehicleId,
+                    maximumVehicleSpeed(vehicle),
+                    continuousPositionSnapshot()
                 )
             ) {
-                is GameplayInputTarget.Vehicle -> target.vehicleId
-                is GameplayInputTarget.Control, null -> return false
-            }
-            if (vehicleMovementController.isMoving(vehicleId)) return true
-            if (!pointerCapture.capture(pointer)) return true
-            val vehicle = engine.vehicles.first { it.id == vehicleId }
-            if (vehicleMovementController.begin(state, vehicleId, maximumVehicleSpeed(vehicle))) {
-                dragVehicleId = vehicleId
+                dragVehicleId = selectedVehicleId
+                pendingContactAlignmentVehicleIds += selectedVehicleId
                 dragStartAxisCoordinate = VehicleTouchGeometry.axisCoordinate(
                     vehicle,
                     layout,
@@ -1341,18 +1547,8 @@ class GameScreen(
             return true
         }
 
-        override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
-            if (!pointerCapture.isCaptured) return false
-            if (!pointerCapture.owns(pointer)) return true
-            if (modalTouchCaptured) return true
-            val control = pressedControl
-            if (control != null) {
-                val uiPoint = screenToUi(screenX, screenY)
-                pressedControlInside = activeGameControlAt(uiPoint.x, uiPoint.y) == control
-                return true
-            }
-            if (completionActionPressed) return true
-            val vehicleId = dragVehicleId ?: return false
+        private fun applyVehicleDragPointer(screenX: Int, screenY: Int) {
+            val vehicleId = dragVehicleId ?: return
             val vehicle = engine.vehicles.first { it.id == vehicleId }
             val world = screenToWorld(screenX, screenY)
             val logical = worldProjection.unproject(world.x, world.y)
@@ -1365,10 +1561,30 @@ class GameScreen(
             if (!dragMovementStarted && kotlin.math.abs(delta) >= DRAG_START_THRESHOLD_CELLS) {
                 clearanceTimer.start()
                 dragMovementStarted = true
+                pendingContactAlignmentVehicleIds += vehicleId
             }
             vehicleMovementController.dragTo(state, delta)?.let {
+                if (it.struckVehicleId != null) {
+                    pendingContactAlignmentVehicleIds += it.movingVehicleId
+                    pendingContactBlockerVehicleIds[it.movingVehicleId] = it.struckVehicleId
+                }
                 recordVehicleImpact(it, collisionAttemptId)
             }
+        }
+
+        override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
+            if (!pointerCapture.isCaptured) return false
+            if (!pointerCapture.owns(pointer)) return true
+            if (modalTouchCaptured) return true
+            val control = pressedControl
+            if (control != null) {
+                val uiPoint = screenToUi(screenX, screenY)
+                pressedControlInside = activeGameControlAt(uiPoint.x, uiPoint.y) == control
+                return true
+            }
+            if (completionActionPressed) return true
+            if (dragVehicleId == null) return false
+            applyVehicleDragPointer(screenX, screenY)
             return true
         }
 
@@ -1420,6 +1636,7 @@ class GameScreen(
                 return true
             }
             if (dragVehicleId != null) {
+                applyVehicleDragPointer(screenX, screenY)
                 if (dragMovementStarted) uiSettings.vibrateIfEnabled()
                 vehicleMovementController.release()
             }
@@ -1445,7 +1662,12 @@ class GameScreen(
         }
 
         fun cancelGesture() {
-            if (dragVehicleId != null) vehicleMovementController.cancelDrag()
+            val vehicleId = dragVehicleId
+            if (vehicleId != null) {
+                vehicleMovementController.cancelDrag()
+                pendingContactAlignmentVehicleIds.remove(vehicleId)
+                pendingContactBlockerVehicleIds.remove(vehicleId)
+            }
             clearGestureState()
         }
 
@@ -1464,6 +1686,8 @@ class GameScreen(
             if (hudPopupTransitionProgress < HUD_POPUP_TRANSITION_COMPLETE) {
                 return PopupTouchAction.NONE
             }
+            val feature = selectedHudFeature ?: transitionHudFeature
+                ?: return PopupTouchAction.NONE
             val popup = popupLayout()
             return when {
                 popup.closeButton.contains(x, y) -> PopupTouchAction.DISMISS
@@ -1554,6 +1778,7 @@ class GameScreen(
         const val HUD_POPUP_TRANSITION_DURATION_SECONDS = 0.24f
         const val HUD_POPUP_TRANSITION_COMPLETE = 1f
         const val DRAG_START_THRESHOLD_CELLS = 0.08f
+        const val GRID_ALIGNMENT_EPSILON = 0.025f
         const val SLOW_MOTION_DURATION_SECONDS = 8f
     }
 

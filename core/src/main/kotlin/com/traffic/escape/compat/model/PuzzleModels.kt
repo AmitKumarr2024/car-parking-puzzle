@@ -20,6 +20,12 @@ enum class LevelDifficulty {
 
 data class Position(val row: Int, val column: Int)
 
+data class ContinuousPosition(val row: Float, val column: Float) {
+    init {
+        require(row.isFinite() && column.isFinite())
+    }
+}
+
 data class Vehicle(
     val id: String,
     val orientation: Orientation,

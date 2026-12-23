@@ -12,8 +12,8 @@ internal fun resolveGameplayInputTarget(
     vehicleId: String?
 ): GameplayInputTarget? =
     when {
-        control != null -> GameplayInputTarget.Control(control)
         vehicleId != null -> GameplayInputTarget.Vehicle(vehicleId)
+        control != null -> GameplayInputTarget.Control(control)
         else -> null
     }
 

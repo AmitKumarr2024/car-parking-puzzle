@@ -13,7 +13,11 @@ import com.traffic.escape.compat.ui.UiAssetCatalog
 import com.traffic.escape.compat.ui.formatCoinBalance
 import com.traffic.escape.compat.ui.formatHintBadgeCount
 import com.traffic.escape.compat.ui.formatLevelNumber
+import com.traffic.escape.compat.ui.footerCountBadgeBounds
+import com.traffic.escape.compat.ui.hintFooterCountBadgeBounds
 import com.traffic.escape.compat.ui.fitHudTextScale
+import com.traffic.escape.compat.ui.layoutHintMessageText
+import com.traffic.escape.compat.ui.splitClearPathHintMessage
 import com.traffic.escape.compat.ui.textFitScale
 import com.traffic.escape.compat.ui.hintMessageBounds
 import com.traffic.escape.compat.ui.wrapHintMessage
@@ -46,6 +50,77 @@ class GameUiLayoutTest {
         assertEquals("10", formatHintBadgeCount(10))
         assertEquals("99", formatHintBadgeCount(99))
         assertEquals("99+", formatHintBadgeCount(100))
+    }
+
+    @Test
+    fun `footer count badges stay readable and anchored to each button corner`() {
+        listOf(
+            UiBounds(0f, 0f, 56f, 56f),
+            UiBounds(32f, 8f, 44f, 44f),
+            UiBounds(100f, 0f, 80f, 64f)
+        ).forEach { button ->
+            val badge = footerCountBadgeBounds(button, availableRightSpace = 8f)
+            val badgeSize = minOf(button.width, button.height) * 0.32f
+
+            assertEquals(badgeSize, badge.width, 0.001f)
+            assertEquals(badgeSize, badge.height, 0.001f)
+            assertTrue(badge.left + badge.width / 2f < button.right)
+            assertEquals(button.top, badge.bottom + badge.height / 2f, 0.001f)
+            assertTrue(badge.left > button.left + button.width * 0.6f)
+            assertTrue(badge.bottom > button.bottom + button.height * 0.6f)
+            assertTrue(badge.right > button.right && badge.bottom < button.top)
+            assertTrue(badge.right <= button.right + 8f)
+        }
+    }
+
+    @Test
+    fun `hint count badge is visible and flush with the button corner`() {
+        listOf(
+            UiBounds(0f, 0f, 56f, 56f),
+            UiBounds(32f, 8f, 44f, 44f),
+            UiBounds(100f, 0f, 80f, 64f)
+        ).forEach { button ->
+            val badge = hintFooterCountBadgeBounds(button)
+            val badgeSize = minOf(button.width, button.height) * 0.46f
+
+            assertEquals(badgeSize, badge.width, 0.001f)
+            assertEquals(badgeSize, badge.height, 0.001f)
+            assertEquals(button.right, badge.right, 0.001f)
+            assertEquals(button.top, badge.top, 0.001f)
+            assertTrue(badge.left > button.left + button.width * 0.5f)
+            assertTrue(badge.bottom > button.bottom + button.height * 0.5f)
+        }
+    }
+
+    @Test
+    fun `footer badges respect tight neighboring-control spacing`() {
+        listOf(320f to 720f, 390f to 844f, 720f to 1600f).forEach { (width, height) ->
+            val screen = GameLayout.create(width, height)
+            val controls = GameControlsLayout.create(screen)
+            val hud = GameHudLayout.create(screen, controls)
+            val neighboringBounds = listOf(
+                hud.undoButton to hud.clearPathButton.left,
+                hud.clearPathButton to hud.coinBalance.left,
+                hud.slowMotionButton to hud.hintButton.left,
+                hud.hintButton to width
+            )
+
+            neighboringBounds.forEach { (button, nextLeft) ->
+                val gap = (nextLeft - button.right).coerceAtLeast(0f)
+                val badge = footerCountBadgeBounds(button, gap)
+                assertTrue(badge.right <= nextLeft + 0.001f)
+            }
+        }
+    }
+
+    @Test
+    fun `Galaxy M12 top HUD buttons have 48 pixel touch bounds`() {
+        val controls = GameControlsLayout.create(720f, 1600f)
+
+        assertEquals(48f, controls.pause.width, 0.001f)
+        assertEquals(48f, controls.pause.height, 0.001f)
+        assertEquals(48f, controls.restart.width, 0.001f)
+        assertEquals(48f, controls.restart.height, 0.001f)
     }
 
     @Test
@@ -166,17 +241,96 @@ class GameUiLayoutTest {
     }
 
     @Test
-    fun `collision message panel scales to phone screen bounds`() {
-        listOf(320f to 720f, 400f to 800f, 720f to 1600f).forEach { (width, height) ->
-            val screen = GameLayout.create(width, height)
-            val panel = hintMessageBounds(screen)
+    fun `hint message layout fits every line into the shared text area`() {
+        val message = "Clear Path (4 moves): move target-car-identifier right 12 spaces to the exit"
+        val maxWidth = 18f
+        val maxHeight = 10f
+        val lineHeight = 4f
+        val messageLayout = layoutHintMessageText(
+            message,
+            maxWidth,
+            maxHeight,
+            lineHeight
+        ) { it.length.toFloat() }
 
-            assertTrue(panel.width <= width * 0.74f + 0.01f)
-            assertTrue(panel.height <= height * 0.12f + 0.01f)
-            assertEquals(3f, panel.width / panel.height, 0.001f)
-            assertTrue(panel.left >= 0f && panel.right <= width)
-            assertTrue(panel.bottom >= 0f && panel.top <= height)
+        assertTrue(messageLayout.lines.size > 1)
+        assertEquals("Clear Path (4 moves)", messageLayout.heading)
+        assertEquals(
+            "Move target-car-identifier right 12 spaces to the exit",
+            messageLayout.lines.joinToString(" ")
+        )
+        assertEquals(
+            "Clear Path (4 moves): Move target-car-identifier right 12 spaces to the exit",
+            "${messageLayout.heading}: ${messageLayout.lines.joinToString(" ")}"
+        )
+        val longestLine = (messageLayout.lines + messageLayout.heading!!).maxOf { it.length }
+        assertTrue(longestLine * messageLayout.scale <= maxWidth + 0.001f)
+        val totalLineCount = messageLayout.lines.size + 1
+        assertTrue(
+            messageLayout.lineAdvance * totalLineCount + messageLayout.headingGap <=
+                maxHeight + 0.001f
+        )
+        assertTrue(messageLayout.scale < 1f)
+    }
+
+    @Test
+    fun `only clear path instructions get a separate heading`() {
+        val clearPathMessage = splitClearPathHintMessage(
+            "Clear Path (5 moves): move h-lower-lane right 2 spaces"
+        )
+        val regularMessage = splitClearPathHintMessage("Blocked by another vehicle")
+
+        assertEquals("Clear Path (5 moves)", clearPathMessage?.heading)
+        assertEquals("Move h-lower-lane right 2 spaces", clearPathMessage?.instruction)
+        assertEquals(null, regularMessage)
+    }
+
+    @Test
+    fun `short hint layout preserves its preferred text scale`() {
+        val messageLayout = layoutHintMessageText(
+            "Blocked by another vehicle",
+            maxWidth = 100f,
+            maxHeight = 40f,
+            lineHeight = 20f
+        ) { it.length.toFloat() }
+
+        assertEquals(listOf("Blocked by another vehicle"), messageLayout.lines)
+        assertEquals(1f, messageLayout.scale)
+        assertEquals(20f, messageLayout.lineAdvance)
+        assertEquals(null, messageLayout.heading)
+    }
+
+    @Test
+    fun `collision message panel scales to phone screen bounds`() {
+        listOf(
+            320f to 720f,
+            360f to 640f,
+            400f to 800f,
+            411f to 915f,
+            720f to 1600f
+        ).forEach { (width, height) ->
+            listOf(BoardSize(12, 12), BoardSize(12, 8)).forEach { boardSize ->
+                val screen = GameLayout.create(width, height, boardSize)
+                val controls = GameControlsLayout.create(screen)
+                val panel = hintMessageBounds(screen, controls)
+                val boardRoadBottom =
+                    screen.boardBottom - height * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
+
+                assertTrue(panel.width <= width * 0.96f + 0.01f)
+                assertTrue(panel.height <= height * 0.44f / 3f + 0.01f)
+                assertEquals(3f, panel.width / panel.height, 0.001f)
+                assertTrue(panel.left >= 0f && panel.right <= width)
+                assertTrue(panel.bottom >= controls.footerButtons.maxOf { it.top } + height * 0.01f - 0.01f)
+                assertTrue(panel.top < boardRoadBottom)
+            }
         }
+
+        val screen = GameLayout.create(411f, 915f, BoardSize(12, 8))
+        val previousHeight = minOf(screen.screenWidth * 0.74f, screen.screenHeight * 0.35f) / 3f
+        val panel = hintMessageBounds(screen, GameControlsLayout.create(screen))
+        assertTrue(panel.width >= screen.screenWidth * 0.95f)
+        assertTrue(panel.height > previousHeight)
+        assertTrue(panel.bottom < screen.screenHeight * 0.17f)
     }
 
     @Test
@@ -199,13 +353,7 @@ class GameUiLayoutTest {
                     screen.boardHeight
                 )
 
-                assertEquals(
-                    UiAssetCatalog.sprite("gameplay-top-hud").width.toFloat() /
-                        UiAssetCatalog.sprite("gameplay-top-hud").height,
-                    hud.topBar.width / hud.topBar.height,
-                    0.01f
-                )
-                assertFalse(overlaps(board, hud.topBar), "Board overlaps the unified HUD at ${width}x$height.")
+                assertFalse(overlaps(board, hud.headerBounds), "Board overlaps the header at ${width}x$height.")
                 hud.reservedBounds.forEach { reserved ->
                     assertFalse(overlaps(board, reserved), "Board overlaps $reserved at ${width}x$height.")
                 }
@@ -233,51 +381,48 @@ class GameUiLayoutTest {
             val controls = GameControlsLayout.create(width, height)
             val hud = GameHudLayout.create(screen, controls)
             val statusCards = listOf(hud.movePanel, hud.levelPanel, hud.carsPanel)
-            val topHudSprite = UiAssetCatalog.sprite("gameplay-top-hud")
             val topMargin = minOf(6f, width * 0.015f)
-            val oldPauseSize = minOf(60f, minOf(width * 0.14f, height * 0.12f))
-                .coerceAtLeast(44f)
 
-            assertEquals(controls.topHud, hud.topBar)
-            assertEquals(hud.topBar, hud.statusPanel)
-            assertEquals(width / 2f, hud.topBar.left + hud.topBar.width / 2f, 0.01f)
-            assertEquals(
-                topHudSprite.width.toFloat() / topHudSprite.height,
-                hud.topBar.width / hud.topBar.height,
-                0.01f
-            )
-            assertTrue(hud.topBar.height <= oldPauseSize + 0.01f)
-            assertTrue(hud.topBar.width >= width * 0.96f)
-            assertTrue(hud.topBar.top <= height - topMargin + 0.01f)
-            assertTrue(hud.topBar.left >= 0f && hud.topBar.right <= width)
+            assertEquals(controls.headerBounds, hud.headerBounds)
+            assertEquals(width / 2f, hud.headerBounds.left + hud.headerBounds.width / 2f, 0.01f)
+            assertTrue(hud.headerBounds.top <= height - topMargin + 0.01f)
+            assertTrue(hud.headerBounds.left >= 0f && hud.headerBounds.right <= width)
+            assertTrue(hud.headerBounds.width >= width * 0.94f)
             hud.reservedBounds.forEach { bounds ->
                 assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
                 assertTrue(bounds.right <= width && bounds.top <= height)
             }
-            assertTrue(hud.levelText.width > 0f)
-            assertTrue(hud.levelValue.width >= hud.topBar.width * 0.06f)
-            assertEquals(hud.levelPanel, hud.levelText)
-            assertEquals(hud.topBar.left + hud.topBar.width * 0.125f, hud.movePanel.left, 0.01f)
-            assertEquals(hud.movePanel.right, hud.levelPanel.left, 0.01f)
-            assertEquals(hud.levelPanel.right, hud.carsPanel.left, 0.01f)
-            assertEquals(hud.topBar.left + hud.topBar.width * 0.875f, hud.carsPanel.right, 0.01f)
+            assertTrue(hud.levelValue.width > 0f)
+            assertTrue(controls.pause.right < hud.movePanel.left)
+            assertTrue(hud.movePanel.right < hud.levelPanel.left)
+            assertTrue(hud.levelPanel.right < hud.carsPanel.left)
+            assertTrue(hud.carsPanel.right < controls.restart.left)
             assertEquals(3, statusCards.size)
-            assertEquals(hud.topBar.bottom, hud.movePanel.bottom, 0.01f)
-            assertEquals(hud.topBar.bottom, hud.carsPanel.bottom, 0.01f)
-            assertEquals(hud.topBar.height, hud.movePanel.height, 0.01f)
-            assertEquals(hud.topBar.height, hud.carsPanel.height, 0.01f)
-            assertTrue(hud.levelPanel.bottom < hud.topBar.bottom)
-            assertTrue(hud.levelPanel.height > hud.topBar.height)
-            assertTrue(hud.levelColumn.width < hud.levelPanel.width)
-            assertTrue(hud.levelColumn.top <= height)
-            assertTrue(hud.levelValue.bottom >= hud.levelColumn.bottom)
-            assertTrue(hud.levelValue.top <= hud.levelColumn.top)
-            listOf(hud.movesValue, hud.carsValue).forEach { value ->
-                assertTrue(hud.topBar.contains(value.left, value.bottom))
-                assertTrue(hud.topBar.contains(value.right, value.top))
+            assertEquals(hud.headerBounds.bottom, hud.levelPanel.bottom, 0.01f)
+            assertTrue(hud.levelPanel.height > hud.movePanel.height)
+            assertEquals(hud.movePanel.bottom, hud.carsPanel.bottom, 0.01f)
+            assertEquals(hud.movePanel.height, hud.carsPanel.height, 0.01f)
+            assertTrue(hud.levelPanel.top <= height)
+            assertTrue(hud.levelValue.bottom >= hud.levelPanel.bottom)
+            assertTrue(hud.levelValue.top <= hud.levelPanel.top)
+            assertTrue(hud.movesIcon.right < hud.movesLabel.left + hud.movesLabel.width)
+            assertTrue(hud.movesLabel.right < hud.movesValue.left)
+            assertTrue(hud.carsIcon.right < hud.carsLabel.left + hud.carsLabel.width)
+            assertTrue(hud.carsLabel.right < hud.carsValue.left)
+            listOf(
+                hud.movesIcon, hud.movesLabel, hud.movesValue, hud.carsIcon,
+                hud.carsLabel, hud.carsValue, hud.levelValue
+            ).forEach { bounds ->
+                val panel = when (bounds) {
+                    hud.movesIcon, hud.movesLabel, hud.movesValue -> hud.movePanel
+                    hud.carsIcon, hud.carsLabel, hud.carsValue -> hud.carsPanel
+                    else -> hud.levelPanel
+                }
+                assertTrue(panel.contains(bounds.left, bounds.bottom))
+                assertTrue(panel.contains(bounds.right, bounds.top))
             }
             val separatePanels = listOf(
-                hud.topBar,
+                hud.headerBounds,
                 controls.undo,
                 controls.clearPath,
                 controls.slowMotion,
@@ -360,13 +505,12 @@ class GameUiLayoutTest {
                 )
             )
             assertEquals(
-                controls.topHud.left + controls.topHud.width * 0.059f,
+                controls.headerBounds.left + controls.pause.width / 2f,
                 controls.pause.left + controls.pause.width / 2f,
                 0.01f
             )
             assertEquals(
-                (controls.topHud.left + controls.topHud.width * 0.946f)
-                    .coerceIn(controls.restart.width / 2f, width - controls.restart.width / 2f),
+                controls.headerBounds.right - controls.restart.width / 2f,
                 controls.restart.left + controls.restart.width / 2f,
                 0.01f
             )
@@ -419,11 +563,13 @@ class GameUiLayoutTest {
             val controls = GameControlsLayout.create(width, height)
             val hud = GameHudLayout.create(screen, controls)
 
-            assertEquals(hud.levelPanel, hud.levelText)
-            assertTrue(hud.levelPanel.height > hud.topBar.height)
-            assertTrue(hud.levelPanel.bottom < hud.topBar.bottom)
-            assertTrue(hud.levelValue.bottom >= hud.levelColumn.bottom)
-            assertTrue(hud.levelValue.top <= hud.levelColumn.top)
+            assertTrue(hud.levelPanel.height > hud.movePanel.height)
+            assertTrue(hud.levelValue.bottom >= hud.levelPanel.bottom)
+            assertTrue(hud.levelValue.top <= hud.levelPanel.top)
+            assertTrue(hud.movesValue.left >= hud.movePanel.left)
+            assertTrue(hud.movesValue.right <= hud.movePanel.right)
+            assertTrue(hud.carsValue.left >= hud.carsPanel.left)
+            assertTrue(hud.carsValue.right <= hud.carsPanel.right)
 
             listOf(
                 hud.levelValue.width * 0.95f to hud.levelValue.height * 0.92f,

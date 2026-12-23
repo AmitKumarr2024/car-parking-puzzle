@@ -370,4 +370,28 @@ class RoadEnvironmentLayoutTest {
             )
         }
     }
+
+    @Test
+    fun `exit flower tiles leave a wider clear gap without removing unrelated flowers`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-11.json"))
+        val level = LevelRepository().load(FileHandle(File(source.toURI())))
+        val layout = GameLayout.create(720f, 1600f, level.board)
+        val flowerPath = "roads/environment/sidewalks/sidewalk-straight-flower.png"
+        val flowerFreeBounds = RoadEnvironmentLayout.exitFlowerClearanceBounds(level, layout)
+        val allFlowers = RoadEnvironmentLayout.sidewalkDecorationTiles(layout)
+            .filter { it.path == flowerPath }
+        val remainingFlowers = RoadEnvironmentLayout.sidewalkDecorationTiles(
+            layout,
+            flowerFreeExitBounds = flowerFreeBounds
+        ).filter { it.path == flowerPath }
+
+        assertTrue(flowerFreeBounds.isNotEmpty())
+        assertTrue(allFlowers.size > remainingFlowers.size)
+        assertTrue(remainingFlowers.isNotEmpty())
+        assertTrue(
+            remainingFlowers.none { tile ->
+                flowerFreeBounds.any(tile.bounds::intersects)
+            }
+        )
+    }
 }

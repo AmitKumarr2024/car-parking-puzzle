@@ -2675,6 +2675,15 @@ class ScreenUi(
         )
     }
 
+    fun drawCloseButton(bounds: UiBounds, pressed: Boolean = false) {
+        drawCloseButtonGraphic(
+            shapes,
+            configuredButtonBounds(bounds),
+            pressed,
+            viewport.unitsPerPixel
+        )
+    }
+
     fun drawBackButton(bounds: UiBounds, pressed: Boolean = false) {
         drawFittedSpriteExact("ui/buttons/back-button.png", configuredButtonBounds(bounds), pressed)
     }

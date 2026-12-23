@@ -31,6 +31,7 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
         refreshReducedMotionPreference()
         val configuration = AndroidApplicationConfiguration().apply {
             useImmersiveMode = true
+            numSamples = 4
         }
         dailyRewardAds = AndroidDailyRewardAds(this)
         val gameView = initializeForView(

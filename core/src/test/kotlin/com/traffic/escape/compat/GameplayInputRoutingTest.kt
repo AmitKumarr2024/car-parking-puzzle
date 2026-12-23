@@ -14,15 +14,23 @@ import kotlin.test.assertTrue
 
 class GameplayInputRoutingTest {
     @Test
-    fun `HUD control takes priority over a vehicle under the same point`() {
+    fun `vehicle takes priority over a HUD control under the same point`() {
         val controls = GameControlsLayout.create(400f, 800f)
         val x = controls.pause.left + controls.pause.width / 2f
         val y = controls.pause.bottom + controls.pause.height / 2f
         val control = controls.activeControlAt(x, y)
 
         assertEquals(
-            GameplayInputTarget.Control(GameControl.Pause),
+            GameplayInputTarget.Vehicle("car"),
             resolveGameplayInputTarget(control, "car")
+        )
+    }
+
+    @Test
+    fun `HUD control remains active when no vehicle is under the point`() {
+        assertEquals(
+            GameplayInputTarget.Control(GameControl.Pause),
+            resolveGameplayInputTarget(GameControl.Pause, null)
         )
     }
 
@@ -59,7 +67,7 @@ class GameplayInputRoutingTest {
         assertFalse(capture.isCaptured)
         assertNull(capture.activePointerId)
         assertTrue(capture.capture(9))
-        assertIs<GameplayInputTarget.Control>(
+        assertIs<GameplayInputTarget.Vehicle>(
             resolveGameplayInputTarget(GameControl.Restart, "underlying-car")
         )
     }

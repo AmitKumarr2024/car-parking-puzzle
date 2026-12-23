@@ -1,5 +1,7 @@
 package com.traffic.escape.compat.ui
 
+import com.traffic.escape.compat.model.ExitSide
+import com.traffic.escape.compat.model.LevelDefinition
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -52,6 +54,9 @@ object RoadEnvironmentLayout {
     private const val ROAD_WIDTH_CELL_RATIO = 0.9f
     private const val CURB_WIDTH_CELL_RATIO = 0.05f
     private const val SIDEWALK_WIDTH_CELL_RATIO = 0.62f
+    private const val EXIT_FLOWER_CLEARANCE_CELL_RATIO = 1.6f
+    private const val FLOWER_SIDEWALK_TILE =
+        "roads/environment/sidewalks/sidewalk-straight-flower.png"
 
     fun roadMetrics(layout: GameLayout): RoadSurfaceMetrics = RoadSurfaceMetrics(
         roadWidth = layout.cellSize * ROAD_WIDTH_CELL_RATIO,
@@ -116,7 +121,8 @@ object RoadEnvironmentLayout {
 
     fun sidewalkDecorationTiles(
         layout: GameLayout,
-        blockedBounds: List<DecorationBounds> = emptyList()
+        blockedBounds: List<DecorationBounds> = emptyList(),
+        flowerFreeExitBounds: List<DecorationBounds> = emptyList()
     ): List<RoadsideTilePlacement> {
         val sidewalk = cityBounds(layout).sidewalk
         val thickness = roadMetrics(layout).sidewalkWidth
@@ -200,7 +206,60 @@ object RoadEnvironmentLayout {
                     cornerRotationDegrees(corner.path, corner.connections)
                 )
             }
-        }.filterNot { tile -> blockedBounds.any(tile.bounds::intersects) }
+        }.filterNot { tile ->
+            blockedBounds.any(tile.bounds::intersects) ||
+                (tile.path == FLOWER_SIDEWALK_TILE &&
+                    flowerFreeExitBounds.any(tile.bounds::intersects))
+        }
+    }
+
+    fun exitFlowerClearanceBounds(
+        level: LevelDefinition,
+        layout: GameLayout
+    ): List<DecorationBounds> {
+        val sidewalk = cityBounds(layout).sidewalk
+        val thickness = roadMetrics(layout).sidewalkWidth
+        val halfClearance = layout.cellSize * EXIT_FLOWER_CLEARANCE_CELL_RATIO / 2f
+        return level.parkingAccesses.distinct().map { exit ->
+            when (exit.side) {
+                ExitSide.LEFT, ExitSide.RIGHT -> {
+                    val centerY = layout.boardTop - (exit.position + 0.5f) * layout.cellSize
+                    if (exit.side == ExitSide.LEFT) {
+                        DecorationBounds(
+                            sidewalk.left,
+                            centerY - halfClearance,
+                            sidewalk.left + thickness,
+                            centerY + halfClearance
+                        )
+                    } else {
+                        DecorationBounds(
+                            sidewalk.right - thickness,
+                            centerY - halfClearance,
+                            sidewalk.right,
+                            centerY + halfClearance
+                        )
+                    }
+                }
+                ExitSide.TOP, ExitSide.BOTTOM -> {
+                    val centerX = layout.boardLeft + (exit.position + 0.5f) * layout.cellSize
+                    if (exit.side == ExitSide.TOP) {
+                        DecorationBounds(
+                            centerX - halfClearance,
+                            sidewalk.top - thickness,
+                            centerX + halfClearance,
+                            sidewalk.top
+                        )
+                    } else {
+                        DecorationBounds(
+                            centerX - halfClearance,
+                            sidewalk.bottom,
+                            centerX + halfClearance,
+                            sidewalk.bottom + thickness
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun cornerRotationDegrees(path: String, connections: Set<RoadPort>): Float {
@@ -260,5 +319,6 @@ object RoadEnvironmentLayout {
                 rotationDegrees = rotationDegrees
             )
         }
+
     }
 }

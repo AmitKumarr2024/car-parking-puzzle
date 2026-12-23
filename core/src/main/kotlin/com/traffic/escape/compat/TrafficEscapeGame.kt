@@ -720,6 +720,11 @@ class TrafficEscapeGame(
                             boosterInventory = boosterInventory,
                             coinWallet = coinWallet,
                             optimalMoveCount = optimalMoves,
+                            earnedStars = if (eventRun == null) {
+                                progress.stars(level.id)
+                            } else {
+                                liveEvents.bestStars(eventRun.eventId, level.id)
+                            },
                             preparedScenes = preparedScenes,
                             onPauseRequest = { showPause() },
                             onVictory = { completion ->

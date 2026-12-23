@@ -8,6 +8,7 @@ import com.traffic.escape.compat.engine.VehicleMotionCompletion
 import com.traffic.escape.compat.engine.VehicleMovementController
 import com.traffic.escape.compat.engine.undoIsAllowed
 import com.traffic.escape.compat.model.BoardSize
+import com.traffic.escape.compat.model.ContinuousPosition
 import com.traffic.escape.compat.model.Exit
 import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.model.LevelDefinition
@@ -43,10 +44,9 @@ class VehicleMovementControllerTest {
     }
 
     @Test
-    fun `sub-cell drag that settles at origin does not count as a move`() {
+    fun `sub-cell drag below the midpoint snaps back to its original grid cell`() {
         val engine = PuzzleEngine(openLevel())
         val controller = VehicleMovementController(engine)
-        val counter = MoveCounter()
 
         assertTrue(controller.begin(engine.initialState, "car", maximumSpeedCellsPerSecond = 2f))
         assertNull(controller.dragTo(engine.initialState, 0.2f))
@@ -54,8 +54,81 @@ class VehicleMovementControllerTest {
         val completion = advanceUntilComplete(controller)
 
         assertNull(completion.move)
+        assertEquals(ContinuousPosition(1f, 1f), completion.finalPosition)
         assertEquals(MovementOutcome.IGNORED, completion.outcome)
-        assertEquals(0, counter.moves)
+        assertFalse(completion.moved)
+    }
+
+    @Test
+    fun `fractional collision limit snaps to the nearest legal grid cell`() {
+        val engine = PuzzleEngine(blockedLevel())
+        val controller = VehicleMovementController(engine)
+        val positions = engine.vehicles.associate { vehicle ->
+            val initial = engine.initialState.positions[engine.vehicles.indexOf(vehicle)]
+            vehicle.id to ContinuousPosition(initial.row.toFloat(), initial.column.toFloat())
+        } + ("blocker" to ContinuousPosition(2f, 3.35f))
+
+        assertTrue(
+            controller.begin(
+                engine.initialState,
+                "car",
+                maximumSpeedCellsPerSecond = 2f,
+                positions = positions
+            )
+        )
+        val impact = controller.dragTo(engine.initialState, 2f)
+        assertEquals("blocker", impact?.struckVehicleId)
+        assertEquals(1.35f, controller.pose()?.column ?: -1f, 0.001f)
+
+        controller.release()
+        val completion = advanceUntilComplete(controller)
+        assertEquals(2f, completion.finalPosition.row)
+        assertEquals(1f, completion.finalPosition.column, 0.001f)
+        assertEquals(1, completion.move?.deltaCells)
+    }
+
+    @Test
+    fun `top green car cannot reverse into the blue car occupying its next cell`() {
+        val green = Vehicle("green", Orientation.VERTICAL, 2, 0, 4, ExitSide.TOP)
+        val blue = Vehicle("blue", Orientation.HORIZONTAL, 3, 2, 3, ExitSide.LEFT)
+        val engine = PuzzleEngine(
+            LevelDefinition(
+                id = "top-green-reverse",
+                title = "Top Green Reverse",
+                board = BoardSize(12, 8),
+                exits = listOf(Exit(ExitSide.TOP, 4), Exit(ExitSide.LEFT, 2)),
+                targetVehicleId = green.id,
+                vehicles = listOf(green, blue),
+                schemaVersion = 2
+            )
+        )
+        val controller = VehicleMovementController(engine)
+
+        assertEquals(0, engine.maxMovementDistance(engine.initialState, green.id, 1))
+        assertTrue(controller.begin(engine.initialState, green.id, maximumSpeedCellsPerSecond = 2f))
+        assertEquals("blue", controller.dragTo(engine.initialState, 0.8f)?.struckVehicleId)
+        controller.release()
+        val completion = advanceUntilComplete(controller)
+
+        assertFalse(completion.moved)
+        assertNull(completion.move)
+        assertEquals(ContinuousPosition(0f, 4f), completion.finalPosition)
+        assertTrue(engine.isValidState(engine.initialState))
+    }
+
+    @Test
+    fun `vertical negative drag snaps to the nearest grid cell`() {
+        val engine = PuzzleEngine(verticalOpenLevel())
+        val controller = VehicleMovementController(engine)
+
+        assertTrue(controller.begin(engine.initialState, "car", maximumSpeedCellsPerSecond = 2f))
+        assertNull(controller.dragTo(engine.initialState, -0.65f))
+        controller.release()
+
+        val completion = advanceUntilComplete(controller)
+        assertEquals(ContinuousPosition(0f, 1f), completion.finalPosition)
+        assertEquals(-1, completion.move?.deltaCells)
+        assertEquals(MovementOutcome.MOVED, completion.outcome)
     }
 
     @Test
@@ -161,6 +234,14 @@ class VehicleMovementControllerTest {
         val completions = mutableListOf<VehicleMotionCompletion>()
         repeat(240) {
             controller.advance(1f / 60f)?.let(completions::add)
+            if (controller.movingVehicleIds.isNotEmpty()) {
+                assertTrue(controller.movingVehicleIds.all { it in setOf("car", "target") })
+                val poses = controller.poses().associateBy { it.vehicleId }
+                assertEquals(controller.movingVehicleIds, poses.keys)
+                poses["car"]?.let { assertEquals(0f, it.row, 0.001f) }
+                poses["target"]?.let { assertEquals(2f, it.row, 0.001f) }
+                assertTrue(engine.isValidState(engine.initialState))
+            }
         }
         assertEquals(setOf("car", "target"), completions.map { it.vehicleId }.toSet())
         assertTrue(controller.movingVehicleIds.isEmpty())
@@ -168,8 +249,11 @@ class VehicleMovementControllerTest {
         completions.forEach { completion ->
             state = (engine.applyMove(state, requireNotNull(completion.move)) as MoveResult.Success).state
         }
+        assertTrue(engine.isValidState(state))
         assertEquals(2, state.positions[engine.vehicles.indexOfFirst { it.id == "car" }].column)
         assertEquals(1, state.positions[engine.vehicles.indexOfFirst { it.id == "target" }].column)
+        assertEquals(0, state.positions[engine.vehicles.indexOfFirst { it.id == "car" }].row)
+        assertEquals(2, state.positions[engine.vehicles.indexOfFirst { it.id == "target" }].row)
     }
 
     @Test
@@ -230,6 +314,105 @@ class VehicleMovementControllerTest {
     }
 
     @Test
+    fun `horizontal and vertical cars settle at the closest legal cell in both directions and at edges`() {
+        val cases = listOf(
+            ApproachCase(
+                "horizontal-right",
+                Vehicle("car", Orientation.HORIZONTAL, 2, 2, 0, ExitSide.LEFT),
+                Vehicle("blocker", Orientation.VERTICAL, 2, 2, 4, ExitSide.TOP),
+                direction = 1,
+                expectedDistance = 2,
+                expectedBlockerId = "blocker"
+            ),
+            ApproachCase(
+                "horizontal-left",
+                Vehicle("car", Orientation.HORIZONTAL, 3, 2, 3, ExitSide.RIGHT),
+                Vehicle("blocker", Orientation.VERTICAL, 2, 2, 0, ExitSide.TOP),
+                direction = -1,
+                expectedDistance = 2,
+                expectedBlockerId = "blocker"
+            ),
+            ApproachCase(
+                "vertical-down",
+                Vehicle("car", Orientation.VERTICAL, 3, 0, 2, ExitSide.TOP),
+                Vehicle("blocker", Orientation.HORIZONTAL, 2, 4, 2, ExitSide.LEFT),
+                direction = 1,
+                expectedDistance = 1,
+                expectedBlockerId = "blocker"
+            ),
+            ApproachCase(
+                "vertical-up",
+                Vehicle("car", Orientation.VERTICAL, 2, 3, 2, ExitSide.BOTTOM),
+                Vehicle("blocker", Orientation.HORIZONTAL, 2, 0, 2, ExitSide.LEFT),
+                direction = -1,
+                expectedDistance = 2,
+                expectedBlockerId = "blocker"
+            ),
+            ApproachCase(
+                "horizontal-board-edge",
+                Vehicle("car", Orientation.HORIZONTAL, 3, 2, 1, ExitSide.LEFT),
+                blocker = null,
+                direction = 1,
+                expectedDistance = 2,
+                expectedBlockerId = null
+            ),
+            ApproachCase(
+                "vertical-board-edge",
+                Vehicle("car", Orientation.VERTICAL, 2, 1, 2, ExitSide.BOTTOM),
+                blocker = null,
+                direction = -1,
+                expectedDistance = 1,
+                expectedBlockerId = null
+            )
+        )
+
+        cases.forEach { case ->
+            val moving = case.moving
+            val exit = when (moving.orientation) {
+                Orientation.HORIZONTAL -> Exit(moving.frontSide, moving.row)
+                Orientation.VERTICAL -> Exit(moving.frontSide, moving.column)
+            }
+            val engine = PuzzleEngine(
+                LevelDefinition(
+                    id = case.id,
+                    title = case.id,
+                    board = BoardSize(6, 6),
+                    exits = listOf(exit),
+                    targetVehicleId = moving.id,
+                    vehicles = listOfNotNull(moving, case.blocker),
+                    schemaVersion = 2
+                )
+            )
+            val state = engine.initialState
+            val controller = VehicleMovementController(engine)
+
+            assertEquals(
+                case.expectedDistance,
+                engine.maxMovementDistance(state, moving.id, case.direction),
+                case.id
+            )
+            assertTrue(controller.begin(state, moving.id, maximumSpeedCellsPerSecond = 2f))
+            val impact = controller.dragTo(
+                state,
+                case.direction * (case.expectedDistance + 0.6f)
+            )
+            if (case.expectedBlockerId != null) {
+                assertEquals(case.expectedBlockerId, impact?.struckVehicleId, case.id)
+            } else {
+                val curbSide = if (moving.orientation == Orientation.HORIZONTAL) "right" else "top"
+                assertEquals(curbSide, impact?.curbId, case.id)
+            }
+
+            controller.release()
+            val completion = advanceUntilComplete(controller)
+            assertEquals(case.direction * case.expectedDistance, completion.move?.deltaCells, case.id)
+            val applied = engine.applyMove(state, requireNotNull(completion.move))
+            assertTrue(applied is MoveResult.Success, case.id)
+            assertTrue(engine.isValidState(applied.state), case.id)
+        }
+    }
+
+    @Test
     fun `cancelled drag restores the original board state and permits another pointer`() {
         val engine = PuzzleEngine(openLevel())
         val controller = VehicleMovementController(engine)
@@ -251,6 +434,15 @@ class VehicleMovementControllerTest {
         }
         error("Vehicle movement did not settle within the bounded test duration.")
     }
+
+    private data class ApproachCase(
+        val id: String,
+        val moving: Vehicle,
+        val blocker: Vehicle?,
+        val direction: Int,
+        val expectedDistance: Int,
+        val expectedBlockerId: String?
+    )
 
     private fun openLevel() = LevelDefinition(
         id = "open-lane",
