@@ -51,10 +51,19 @@ data class GameControlsLayout(
             require(width > 0f && height > 0f) { "Screen dimensions must be positive." }
             val config = DeveloperUiConfigContext.current?.screen("gameplay")
             val margin = min(8f, width * 0.02f)
-            val topMargin = min(6f, width * 0.015f)
+            val topMargin = 0f
             val footerBottom = min(2f, height * 0.005f).coerceAtLeast(1f)
             val baseFooterSize = min(56f, width * 0.16f)
             val baseCoinWidth = min(136f, width * 0.42f)
+            val headerArea = GameplayTopHudLayout.availableBounds(
+                width,
+                height,
+                0f,
+                topMargin,
+                screen.boardTop
+            )
+            val topHud = GameplayTopHudLayout.create(config?.panels?.apply(headerArea) ?: headerArea)
+            val headerBounds = topHud.artwork
             val spacingScale = config?.spacingScale ?: 1f
             val availableFooterHalfWidth = width / 2f - margin
             val baseFooterGap = min(8f, width * 0.02f) * spacingScale
@@ -82,56 +91,13 @@ data class GameControlsLayout(
                 (availableFooterHalfWidth - 2f * footerGap - 2f * footerSize) * 2f
             )
             val coinHeight = min(52f, min(height * 0.068f, footerSize))
-            val shieldHeight = min(78f, maxOf(58f, width * 0.17f))
-            val rawHeaderBounds = UiBounds(
-                margin,
-                height - topMargin - shieldHeight,
-                width - margin * 2f,
-                shieldHeight
-            )
-            val headerBounds = config?.panels?.apply(rawHeaderBounds) ?: rawHeaderBounds
-            val horizontalGap = maxOf(1f, width * 0.008f)
             val buttonSize = min(48f, min(width, height)).coerceAtLeast(36f)
-            val levelShieldWidth = headerBounds.width * 0.23f
-            val sidePanelWidth = (
-                headerBounds.width - buttonSize * 2f - levelShieldWidth - horizontalGap * 4f
-                ) / 2f
-            require(sidePanelWidth > 0f) { "Gameplay HUD panels do not fit within the screen width." }
-            val sidePanelHeight = headerBounds.height * 0.66f
-            val sidePanelBottom = headerBounds.bottom + (headerBounds.height - sidePanelHeight) / 2f
-            val buttonBottom = headerBounds.bottom + (headerBounds.height - buttonSize) / 2f
             fun configured(bounds: UiBounds): UiBounds = config?.buttons?.apply(bounds) ?: bounds
             val pause = configured(
-                UiBounds(headerBounds.left, buttonBottom, buttonSize, buttonSize)
+                topHud.pauseTouchTarget(buttonSize)
             )
-            val movesPanel =
-                UiBounds(
-                    pause.right + horizontalGap,
-                    sidePanelBottom,
-                    sidePanelWidth,
-                    sidePanelHeight
-                )
-            val levelShield =
-                UiBounds(
-                    movesPanel.right + horizontalGap,
-                    headerBounds.bottom,
-                    levelShieldWidth,
-                    headerBounds.height
-                )
-            val carsPanel =
-                UiBounds(
-                    levelShield.right + horizontalGap,
-                    sidePanelBottom,
-                    sidePanelWidth,
-                    sidePanelHeight
-                )
             val restart = configured(
-                UiBounds(
-                    headerBounds.right - buttonSize,
-                    buttonBottom,
-                    buttonSize,
-                    buttonSize
-                )
+                topHud.restartTouchTarget(buttonSize)
             )
 
             fun leftFooter(index: Int): UiBounds = configured(
@@ -167,9 +133,9 @@ data class GameControlsLayout(
 
             return GameControlsLayout(
                 headerBounds = headerBounds,
-                movesPanel = movesPanel,
-                levelShield = levelShield,
-                carsPanel = carsPanel,
+                movesPanel = topHud.movesPanel,
+                levelShield = topHud.levelShield,
+                carsPanel = topHud.carsPanel,
                 pause = pause,
                 restart = restart,
                 undo = leftFooter(0),

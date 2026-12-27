@@ -138,7 +138,10 @@ object RoadNetworkLayout {
         val points = linkedMapOf(
             "north" to RoadCenterlinePoint(centerX, top),
             "north-east" to RoadCenterlinePoint(right, top),
-            "east" to RoadCenterlinePoint(right, centerY),
+            "east" to RoadCenterlinePoint(
+                right,
+                RoadEnvironmentLayout.outerSideExitCenterY(layout, ExitSide.RIGHT)
+            ),
             "south-east" to RoadCenterlinePoint(right, bottom),
             "south" to RoadCenterlinePoint(centerX, bottom),
             "south-west" to RoadCenterlinePoint(left, bottom),

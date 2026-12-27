@@ -30,17 +30,28 @@ class GameplayHudPopupTest {
                 screen.boardWidth,
                 screen.boardHeight
             )
-            val topHudBottom = GameHudLayout.create(screen, controls).levelPanel.bottom
+            val levelHudBottom = controls.levelShield.bottom
+            val bottomHudTop = GameHudLayout.create(screen, controls).bottomHudTop(0, 0)
 
-            val popup = GameplayHudPopupLayout.create(width, height, board.top, topHudBottom)
+            val popup = GameplayHudPopupLayout.create(
+                width,
+                height,
+                board.top,
+                levelHudBottom,
+                bottomHudTop
+            )
             fun assertInside(inner: UiBounds, outer: UiBounds) {
                 assertTrue(inner.left >= outer.left - 0.01f && inner.right <= outer.right + 0.01f)
                 assertTrue(inner.bottom >= outer.bottom - 0.01f && inner.top <= outer.top + 0.01f)
             }
 
             assertTrue(popup.panel.left >= 0f && popup.panel.right <= width)
-            assertTrue(popup.panel.bottom >= board.top + maxOf(6f, height * 0.06f) - 0.01f)
-            assertTrue(popup.panel.top <= topHudBottom)
+            assertTrue(popup.panel.bottom >= 0f && popup.panel.top <= height)
+            assertEquals(width / 2f, popup.panel.left + popup.panel.width / 2f, 0.01f)
+            assertEquals(levelHudBottom, popup.panel.top, 0.01f)
+            assertTrue(popup.panel.bottom > bottomHudTop)
+            assertEquals(popup.panel.width / 1.65f, popup.panel.height, 0.01f)
+            assertTrue(popup.panel.height < popup.panel.top - bottomHudTop)
             assertTrue(popup.panel.bottom > controls.undo.top)
             assertTrue(popup.panel.bottom > controls.coinBalance.top)
             assertInside(popup.icon, popup.panel)
@@ -64,11 +75,29 @@ class GameplayHudPopupTest {
             assertInside(popup.availableText, popup.infoBar)
             assertInside(popup.message, popup.panel)
             assertInside(popup.useButton, popup.panel)
+            assertInside(popup.watchAdButton, popup.panel)
+            assertInside(popup.useCostText, popup.useButton)
+            assertEquals(
+                popup.useButton.left + popup.useButton.width * 0.67f,
+                popup.useCostText.left + popup.useCostText.width / 2f,
+                0.001f
+            )
+            assertEquals(
+                popup.useButton.bottom + popup.useButton.height * 0.17f,
+                popup.useCostText.bottom,
+                0.001f
+            )
+            assertEquals(popup.useButton.height * 0.36f, popup.useCostText.height, 0.001f)
             assertInside(popup.closeButton, popup.panel)
+            assertTrue(popup.useButton.right < popup.watchAdButton.left)
+            assertEquals(width / 2f, (popup.useButton.left + popup.watchAdButton.right) / 2f, 0.01f)
             assertEquals(popup.closeButton.width, popup.closeButton.height, 0.001f)
             assertTrue(popup.closeButton.left > popup.panel.left + popup.panel.width * 0.8f)
             assertTrue(popup.panel.right - popup.closeButton.right >= popup.panel.width * 0.039f)
-            assertTrue(popup.panel.top - popup.closeButton.top >= popup.panel.height * 0.044f)
+            assertTrue(
+                popup.panel.top - popup.closeButton.top >=
+                    (popup.panel.width / (940f / 500f)) * 0.044f
+            )
             assertTrue(popup.icon.right <= popup.divider.left)
             assertTrue(popup.title.left >= popup.divider.right)
             assertEquals(popup.title.left, popup.description.left, 0.001f)
@@ -78,30 +107,68 @@ class GameplayHudPopupTest {
             assertTrue(popup.availableText.left > popup.infoDivider.right)
             assertTrue(popup.infoBar.right - popup.availableText.right >= popup.infoBar.width * 0.079f)
             assertTrue(popup.message.bottom > popup.useButton.top)
-            assertTrue(popup.useButton.bottom - popup.panel.bottom >= popup.panel.height * 0.07f - 0.01f)
-            assertTrue(abs(popup.panel.width / popup.panel.height - 940f / 500f) < 0.001f)
-            assertTrue(abs(popup.useButton.width / popup.panel.width - 0.36f) < 0.001f)
-            assertTrue(abs(popup.useButton.width / popup.useButton.height - 655f / 166f) < 0.001f)
+            assertTrue(popup.message.top < popup.infoBar.bottom)
+            assertTrue(popup.infoBar.bottom > popup.useButton.top)
+            assertEquals(popup.panel.bottom + popup.panel.height * 0.018f, popup.useButton.bottom, 0.01f)
+            assertEquals(popup.useButton.width, popup.watchAdButton.width, 0.001f)
+            assertEquals(popup.useButton.bottom, popup.watchAdButton.bottom, 0.001f)
+            assertEquals(popup.useButton.height, popup.watchAdButton.height, 0.001f)
+            assertTrue(abs(popup.useButton.width / popup.panel.width - 0.46f) < 0.001f)
+            assertTrue(abs(popup.useButton.width / popup.useButton.height - 2.65f) < 0.001f)
         }
     }
 
     @Test
-    fun `M12 popup uses the available space above the board without moving footer geometry`() {
+    fun `undo popup centers use button and omits ad button`() {
+        listOf(320f to 720f, 411f to 914f, 720f to 1600f).forEach { (width, height) ->
+            val screen = GameLayout.create(width, height, BoardSize(12, 8))
+            val controls = GameControlsLayout.create(screen)
+            val boardTop =
+                screen.boardTop - screen.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
+            val levelHudBottom = controls.levelShield.bottom
+            val bottomHudTop = GameHudLayout.create(screen, controls).bottomHudTop(0, 0)
+            val popup = GameplayHudPopupLayout.create(
+                width,
+                height,
+                boardTop,
+                levelHudBottom,
+                bottomHudTop,
+                showWatchAdButton = false
+            )
+
+            assertEquals(levelHudBottom, popup.panel.top, 0.01f)
+            assertTrue(popup.panel.bottom > bottomHudTop)
+            assertEquals(width / 2f, popup.useButton.left + popup.useButton.width / 2f, 0.01f)
+            assertEquals(popup.panel.bottom + popup.panel.height * 0.018f, popup.useButton.bottom, 0.01f)
+            assertEquals(0f, popup.watchAdButton.width, 0.001f)
+            assertEquals(0f, popup.watchAdButton.height, 0.001f)
+            assertTrue(popup.message.bottom > popup.useButton.top)
+            assertTrue(popup.message.top < popup.infoBar.bottom)
+        }
+    }
+
+    @Test
+    fun `compact popup is top-hud anchored without moving footer geometry`() {
         val screen = GameLayout.create(411f, 914f, BoardSize(12, 8))
         val controls = GameControlsLayout.create(screen)
         val originalHud = GameHudLayout.create(screen, controls)
         val boardTop =
             screen.boardTop - screen.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
+        val bottomHudTop = originalHud.bottomHudTop(0, 0)
         val popup = GameplayHudPopupLayout.create(
             screen.screenWidth,
             screen.screenHeight,
             boardTop,
-            originalHud.levelPanel.bottom
+            controls.levelShield.bottom,
+            bottomHudTop
         )
 
-        assertTrue(popup.panel.height >= 100f)
+        assertEquals(popup.panel.width / 1.65f, popup.panel.height, 0.01f)
+        assertTrue(popup.panel.height < popup.panel.top - bottomHudTop)
+        assertEquals(controls.levelShield.bottom, popup.panel.top, 0.01f)
+        assertTrue(popup.panel.bottom > bottomHudTop)
         assertTrue(popup.panel.bottom > boardTop)
-        assertTrue(popup.panel.top < originalHud.levelPanel.bottom)
+        assertTrue(popup.panel.top < screen.screenHeight)
         assertEquals(controls.coinBalance, originalHud.coinBalance)
         assertEquals(controls.coinPlus, originalHud.coinPlus)
         assertEquals(
@@ -114,6 +181,8 @@ class GameplayHudPopupTest {
     fun `coin and four action hitboxes remain centered and non-overlapping`() {
         listOf(320f to 720f, 411f to 914f, 720f to 1600f).forEach { (width, height) ->
             val controls = GameControlsLayout.create(width, height)
+            val screen = GameLayout.create(width, height)
+            val hud = GameHudLayout.create(screen, controls)
             val originalCoin = controls.coinBalance
             val originalPlus = controls.coinPlus
 
@@ -147,16 +216,15 @@ class GameplayHudPopupTest {
             assertTrue(originalPlus.left >= originalCoin.left)
             assertTrue(originalPlus.right <= originalCoin.right)
 
-            val hud = GameHudLayout.create(GameLayout.create(width, height), controls)
             val popup = GameplayHudPopupLayout.create(
                 width,
                 height,
-                GameLayout.create(width, height).boardTop -
-                    height * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO,
-                hud.levelPanel.bottom
+                screen.boardTop - height * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO,
+                controls.levelShield.bottom,
+                hud.bottomHudTop(0, 0)
             )
 
-            assertTrue(popup.panel.height > 0f)
+            assertTrue(popup.panel.bottom > hud.bottomHudTop(0, 0))
             assertEquals(originalCoin, controls.coinBalance)
             assertEquals(originalPlus, controls.coinPlus)
         }

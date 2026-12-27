@@ -10,6 +10,19 @@ import kotlin.test.assertTrue
 
 class UiButtonPressStateTest {
     @Test
+    fun `expanded touch bounds activate their associated visual control`() {
+        val state = UiButtonPressState()
+        val visualBounds = UiBounds(20f, 30f, 60f, 28f)
+        val touchBounds = UiBounds(0f, 0f, 100f, 88f)
+
+        assertTrue(state.press(0, visualBounds, 10f, 40f, touchBounds))
+        assertTrue(state.isPressed(visualBounds))
+        assertTrue(state.drag(0, 11f, 41f))
+        assertEquals(visualBounds, state.release(0, 11f, 41f))
+        assertFalse(state.isPressed(visualBounds))
+    }
+
+    @Test
     fun `button activates only when the original pointer releases inside its target`() {
         val state = UiButtonPressState()
         val bounds = UiBounds(10f, 20f, 44f, 44f)

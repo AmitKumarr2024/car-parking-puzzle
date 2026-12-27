@@ -7,10 +7,14 @@ import com.badlogic.gdx.InputProcessor
 import com.badlogic.gdx.ScreenAdapter
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Texture
+import com.traffic.escape.compat.ads.AdManager
+import com.traffic.escape.compat.ads.AdPlacement
 import com.traffic.escape.compat.ads.DailyRewardAdsGateway
+import com.traffic.escape.compat.ads.InterstitialAdAvailability
 import com.traffic.escape.compat.ads.RewardedAdAvailability
 import com.traffic.escape.compat.ads.RewardedAdResult
 import com.traffic.escape.compat.ads.UnavailableDailyRewardAdsGateway
+import com.traffic.escape.compat.ads.asAdManager
 import com.traffic.escape.compat.audio.AudioCue
 import com.traffic.escape.compat.audio.GameAudioManager
 import com.traffic.escape.compat.data.LevelPack
@@ -19,9 +23,11 @@ import com.traffic.escape.compat.data.LevelPackProgress
 import com.traffic.escape.compat.data.LevelProgressRepository
 import com.traffic.escape.compat.data.CoinCompletionReward
 import com.traffic.escape.compat.data.CoinWalletRepository
+import com.traffic.escape.compat.data.CoinTransactionKind
 import com.traffic.escape.compat.data.AchievementUnlock
-import com.traffic.escape.compat.data.LiveEventView
-import com.traffic.escape.compat.data.LiveEventStatus
+import com.traffic.escape.compat.data.PreferencesVictoryRewardProgressStore
+import com.traffic.escape.compat.data.VictoryRewardProgressRepository
+import com.traffic.escape.compat.data.VictoryRewardProgressStage
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.LevelCompletionStats
 import com.traffic.escape.compat.solver.DifficultyCategory
@@ -29,6 +35,8 @@ import com.traffic.escape.compat.solver.displayedDifficultyCategory
 import com.traffic.escape.compat.settings.NoReducedMotionPreference
 import com.traffic.escape.compat.settings.ReducedMotionPreference
 import com.traffic.escape.compat.settings.UiSettingsRepository
+import com.traffic.escape.compat.subscription.SubscriptionEntitlement
+import com.traffic.escape.compat.subscription.SubscriptionManager
 import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiBackdrop
@@ -43,19 +51,29 @@ import com.traffic.escape.compat.ui.UiHomeButtonStyle
 import com.traffic.escape.compat.ui.UiHomeGlyph
 import com.traffic.escape.compat.ui.UiSettingGlyph
 import com.traffic.escape.compat.ui.VictoryScreenLayout
-import com.traffic.escape.compat.ui.VICTORY_STATS_ROW_INSET_RATIO
-import com.traffic.escape.compat.ui.VICTORY_STAR_GAP_RATIO
-import com.traffic.escape.compat.ui.victoryCelebrationMessage
+import com.traffic.escape.compat.ui.VictoryCompactTransitionProgress
+import com.traffic.escape.compat.ui.VICTORY_COIN_TRANSFER_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COLLECTION_INTRO_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COLLECTION_ANIMATION_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COMPACT_TRANSITION_DURATION
+import com.traffic.escape.compat.ui.victoryCompactTransitionProgress
+import com.traffic.escape.compat.ui.victoryCoinCollectionAnimationProgress
 import com.traffic.escape.compat.ui.victoryEntranceProgress
-import com.traffic.escape.compat.ui.formatVictoryTime
+import com.traffic.escape.compat.ui.victoryBounceScale
+import com.traffic.escape.compat.ui.victoryPopupSourceRect
 import com.traffic.escape.compat.ui.victoryHeroFloatingBounds
-import com.traffic.escape.compat.ui.victoryStatsRowCenter
-import com.traffic.escape.compat.ui.victoryStatsRowHeight
 import com.traffic.escape.compat.ui.victoryScreenLayout
+import com.traffic.escape.compat.ui.victoryInterstitialAdLabelBounds
+import com.traffic.escape.compat.ads.shouldShowInterstitialAdLabel
+import com.traffic.escape.compat.ui.victoryCoinCollectionLayout
+import com.traffic.escape.compat.ui.victoryCoinFlightPoint
+import com.traffic.escape.compat.ui.victoryRewardAnimationStep
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 abstract class UiGameScreen(
@@ -114,9 +132,22 @@ abstract class UiGameScreen(
     protected fun buttonContains(bounds: UiBounds, x: Float, y: Float): Boolean =
         ui.configuredButtonBounds(bounds).contains(x, y)
 
-    protected fun pressButton(pointer: Int, bounds: UiBounds, x: Float, y: Float): Boolean {
+    protected fun pressButton(
+        pointer: Int,
+        bounds: UiBounds,
+        x: Float,
+        y: Float,
+        hitBounds: UiBounds = bounds
+    ): Boolean {
         val configuredBounds = ui.configuredButtonBounds(bounds)
-        if (!buttonPressState.press(pointer, configuredBounds, x, y)) return false
+        if (!buttonPressState.press(
+                pointer,
+                configuredBounds,
+                x,
+                y,
+                ui.configuredButtonBounds(hitBounds)
+            )
+        ) return false
         activeOriginalButton = bounds
         screenAudioManager?.play(AudioCue.BUTTON_CLICK)
         return true
@@ -171,10 +202,6 @@ internal data class HomeScreenLayout(
     val awards: UiBounds,
     val awardsTrophy: UiBounds,
     val awardsLabel: UiBounds,
-    val liveEvents: UiBounds,
-    val liveEventsCalendar: UiBounds,
-    val liveEventsLabel: UiBounds,
-    val liveEventsNotification: UiBounds,
     val settings: UiBounds,
     val play: UiBounds,
     val levels: UiBounds,
@@ -212,16 +239,14 @@ internal fun homeScreenLayout(width: Float, height: Float): HomeScreenLayout {
     val horizontalSafeInset = max(24f, width * 0.035f)
     val topSafeInset = max(18f, height * 0.02f)
     val hudGap = max(5f, width * 0.015f)
-    val availableHudWidth = (width - horizontalSafeInset * 2f - hudGap * 2f)
-        .coerceAtLeast(MIN_UI_TOUCH_TARGET * 3f)
-    val walletWidth = availableHudWidth * 0.40f
-    val liveEventsWidth = availableHudWidth * 0.29f
-    val awardsWidth = availableHudWidth - walletWidth - liveEventsWidth
+    val hudContentWidth = (width - horizontalSafeInset * 2f - hudGap)
+        .coerceAtLeast(MIN_UI_TOUCH_TARGET * 2f)
+    val walletWidth = hudContentWidth * 0.56f
+    val awardsWidth = hudContentWidth - walletWidth
     val walletHeight = max(MIN_UI_TOUCH_TARGET, min(min(width * 0.12f, height * 0.05f), 90f))
     val walletBottom = height - topSafeInset - walletHeight
     val walletBalance = UiBounds(horizontalSafeInset, walletBottom, walletWidth, walletHeight)
-    val liveEvents = UiBounds(walletBalance.right + hudGap, walletBottom, liveEventsWidth, walletHeight)
-    val awards = UiBounds(liveEvents.right + hudGap, walletBottom, awardsWidth, walletHeight)
+    val awards = UiBounds(walletBalance.right + hudGap, walletBottom, awardsWidth, walletHeight)
     val coinIconSize = min(walletHeight * 0.78f, walletWidth * 0.24f)
     val walletCoinIcon = UiBounds(
         walletBalance.left + walletWidth * 0.04f,
@@ -243,29 +268,6 @@ internal fun homeScreenLayout(width: Float, height: Float): HomeScreenLayout {
         walletBottom,
         (walletAmountRight - walletAmountLeft).coerceAtLeast(1f),
         walletHeight
-    )
-    val calendarSize = min(liveEvents.height * 0.58f, liveEvents.width * 0.29f)
-    val liveEventsCalendar = UiBounds(
-        liveEvents.left + liveEvents.width * 0.08f,
-        liveEvents.bottom + (liveEvents.height - calendarSize) / 2f,
-        calendarSize,
-        calendarSize
-    )
-    val eventNotificationSize = min(walletHeight * 0.25f, 26f)
-    val liveEventsLabelLeft = liveEventsCalendar.right + liveEvents.width * 0.05f
-    val liveEventsLabelRight = liveEvents.right -
-        max(liveEvents.width * 0.05f, eventNotificationSize * 1.1f + liveEvents.width * 0.02f)
-    val liveEventsLabel = UiBounds(
-        liveEventsLabelLeft,
-        liveEvents.bottom,
-        (liveEventsLabelRight - liveEventsLabelLeft).coerceAtLeast(1f),
-        liveEvents.height
-    )
-    val liveEventsNotification = UiBounds(
-        liveEvents.right - eventNotificationSize * 0.78f,
-        liveEvents.bottom + liveEvents.height * 0.82f,
-        eventNotificationSize,
-        eventNotificationSize
     )
     val trophyHeight = min(walletHeight * 0.52f, awards.width * 0.26f)
     val trophyWidth = trophyHeight * 1.04f
@@ -300,10 +302,6 @@ internal fun homeScreenLayout(width: Float, height: Float): HomeScreenLayout {
         awards = awards,
         awardsTrophy = awardsTrophy,
         awardsLabel = awardsLabel,
-        liveEvents = liveEvents,
-        liveEventsCalendar = liveEventsCalendar,
-        liveEventsLabel = liveEventsLabel,
-        liveEventsNotification = liveEventsNotification,
         settings = footerButtons[0],
         play = UiBounds((width - playWidth) / 2f, playY, playWidth, playHeight),
         levels = UiBounds(secondaryMargin, secondaryY, secondaryWidth, secondaryHeight),
@@ -319,13 +317,6 @@ internal fun homeScreenLayout(width: Float, height: Float): HomeScreenLayout {
     )
 }
 
-internal fun homeEventNotificationVisible(events: Iterable<LiveEventView>): Boolean =
-    events.any {
-        it.status == LiveEventStatus.ACTIVE ||
-            (it.status == LiveEventStatus.COMPLETED && it.canClaimReward)
-    }
-
-private const val HOME_EVENT_STATUS_REFRESH_SECONDS = 1f
 private const val HOME_PLAY_BUTTON_ASPECT_RATIO = 501f / 158f
 private const val HOME_SECONDARY_BUTTON_ASPECT_RATIO = 1077f / 365f
 private const val HOME_HUD_TEXT_BASELINE_RATIO = 0.65f
@@ -344,14 +335,10 @@ class HomeScreen(
     carTextures: Map<String, Texture> = emptyMap(),
     private val coinWallet: CoinWalletRepository,
     private val onDailyChallenges: () -> Unit = {},
-    private val onAwards: () -> Unit = {},
-    private val onLiveEvents: () -> Unit = {},
-    private val liveEventViews: () -> Iterable<LiveEventView> = { emptyList() }
+    private val onAwards: () -> Unit = {}
 ) : UiGameScreen(textures, environmentTextures, carTextures, uiSettings) {
     private var layout = homeScreenLayout(ui.viewport.worldWidth, ui.viewport.worldHeight)
     private val coinBalanceFormatter = NumberFormat.getIntegerInstance(Locale.US)
-    private var eventStatusRefreshElapsed = HOME_EVENT_STATUS_REFRESH_SECONDS
-    private var showLiveEventNotification = false
 
     override fun resize(width: Int, height: Int) {
         super.resize(width, height)
@@ -368,7 +355,6 @@ class HomeScreen(
                 layout.levels,
                 layout.walletBalance,
                 layout.awards,
-                layout.liveEvents,
                 layout.tutorial,
                 layout.settings,
                 layout.about,
@@ -397,7 +383,6 @@ class HomeScreen(
                 layout.levels -> onLevels()
                 layout.walletBalance -> onDailyChallenges()
                 layout.awards -> onAwards()
-                layout.liveEvents -> onLiveEvents()
                 layout.tutorial -> onHowToPlay()
                 layout.about -> onAbout()
                 layout.settings -> onSettings()
@@ -412,11 +397,6 @@ class HomeScreen(
 
     override fun render(delta: Float) {
         val layout = layout
-        eventStatusRefreshElapsed += delta
-        if (eventStatusRefreshElapsed >= HOME_EVENT_STATUS_REFRESH_SECONDS) {
-            showLiveEventNotification = homeEventNotificationVisible(liveEventViews())
-            eventStatusRefreshElapsed = 0f
-        }
         ui.begin(backdrop = UiBackdrop.HOME_SCENE)
         drawHomeBrand(layout.brand)
         val balance = coinBalanceFormatter.format(coinWallet.balance)
@@ -438,20 +418,6 @@ class HomeScreen(
             ScreenUi.HOME_HUD_PLUS_BUTTON_PATH,
             coinPressed
         )
-        ui.drawHomeHudImageButton(
-            layout.liveEvents,
-            ScreenUi.HOME_HUD_EVENTS_BUTTON_PATH,
-            buttonPressed(layout.liveEvents)
-        )
-        ui.drawFittedSpriteExact("ui/home-hud/calendar-icon.png", layout.liveEventsCalendar)
-        ui.drawHomeHudText(
-            "EVENTS",
-            layout.liveEventsLabel,
-            fontScaleFactor = 0.96f,
-            baselineRatio = HOME_HUD_TEXT_BASELINE_RATIO,
-            italic = true
-        )
-        if (showLiveEventNotification) ui.drawHomeHudNotification(layout.liveEventsNotification)
         ui.drawHomeHudImageButton(
             layout.awards,
             ScreenUi.HOME_HUD_AWARDS_BUTTON_PATH,
@@ -501,10 +467,6 @@ class HomeScreen(
         )
         ui.registerAccessibleButton("Daily coins, balance $balance", layout.walletBalance)
         ui.registerAccessibleButton("Awards", layout.awards)
-        ui.registerAccessibleButton(
-            if (showLiveEventNotification) "Live Events, event or reward available" else "Live Events",
-            layout.liveEvents
-        )
         ui.registerAccessibleButton("Play", layout.play)
         ui.registerAccessibleButton("Levels", layout.levels)
         ui.registerAccessibleButton("How to Play", layout.tutorial)
@@ -535,6 +497,8 @@ class LevelSelectionScreen(
     private var pressedPackIndex: Int? = null
     private var selectedLevelId: String? = null
     private var animationElapsed = 0f
+    private var recommendedPulseElapsed = 0.0
+    private var promptPulseElapsed = 0.0
     private val levelIds = levels.map(LevelDefinition::id)
     private var selectedPackIndex = progress.recommendedLevelId(levelIds)
         ?.let(LevelPackCatalog::levelNumber)
@@ -730,7 +694,12 @@ class LevelSelectionScreen(
 
     private fun levelForRecommendedPlay(): LevelDefinition? {
         val recommendedId = progress.recommendedLevelId(levelIds)
-        val selectedId = recommendedId ?: progress.currentLevelId()
+        val currentLevelId = if (recommendedId == null) progress.currentLevelId() else null
+        return levelForRecommendedPlay(recommendedId, currentLevelId)
+    }
+
+    private fun levelForRecommendedPlay(recommendedId: String?, currentLevelId: String?): LevelDefinition? {
+        val selectedId = recommendedId ?: currentLevelId
         return levels.firstOrNull { it.id == selectedId && progress.isLevelUnlocked(it.id, levelIds) }
             ?: levels.lastOrNull { progress.isLevelUnlocked(it.id, levelIds) }
     }
@@ -738,7 +707,29 @@ class LevelSelectionScreen(
     override fun render(delta: Float) {
         ui.begin(backdrop = UiBackdrop.CITY)
         val (width, height) = screenSize()
-        animationElapsed = (animationElapsed + animationDelta(delta)) % 5.4f
+        val frameDelta = animationDelta(delta)
+        animationElapsed = (animationElapsed + frameDelta) % 5.4f
+        recommendedPulseElapsed += frameDelta.toDouble()
+        promptPulseElapsed += frameDelta.toDouble()
+        val currentPackStatuses = progress.packProgress(levelIds)
+        val currentPackStatus = currentPackStatuses[selectedPackIndex]
+        val visiblePackLevels = packLevels
+        val visiblePageCount = levelSelectionPageCount(
+            if (currentPackStatus.unlocked) visiblePackLevels.size else 0
+        )
+        val visibleLevelsOnPage = if (currentPackStatus.unlocked) {
+            (visiblePackLevels.size - levelSelectionPageStart(currentPage)).coerceIn(0, LEVELS_PER_PAGE)
+        } else {
+            0
+        }
+        val currentGridLayout = levelSelectionGridLayout(
+            ui.viewport.worldWidth,
+            ui.viewport.worldHeight,
+            visibleLevelsOnPage
+        )
+        val recommendedId = progress.recommendedLevelId(levelIds)
+        val currentLevelId = progress.currentLevelId()
+        val recommendedLevel = levelForRecommendedPlay(recommendedId, currentLevelId)
         val glowAlpha = 0.08f + (0.5f + 0.5f * sin(animationElapsed * 6.2831855f / 5.4f)) * 0.20f
         ui.drawDimOverlay(0.18f)
         ui.drawLevelSelectPanel(panelBounds)
@@ -774,7 +765,7 @@ class LevelSelectionScreen(
             pressed = buttonPressed(backButton)
         )
         ui.registerAccessibleButton("Back to Home", backButton)
-        packStatuses.forEachIndexed { index, status ->
+        currentPackStatuses.forEachIndexed { index, status ->
             drawPackTab(
                 packTabBounds[index],
                 status,
@@ -782,19 +773,22 @@ class LevelSelectionScreen(
                 glowAlpha = glowAlpha
             )
         }
-        repeat(levelsOnPage) { slot ->
-            val bounds = cardBounds(slot)
+        repeat(visibleLevelsOnPage) { slot ->
+            val bounds = currentGridLayout.cards[slot]
             val index = levelSelectionPageStart(currentPage) + slot
-            val level = packLevels.getOrNull(index) ?: return@repeat
-            val recommended = level.id == progress.recommendedLevelId(levelIds)
-            val current = recommended || level.id == progress.currentLevelId()
+            val level = visiblePackLevels.getOrNull(index) ?: return@repeat
+            val levelNumber = LevelPackCatalog.levelNumber(level.id) ?: return@repeat
+            val completedStars = progress.stars(level.id)
+            val unlocked = progress.isLevelUnlocked(level.id, levelIds)
+            val recommended = level.id == recommendedId
+            val current = recommended || level.id == currentLevelId
             val cardState = when {
                 current -> LevelCardState.CURRENT
-                progress.stars(level.id) > 0 -> LevelCardState.COMPLETED
+                completedStars > 0 -> LevelCardState.COMPLETED
                 else -> LevelCardState.UNLOCKED
             }
             val pulse = if (recommended) {
-                1f + 0.025f * sin(animationElapsed * 6.2831855f / 2.4f)
+                1f + 0.025f * sin(recommendedPulseElapsed * Math.PI * 2.0 / 2.4).toFloat()
             } else {
                 1f
             }
@@ -806,8 +800,8 @@ class LevelSelectionScreen(
             )
             ui.drawLevelSelectCard(
                 animatedBounds,
-                LevelPackCatalog.levelNumber(level.id) ?: return@repeat,
-                progress.stars(level.id),
+                levelNumber,
+                completedStars,
                 cardState,
                 glowAlpha,
                 pressed = buttonPressed(bounds),
@@ -815,19 +809,18 @@ class LevelSelectionScreen(
                 difficultyLabel = displayedDifficultyCategory(level)
                     .takeUnless { it == DifficultyCategory.UNKNOWN }?.name
             )
-            val levelNumber = LevelPackCatalog.levelNumber(level.id) ?: return@repeat
-            val completedStars = progress.stars(level.id)
-            val unlocked = progress.isLevelUnlocked(level.id, levelIds)
             ui.registerAccessibleButton(
                 "Level $levelNumber, $completedStars stars${if (unlocked) "" else ", locked"}",
                 bounds,
                 enabled = unlocked
             )
         }
-        if (!selectedPackStatus.unlocked) {
-            drawLockedPackPreview(selectedPackStatus, glowAlpha)
+        ui.flushLevelSelectCardLayers()
+        ui.flushLevelSelectText()
+        if (!currentPackStatus.unlocked) {
+            drawLockedPackPreview(currentPackStatus, glowAlpha)
         }
-        val promptPulse = 1f + 0.045f * sin(animationElapsed * 4.65f)
+        val promptPulse = 1f + 0.045f * sin(promptPulseElapsed * 4.65).toFloat()
         val animatedPromptBounds = UiBounds(
             promptBounds.left + promptBounds.width * (1f - promptPulse) / 2f,
             promptBounds.bottom + promptBounds.height * (1f - promptPulse) / 2f,
@@ -839,13 +832,13 @@ class LevelSelectionScreen(
             animatedPromptBounds,
             pressed = buttonPressed(promptBounds)
         )
-        val recommendedNumber = levelForRecommendedPlay()?.id?.let(LevelPackCatalog::levelNumber)
+        val recommendedNumber = recommendedLevel?.id?.let(LevelPackCatalog::levelNumber)
         ui.registerAccessibleButton(
             recommendedNumber?.let { "Play recommended level $it" } ?: "Play selected level",
             promptBounds,
             enabled = recommendedNumber != null
         )
-        if (pageCount > 1) {
+        if (visiblePageCount > 1) {
             ui.drawFittedSpriteExact(
                 LEVEL_SELECT_PREVIOUS,
                 previousPageButton,
@@ -855,7 +848,7 @@ class LevelSelectionScreen(
             ui.drawPageDots(
                 width * 0.39f,
                 paginationY,
-                pageCount,
+                visiblePageCount,
                 currentPage,
                 dotSpacing = width * 0.05f,
                 dotRadius = width * 0.010f
@@ -873,7 +866,7 @@ class LevelSelectionScreen(
             ui.registerAccessibleButton(
                 "Next levels page",
                 nextPageButton,
-                enabled = currentPage < pageCount - 1
+                enabled = currentPage < visiblePageCount - 1
             )
             val pageInfoWidth = width * 0.25f
             val pageInfoHeight = height * 0.04f
@@ -885,8 +878,8 @@ class LevelSelectionScreen(
             )
             ui.drawLevelSelectPageInfo(pageInfoBounds)
             val pageStart = currentPage * LEVELS_PER_PAGE + 1
-            val pageEnd = min((currentPage + 1) * LEVELS_PER_PAGE, packLevels.size)
-            val pageTotalLabel = packLevels.size.toString()
+            val pageEnd = min((currentPage + 1) * LEVELS_PER_PAGE, visiblePackLevels.size)
+            val pageTotalLabel = visiblePackLevels.size.toString()
             val pageTextY = pageInfoBounds.bottom + pageInfoBounds.height * 0.63f
             ui.drawText(
                 "$pageStart-$pageEnd of $pageTotalLabel",
@@ -900,7 +893,9 @@ class LevelSelectionScreen(
                 boldOffsetPixels = 1.6f
             )
         }
-        selectedLevel?.let(::drawSelectedLevelOverlay)
+        if (selectedLevel != null) {
+            drawSelectedLevelOverlay(checkNotNull(selectedLevel))
+        }
         ui.finishFrame(delta)
     }
 
@@ -1007,52 +1002,51 @@ class LevelSelectionScreen(
         glowAlpha: Float
     ) {
         val tile = "ui/level-select/tile-background-tight.png"
-        ui.drawFittedSpriteExact(tile, bounds, pressed = buttonPressed(bounds))
+        ui.queueLevelSelectBackgroundSprite(
+            tile,
+            bounds,
+            pressed = buttonPressed(bounds)
+        )
         if (selected) {
-            ui.drawTintedSprite(tile, bounds, Color(1f, 0.83f, 0.32f, glowAlpha * 0.48f))
+            ui.queueLevelSelectBackgroundSprite(
+                tile,
+                bounds,
+                tint = Color(1f, 0.83f, 0.32f, glowAlpha * 0.48f)
+            )
         }
         val pack = status.pack
         val centerX = bounds.left + bounds.width / 2f
-        val titleY = bounds.bottom + bounds.height * 0.69f
-        ui.drawText(
-            "PACK",
-            centerX - bounds.width * 0.16f,
+        val titleY = bounds.bottom + bounds.height * 0.67f
+        ui.queueLevelSelectText(
+            "PACK ${pack.number}",
+            centerX,
             titleY,
             Color.WHITE,
-            0.76f,
-            bounds.width * 0.52f,
-            bounds.height * 0.38f
-        )
-        ui.drawText(
-            pack.number.toString(),
-            centerX + bounds.width * 0.24f,
-            titleY,
-            Color.WHITE,
-            0.94f,
-            bounds.width * 0.22f,
-            bounds.height * 0.44f,
+            0.78f,
+            bounds.width * 0.78f,
+            bounds.height * 0.34f,
             bold = true,
-            boldOffsetPixels = 2.2f
+            boldOffsetPixels = 1.2f
         )
         val progressLabel = "${status.completedCount} / ${status.progressTotal}"
-        ui.drawText(
+        ui.queueLevelSelectText(
             progressLabel,
-            centerX - if (status.unlocked) 0f else bounds.width * 0.055f,
-            bounds.bottom + bounds.height * 0.3f,
+            centerX,
+            bounds.bottom + bounds.height * 0.29f,
             Color.WHITE,
-            0.9f,
-            bounds.width * if (status.unlocked) 0.82f else 0.67f,
-            bounds.height * 0.42f,
+            0.78f,
+            bounds.width * 0.82f,
+            bounds.height * 0.32f,
             bold = true,
-            boldOffsetPixels = 2.2f
+            boldOffsetPixels = 1.2f
         )
         if (!status.unlocked) {
-            val lockSize = min(bounds.width * 0.18f, bounds.height * 0.34f)
-            ui.drawFittedSpriteExact(
+            val lockSize = min(bounds.width * 0.22f, bounds.height * 0.34f)
+            ui.queueLevelSelectForegroundSprite(
                 "ui/level-select/lock-tight.png",
                 UiBounds(
-                    bounds.right - lockSize - bounds.width * 0.045f,
-                    bounds.bottom + (bounds.height - lockSize) / 2f,
+                    bounds.right - lockSize - bounds.width * 0.06f,
+                    bounds.top - lockSize - bounds.height * 0.02f,
                     lockSize,
                     lockSize
                 )
@@ -1328,7 +1322,7 @@ internal fun levelSelectionPackTabBounds(width: Float, height: Float): List<UiBo
     val gap = max(3f, width * 0.012f)
     val totalWidth = panel.width * 0.94f
     val tabWidth = (totalWidth - gap * (LevelPackCatalog.packs.size - 1)) / LevelPackCatalog.packs.size
-    val tabHeight = min(height * 0.055f, panel.height * 0.15f).coerceAtLeast(MIN_UI_TOUCH_TARGET)
+    val tabHeight = min(height * 0.065f, panel.height * 0.15f).coerceAtLeast(MIN_UI_TOUCH_TARGET)
     val left = panel.left + (panel.width - totalWidth) / 2f
     val bottom = panel.top - tabHeight - max(4f, height * 0.006f)
     return LevelPackCatalog.packs.indices.map { index ->
@@ -1398,8 +1392,8 @@ internal fun levelSelectionLockedPreviewContentLayout(bounds: UiBounds): LevelSe
 internal const val LEVELS_PER_PAGE = 15
 internal const val LEVEL_SELECTION_COLUMNS = 3
 internal const val LEVEL_SELECTION_ROWS = 5
-internal const val LEVEL_SELECTION_GRID_WIDTH_RATIO = 0.83f
-internal const val LEVEL_SELECTION_GRID_TOP_RATIO = 0.83f
+internal const val LEVEL_SELECTION_GRID_WIDTH_RATIO = 0.88f
+internal const val LEVEL_SELECTION_GRID_TOP_RATIO = 0.87f
 internal const val LEVEL_SELECTION_GRID_BOTTOM_RATIO = 0.10f
 
 internal data class LevelSelectionGridLayout(
@@ -1702,44 +1696,44 @@ class HowToPlayScreen(
 internal data class PauseScreenLayout(
     val panel: UiBounds,
     val header: UiBounds,
-    val buttons: List<UiBounds>,
-    val walletBalance: UiBounds
+    val buttons: List<UiBounds>
 )
 
 internal fun pauseScreenLayout(width: Float, height: Float): PauseScreenLayout {
     require(width > 0f && height > 0f)
 
-    val tallPortrait = height / width >= 1.8f
-    val panelWidth = min(width * 0.86f, height * 0.42f)
+    val panelWidth = min(width * 0.99f, height * 0.52f)
     val naturalPanelHeight = panelWidth / PAUSE_PANEL_ASPECT_RATIO
-    val panelHeightRatio = if (tallPortrait) PAUSE_TALL_PANEL_HEIGHT_RATIO else PAUSE_PANEL_HEIGHT_RATIO
-    val panelHeight = min(height * 0.80f, max(naturalPanelHeight, height * panelHeightRatio))
-    val panelTop = height * 0.80f
+    val headerWidth = min(width * 0.94f, panelWidth * 0.94f)
+    val headerHeight = headerWidth / PAUSE_HEADER_ASPECT_RATIO
+    val panelBottom = height * PAUSE_PANEL_BOTTOM_RATIO
+    val panelHeight = min(naturalPanelHeight, height * PAUSE_PANEL_HEIGHT_RATIO)
     val panel = UiBounds(
         (width - panelWidth) / 2f,
-        panelTop - panelHeight,
+        panelBottom,
         panelWidth,
         panelHeight
     )
-    val headerWidth = min(width * 0.76f, panel.width * 0.94f)
-    val headerHeight = headerWidth / PAUSE_HEADER_ASPECT_RATIO
+    val headerBottom = min(
+        panel.top - height * PAUSE_HEADER_PANEL_GAP_RATIO,
+        height - headerHeight - height * PAUSE_PANEL_TOP_INSET_RATIO
+    )
     val header = UiBounds(
         (width - headerWidth) / 2f,
-        panel.top + headerHeight * 0.46f - headerHeight / 2f,
+        headerBottom,
         headerWidth,
         headerHeight
     )
-    val buttonWidth = panelWidth * 0.84f
+    val buttonWidth = panelWidth * 0.90f
     val buttonHeight = max(
         MIN_UI_TOUCH_TARGET,
-        min(height * 0.083f, buttonWidth / PAUSE_BUTTON_ASPECT_RATIO)
+        min(height * PAUSE_BUTTON_HEIGHT_RATIO, buttonWidth / PAUSE_BUTTON_ASPECT_RATIO)
     )
     val buttonStep = max(
-        buttonHeight + height * 0.015f,
-        height * if (tallPortrait) PAUSE_TALL_BUTTON_STEP_RATIO else PAUSE_BUTTON_STEP_RATIO
+        buttonHeight + height * PAUSE_BUTTON_GAP_RATIO,
+        height * PAUSE_BUTTON_STEP_RATIO
     )
-    val firstButtonCenterY = height * if (tallPortrait) PAUSE_TALL_FIRST_BUTTON_CENTER_RATIO
-    else PAUSE_FIRST_BUTTON_CENTER_RATIO
+    val firstButtonCenterY = panel.top - panel.height * PAUSE_FIRST_BUTTON_TOP_INSET_RATIO
     val buttons = (0..3).map { index ->
         val centerY = firstButtonCenterY - index * buttonStep
         UiBounds(
@@ -1749,36 +1743,20 @@ internal fun pauseScreenLayout(width: Float, height: Float): PauseScreenLayout {
             buttonHeight
         )
     }
-    val walletHeight = max(28f, min(44f, height * if (tallPortrait) 0.045f else 0.055f))
-    val walletWidth = min(min(panel.width * 0.60f, 300f), walletHeight * PAUSE_BUTTON_ASPECT_RATIO)
-    val walletBottom = if (tallPortrait) {
-        max(
-            panel.bottom + panel.height * PAUSE_FOOTER_CAR_CLEARANCE_RATIO,
-            buttons.last().bottom - walletHeight - max(8f, height * PAUSE_WALLET_BUTTON_GAP_RATIO)
-        )
-    } else {
-        panel.bottom + max(6f, height * 0.02f)
-    }
-    val walletBalance = UiBounds(
-        (width - walletWidth) / 2f,
-        walletBottom,
-        walletWidth,
-        walletHeight
-    )
-    return PauseScreenLayout(panel, header, buttons, walletBalance)
+    return PauseScreenLayout(panel, header, buttons)
 }
 
 private const val PAUSE_PANEL_ASPECT_RATIO = 500f / 640f
-private const val PAUSE_HEADER_ASPECT_RATIO = 475f / 250f
+private const val PAUSE_HEADER_ASPECT_RATIO = 475f / 224f
 private const val PAUSE_BUTTON_ASPECT_RATIO = 475f / 100f
-private const val PAUSE_PANEL_HEIGHT_RATIO = 0.72f
-private const val PAUSE_TALL_PANEL_HEIGHT_RATIO = 0.66f
-private const val PAUSE_FIRST_BUTTON_CENTER_RATIO = 0.72f
-private const val PAUSE_TALL_FIRST_BUTTON_CENTER_RATIO = 0.72f
-private const val PAUSE_BUTTON_STEP_RATIO = 0.105f
-private const val PAUSE_TALL_BUTTON_STEP_RATIO = 0.085f
-private const val PAUSE_FOOTER_CAR_CLEARANCE_RATIO = 0.20f
-private const val PAUSE_WALLET_BUTTON_GAP_RATIO = 0.008f
+private const val PAUSE_PANEL_HEIGHT_RATIO = 0.60f
+private const val PAUSE_PANEL_BOTTOM_RATIO = 0.12f
+private const val PAUSE_PANEL_TOP_INSET_RATIO = 0.015f
+private const val PAUSE_HEADER_PANEL_GAP_RATIO = 0.02f
+private const val PAUSE_BUTTON_HEIGHT_RATIO = 0.105f
+private const val PAUSE_BUTTON_GAP_RATIO = 0.002f
+private const val PAUSE_FIRST_BUTTON_TOP_INSET_RATIO = 0.19f
+private const val PAUSE_BUTTON_STEP_RATIO = 0.10f
 
 private fun drawCoinBalance(
     ui: ScreenUi,
@@ -1885,7 +1863,6 @@ private fun drawCoinBalance(
 class PauseScreen(
     textures: Map<String, Texture>,
     environmentTextures: Map<String, Texture>,
-    private val coinWallet: CoinWalletRepository,
     private val onResume: () -> Unit,
     private val onRestart: () -> Unit,
     private val onSettings: () -> Unit,
@@ -1947,13 +1924,6 @@ class PauseScreen(
         val currentLayout = layout
         ui.drawSprite(PAUSE_PANEL_PATH, currentLayout.panel)
         ui.drawFittedSpriteExact(PAUSE_HEADER_PATH, currentLayout.header)
-        drawCoinBalance(
-            ui,
-            currentLayout.walletBalance,
-            formatCoinBalance(coinWallet.balance),
-            pressed = false,
-            backgroundPath = PAUSE_COIN_BUTTON_PATH
-        )
 
         listOf(
             PAUSE_RESUME_BUTTON_PATH,
@@ -1981,7 +1951,6 @@ class PauseScreen(
         const val PAUSE_RESTART_BUTTON_PATH = "ui/pause/pause-restart-button.png"
         const val PAUSE_SETTINGS_BUTTON_PATH = "ui/pause/pause-settings-button.png"
         const val PAUSE_HOME_BUTTON_PATH = "ui/pause/pause-home-button.png"
-        const val PAUSE_COIN_BUTTON_PATH = "ui/pause/pause-coin-button.png"
         const val PAUSE_LIGHT_CYCLE_SECONDS = 12f
         const val PAUSE_DIM_BASE_ALPHA = 0.16f
         const val PAUSE_DIM_PULSE_ALPHA = 0.045f
@@ -1991,65 +1960,111 @@ class PauseScreen(
 private const val COIN_ICON_PATH = "ui/icons/coin-icon.png"
 private val COIN_BALANCE_TEXT_SHADOW = Color(0.01f, 0.03f, 0.06f, 0.65f)
 
+private enum class VictoryRewardUiState {
+    INITIAL,
+    AD_SHOWING,
+    AWAITING_COLLECTION,
+    COLLECTING,
+    SHUTTER_COLLAPSING,
+    COMPACT_VICTORY
+}
+
 class VictoryScreen(
     textures: Map<String, Texture>,
     environmentTextures: Map<String, Texture>,
     private val completion: LevelCompletionStats,
     private val stars: Int,
-    private val bestMoves: Int,
     previousBestMoves: Int,
+    private val levelNumber: Int,
+    private val levelId: String,
+    private val totalCars: Int,
     private val nextAvailable: Boolean,
-    private val onReplay: () -> Unit,
-    private val onNext: () -> Unit,
+    private val onHome: () -> Unit,
+    private val onNext: (rewardCollectionComplete: Boolean) -> Unit,
     private val onLevels: () -> Unit,
     uiSettings: UiSettingsRepository,
-    private val ads: DailyRewardAdsGateway,
+    ads: DailyRewardAdsGateway,
     private val coinWallet: CoinWalletRepository,
     private val completionId: String,
     effectTextures: Map<String, Texture> = emptyMap(),
     private val coinReward: CoinCompletionReward = CoinCompletionReward(false, 0, 0, false),
+    private val rewardProgress: VictoryRewardProgressRepository =
+        VictoryRewardProgressRepository(PreferencesVictoryRewardProgressStore()),
     private val achievementUnlocks: List<AchievementUnlock> = emptyList(),
-    private val reducedMotionPreference: ReducedMotionPreference = NoReducedMotionPreference
+    private val reducedMotionPreference: ReducedMotionPreference = NoReducedMotionPreference,
+    private val gameplayBackdrop: Texture? = null
 ) : UiGameScreen(
     textures,
     environmentTextures,
     uiSettings = uiSettings,
     effectTextures = effectTextures
 ) {
+    private val adManager: AdManager = ads.asAdManager()
     private var elapsed = 0f
-    private val victoryLabelTint = Color.WHITE.cpy()
-    private val victoryValueTint = VICTORY_GOLD.cpy()
-    private val celebrationMessage = victoryCelebrationMessage(stars, completion.moves, previousBestMoves)
     private val hasCoinChoice = coinReward.totalCoins > 0 && !coinReward.duplicate
-    private var coinChoiceResolved = !hasCoinChoice
-    private var coinAdPending = false
-    private var coinAdBonus = 0
-    private var coinChoiceFeedback: String? = null
+    private var rewardState = VictoryRewardUiState.INITIAL
+    private var rewardStateElapsed = 0f
+    private var collectedRewardAmount = coinReward.totalCoins
+    private var selectedRewardMultiplier = 1
+    private var collectionStartingBalance = coinWallet.balance
     private var coinChoiceStatusMessage: String? = null
+    private val collectionBalanceFormatter = NumberFormat.getIntegerInstance(Locale.US)
+    private val compactTransition: VictoryCompactTransitionProgress
+        get() = when (rewardState) {
+            VictoryRewardUiState.SHUTTER_COLLAPSING ->
+                victoryCompactTransitionProgress(
+                    rewardStateElapsed,
+                    reducedMotionPreference.isReducedMotionEnabled() ||
+                        uiSettings.isReducedMotionEnabled()
+                )
+            VictoryRewardUiState.COMPACT_VICTORY ->
+                VictoryCompactTransitionProgress(0f, 1f, 1f, 1f)
+            else -> VictoryCompactTransitionProgress(1f, 0f, 0f, 0f)
+        }
     private val layout: VictoryScreenLayout
-        get() = victoryScreenLayout(ui.viewport.worldWidth, ui.viewport.worldHeight)
-    private val buttons: List<UiBounds>
-        get() = layout.buttons
+        get() {
+            val transition = compactTransition
+            return victoryScreenLayout(
+                ui.viewport.worldWidth,
+                ui.viewport.worldHeight,
+                compactProgress = transition.panelBoundaryProgress,
+                navigationProgress = transition.navigationProgress
+            )
+        }
+
+    init {
+        require(levelNumber > 0)
+        require(totalCars > 0)
+        restoreRewardState()
+        if (adManager.isDummy && shouldShowCoinChoice()) {
+            coinChoiceStatusMessage = "DUMMY TEST AD - NO REAL AD WILL BE SHOWN"
+        }
+    }
 
     override val input: InputProcessor = object : InputAdapter() {
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
             if (pointer != 0 || button != 0) return false
             val point = ui.unproject(screenX, screenY)
             val current = layout
-            if (shouldShowCoinChoice()) {
-                if (!coinAdPending && buttonContains(current.keepCoins, point.x, point.y)) {
+            if (rewardState == VictoryRewardUiState.INITIAL && shouldShowCoinChoice()) {
+                if (buttonContains(current.keepCoins, point.x, point.y)) {
                     pressButton(pointer, current.keepCoins, point.x, point.y)
                 } else if (
-                    !coinAdPending &&
-                    ads.availability() == RewardedAdAvailability.READY &&
+                    adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER) ==
+                        RewardedAdAvailability.READY &&
                     buttonContains(current.watchAd, point.x, point.y)
                 ) {
                     pressButton(pointer, current.watchAd, point.x, point.y)
                 }
+            } else if (
+                rewardState == VictoryRewardUiState.AWAITING_COLLECTION &&
+                buttonContains(current.collectButton, point.x, point.y)
+            ) {
+                pressButton(pointer, current.collectButton, point.x, point.y)
             }
-            if (!coinAdPending) {
-                buttons.forEachIndexed { index, bounds ->
-                    if ((index != 0 || nextAvailable) && buttonContains(bounds, point.x, point.y)) {
+            if (!navigationBlocked()) {
+                listOf(current.home, current.next, current.levels).forEachIndexed { index, bounds ->
+                    if ((index != 1 || nextAvailable) && buttonContains(bounds, point.x, point.y)) {
                         pressButton(pointer, bounds, point.x, point.y)
                     }
                 }
@@ -2070,11 +2085,15 @@ class VictoryScreen(
             val released = releaseButton(pointer, point.x, point.y)
             if (released != null) uiSettings.vibrateIfEnabled()
             when (released) {
-                current.keepCoins -> keepStandardCoins()
-                current.watchAd -> requestTripleCoinReward()
-                buttons[0] -> if (!coinAdPending && nextAvailable) onNext()
-                buttons[1] -> if (!coinAdPending) onReplay()
-                buttons[2] -> if (!coinAdPending) onLevels()
+                current.keepCoins -> if (rewardState == VictoryRewardUiState.INITIAL) {
+                    collectStandardReward()
+                }
+                current.watchAd -> if (rewardState == VictoryRewardUiState.INITIAL) requestTripleCoinReward()
+                current.home -> if (!navigationBlocked()) onHome()
+                current.next -> if (!navigationBlocked() && nextAvailable) {
+                    onNext(isRewardCollectionComplete())
+                }
+                current.levels -> if (!navigationBlocked()) onLevels()
             }
             return true
         }
@@ -2086,174 +2105,118 @@ class VictoryScreen(
         elapsed += delta.coerceAtLeast(0f)
         val reducedMotion = reducedMotionPreference.isReducedMotionEnabled() ||
             uiSettings.isReducedMotionEnabled()
+        advanceRewardState(delta, reducedMotion)
+        if (rewardState == VictoryRewardUiState.COLLECTING) {
+            drawCoinCollectionScreen(delta, reducedMotion)
+            return
+        }
         ui.begin(backdrop = UiBackdrop.VICTORY)
         val current = layout
-        ui.drawVictoryHeroGlow(
-            current.hero.left + current.hero.width / 2f,
-            current.hero.bottom + current.hero.height / 2f,
-            current.hero.height * 0.58f
-        )
         if (!reducedMotion) ui.updateAndDrawVictoryConfetti(delta)
-        val trophyProgress = victoryEntranceProgress(elapsed, 0.35f, 0.5f, reducedMotion)
-        ui.drawVictorySprite(
-            ScreenUi.VICTORY_HERO_PATH,
-            victoryHeroFloatingBounds(current.hero, elapsed, reducedMotion),
-            trophyProgress
+        val popupProgress = victoryEntranceProgress(elapsed, 0f, 0.42f, reducedMotion)
+        val popupScale = victoryBounceScale(popupProgress)
+        val popupWidth = current.popup.width * popupScale
+        val popupHeight = current.popup.height * popupScale
+        val popupVisual = UiBounds(
+            current.popup.left + (current.popup.width - popupWidth) / 2f,
+            current.popup.bottom + (current.popup.height - popupHeight) / 2f,
+            popupWidth,
+            popupHeight
         )
-        drawVictoryStars(ui, current, stars, elapsed, reducedMotion)
-        val titleProgress = victoryEntranceProgress(elapsed, 0.55f, 0.5f, reducedMotion)
-        ui.drawVictoryBanner(current.titlePlate, "LEVEL COMPLETE!", titleProgress)
-        val rows = listOf(
-            VictoryStat("MOVES", completion.moves.toString(), ScreenUi.VICTORY_MOVES_ICON_PATH),
-            VictoryStat("BEST MOVES", bestMoves.toString(), ScreenUi.VICTORY_BEST_MOVES_ICON_PATH),
-            VictoryStat("TIME", formatVictoryTime(completion.elapsedTimeMillis), ScreenUi.VICTORY_CLOCK_ICON_PATH),
-            VictoryStat("CARS CLEARED", completion.carsCleared.toString(), ScreenUi.VICTORY_CAR_ICON_PATH)
+        ui.drawVictoryPopupArtwork(
+            popupVisual,
+            alpha = popupProgress,
+            earnedStars = stars,
+            topSourceHeight = current.popupArtworkTopHeight
         )
-        val panelProgress = victoryEntranceProgress(elapsed, 0.8f, 0.55f, reducedMotion)
-        ui.drawVictoryResultsPanel(current.statistics, rows.size, panelProgress)
-        if (shouldShowCoinChoice()) {
-            val availability = ads.availability()
-            val watchLabel = when {
-                coinAdPending -> "WAITING"
-                availability == RewardedAdAvailability.READY -> "WATCH AD x3"
-                availability == RewardedAdAvailability.LOADING -> "LOADING"
-                availability == RewardedAdAvailability.UNAVAILABLE -> "UNAVAILABLE"
-                else -> "ADS OFF"
-            }
-            ui.drawVictoryCoinChoicePanel(
-                current.rewardChoice,
-                coinReward.totalCoins,
-                coinChoiceStatus(availability),
-                panelProgress
+        ui.drawVictoryHeroStars(popupVisual, stars)
+        drawPopupText(
+            current.levelNumber,
+            levelNumber.toString().padStart(2, '0'),
+            VICTORY_GOLD,
+            fontScale = 1.32f,
+            baselineRatio = 0.85f
+        )
+        val parkedText = "${completion.carsCleared} / $totalCars"
+        drawPopupText(
+            current.carsParked,
+            parkedText,
+            Color.WHITE,
+            fontScale = 1.18f,
+            baselineRatio = 0.85f
+        )
+        drawPopupText(
+            current.movesUsed,
+            completion.moves.toString(),
+            Color.WHITE,
+            fontScale = 1.18f,
+            baselineRatio = 0.85f
+        )
+        if (stars != 3) {
+            ui.drawVictoryPopupPatch(
+                popupVisual, "star-rating", 496, 592, 142, 48, 382, 592, 100, 48
             )
-            ui.drawVictoryActionButton(
-                current.keepCoins,
-                "TAKE COINS",
-                COIN_ICON_PATH,
-                buttonPressed(current.keepCoins),
-                panelProgress,
-                enabled = !coinAdPending
-            )
-            ui.drawVictoryActionButton(
-                current.watchAd,
-                watchLabel,
-                ScreenUi.VICTORY_PLAY_ICON_PATH,
-                buttonPressed(current.watchAd),
-                panelProgress,
-                enabled = !coinAdPending && availability == RewardedAdAvailability.READY
-            )
-        } else {
+            ui.drawVictoryPopupStars(popupVisual, stars)
+        }
+        if (rewardState == VictoryRewardUiState.INITIAL ||
+            rewardState == VictoryRewardUiState.AD_SHOWING ||
+            rewardState == VictoryRewardUiState.AWAITING_COLLECTION
+        ) {
             ui.drawVictoryCoinReward(
-                current.reward,
-                Math.addExact(coinReward.totalCoins, coinAdBonus),
-                panelProgress
+                current.compactReward,
+                current.rewardAmount,
+                coinReward.totalCoins,
+                alpha = popupProgress
             )
         }
-        val rowInset = current.statistics.height * VICTORY_STATS_ROW_INSET_RATIO
-        val rowHeight = victoryStatsRowHeight(current.statistics.height, rows.size)
-        rows.forEachIndexed { index, stat ->
-            val rowCenter = victoryStatsRowCenter(
-                current.statistics.top,
-                current.statistics.height,
-                rows.size,
-                index
-            )
-            val baseline = rowCenter - rowHeight * 0.1f
-            val iconBounds = UiBounds(
-                current.statistics.left + current.statistics.width * 0.055f,
-                rowCenter - rowHeight * 0.46f,
-                rowHeight * 1.1f,
-                rowHeight * 0.92f
-            )
-            ui.drawFittedSprite(stat.iconPath, iconBounds)
-            victoryLabelTint.set(Color.WHITE)
-            victoryLabelTint.a = panelProgress
-            victoryValueTint.set(VICTORY_GOLD)
-            victoryValueTint.a = panelProgress
-            ui.drawText(
-                stat.label,
-                current.statistics.left + current.statistics.width * 0.485f,
-                baseline,
-                victoryLabelTint,
-                1.4f,
-                current.statistics.width * 0.49f,
-                rowHeight * 0.82f,
-                bold = true,
-                leftAligned = true,
-                boldOffsetPixels = 1.6f
-            )
-            ui.drawText(
-                stat.value,
-                current.statistics.left + current.statistics.width * 0.82f,
-                baseline,
-                victoryValueTint,
-                1.58f,
-                current.statistics.width * 0.16f,
-                rowHeight * 0.82f,
-                bold = true,
-                rightAligned = true,
-                boldOffsetPixels = 1.6f
-            )
+        val availability = adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER)
+        when (rewardState) {
+            VictoryRewardUiState.INITIAL -> drawInitialRewardControls(current, availability)
+            VictoryRewardUiState.AD_SHOWING -> drawAdShowingState(current)
+            VictoryRewardUiState.AWAITING_COLLECTION -> drawInitialRewardControls(current, availability)
+            VictoryRewardUiState.COLLECTING -> Unit
+            VictoryRewardUiState.SHUTTER_COLLAPSING,
+            VictoryRewardUiState.COMPACT_VICTORY -> drawCompactState(current)
         }
-        val actionsProgress = victoryEntranceProgress(elapsed, 1.05f, 0.45f, reducedMotion)
-        ui.drawVictoryPrimaryButton(
-            buttons[0],
-            if (nextAvailable) "NEXT LEVEL" else "ALL LEVELS COMPLETE",
-            enabled = nextAvailable && !coinAdPending,
-            pressed = buttonPressed(buttons[0]),
-            attention = if (nextAvailable && !reducedMotion && !coinAdPending) {
-                (sin(elapsed * 2.6f) + 1f) * 0.5f
+        val rewardCollectionComplete = isRewardCollectionComplete()
+        val victorySettled = rewardState == VictoryRewardUiState.COMPACT_VICTORY ||
+            (!hasCoinChoice &&
+                victoryEntranceProgress(elapsed, 0f, 0.42f, reducedMotion) >= 1f)
+        val interstitialLabelVisible = shouldShowInterstitialAdLabel(
+            nextAvailable = nextAvailable,
+            rewardCollectionComplete = rewardCollectionComplete,
+            victorySettled = victorySettled,
+            availability = if (nextAvailable && rewardCollectionComplete && victorySettled) {
+                adManager.interstitialAvailability(completionId)
             } else {
-                0f
-            },
-            alpha = actionsProgress
+                InterstitialAdAvailability.UNAVAILABLE
+            }
         )
-        ui.drawVictoryActionButton(
-            buttons[1],
-            "REPLAY",
-            ScreenUi.VICTORY_REPLAY_ICON_PATH,
-            buttonPressed(buttons[1]),
-            actionsProgress,
-            enabled = !coinAdPending
-        )
-        ui.drawVictoryActionButton(
-            buttons[2],
-            "LEVELS",
-            ScreenUi.VICTORY_LEVELS_ICON_PATH,
-            buttonPressed(buttons[2]),
-            actionsProgress,
-            enabled = !coinAdPending
-        )
-        if (shouldShowCoinChoice()) {
-            val availability = ads.availability()
-            ui.registerAccessibleButton(
-                "Take ${coinReward.totalCoins} coins",
-                current.keepCoins,
-                enabled = !coinAdPending
-            )
-            ui.registerAccessibleButton(
-                "Watch an optional ad for triple coins",
-                current.watchAd,
-                enabled = !coinAdPending && availability == RewardedAdAvailability.READY
+        if (interstitialLabelVisible) {
+            val labelBounds = victoryInterstitialAdLabelBounds(current.next)
+            ui.drawText(
+                "Ad",
+                labelBounds.left + labelBounds.width / 2f,
+                labelBounds.bottom + labelBounds.height * 0.3f,
+                Color.LIGHT_GRAY,
+                0.8f,
+                labelBounds.width,
+                labelBounds.height,
+                bold = true
             )
         }
         ui.registerAccessibleButton(
-            if (nextAvailable) "Next level" else "All levels complete",
-            buttons[0],
-            enabled = nextAvailable && !coinAdPending
+            when {
+                !nextAvailable -> "All levels complete"
+                interstitialLabelVisible ->
+                    "Next level. A short advertisement may appear before the next level."
+                else -> "Next level"
+            },
+            current.next,
+            enabled = nextAvailable && !navigationBlocked()
         )
-        ui.registerAccessibleButton("Replay level", buttons[1], enabled = !coinAdPending)
-        ui.registerAccessibleButton("Return to levels", buttons[2], enabled = !coinAdPending)
-        if (!reducedMotion) ui.drawVictoryCannons()
-        val messageProgress = victoryEntranceProgress(elapsed, 1.5f, 0.5f, reducedMotion)
-        ui.drawVictoryResultsPanel(current.message, rowCount = 0, alpha = messageProgress)
-        ui.drawVictoryMessage(
-            current.message,
-            coinChoiceFeedback
-                ?: if (achievementUnlocks.isNotEmpty()) "ACHIEVEMENT UNLOCKED!" else celebrationMessage.headline,
-            achievementMessage(),
-            messageProgress
-        )
+        ui.registerAccessibleButton("Return home", current.home, enabled = !navigationBlocked())
+        ui.registerAccessibleButton("Return to levels", current.levels, enabled = !navigationBlocked())
         ui.finishFrame(delta, reducedMotion)
     }
 
@@ -2262,111 +2225,526 @@ class VictoryScreen(
         super.hide()
     }
 
-    private fun achievementMessage(): String {
-        if (achievementUnlocks.isEmpty()) return celebrationMessage.detail
-        val names = achievementUnlocks.joinToString(" + ") { it.achievement.title }
-        val achievementCoins = achievementUnlocks.sumOf { it.coinsAwarded }
-        return "$names${if (achievementCoins > 0) "  +$achievementCoins ACHIEVEMENT COINS" else ""}"
-    }
+    private fun shouldShowCoinChoice(): Boolean =
+        hasCoinChoice && rewardState == VictoryRewardUiState.INITIAL
 
-    private fun shouldShowCoinChoice(): Boolean = hasCoinChoice && !coinChoiceResolved
+    private fun isRewardCollectionComplete(): Boolean =
+        !hasCoinChoice ||
+            rewardProgress.stage(completionId) == VictoryRewardProgressStage.NORMAL_COLLECTED ||
+            rewardProgress.stage(completionId) == VictoryRewardProgressStage.AD_COLLECTED
 
-    private fun coinChoiceStatus(availability: RewardedAdAvailability): String {
-        coinChoiceStatusMessage?.let { return it }
-        return when {
-            coinAdPending -> "WAITING FOR REWARDED AD"
-            availability == RewardedAdAvailability.READY -> "OPTIONAL AD FOR 3X TOTAL"
-            availability == RewardedAdAvailability.LOADING -> "LOADING AD; BASE COINS ARE YOURS"
-            availability == RewardedAdAvailability.UNAVAILABLE -> "AD UNAVAILABLE; BASE COINS ARE YOURS"
-            else -> "ADS OFF; BASE COINS ARE YOURS"
+    private fun collectStandardReward() {
+        if (!shouldShowCoinChoice()) return
+        collectionStartingBalance = coinWallet.balance
+        val reward = coinWallet.awardLevelCompletion(
+            levelId = levelId,
+            completionId = completionId,
+            vehicleCount = totalCars,
+            stars = stars,
+            rewardMultiplier = 1
+        )
+        if (reward.duplicate) {
+            restoreDuplicateReward()
+            return
         }
-    }
-
-    private fun keepStandardCoins() {
-        if (!shouldShowCoinChoice() || coinAdPending) return
-        coinChoiceResolved = true
-        coinChoiceFeedback = "BASE COINS KEPT"
+        collectedRewardAmount = reward.totalCoins
+        if (!rewardProgress.markNormalCollected(completionId)) {
+            restoreRewardState()
+            return
+        }
+        selectedRewardMultiplier = 1
         coinChoiceStatusMessage = null
+        playAudioCue(AudioCue.COIN_REWARD)
+        transitionRewardState(VictoryRewardUiState.COLLECTING)
     }
 
     private fun requestTripleCoinReward() {
-        if (!shouldShowCoinChoice() || coinAdPending) return
-        val availability = ads.availability()
+        requestRewardedAd(3)
+    }
+
+    private fun requestRewardedAd(multiplier: Int) {
+        if (!shouldShowCoinChoice()) return
+        val availability = adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER)
         if (availability != RewardedAdAvailability.READY) {
             coinChoiceStatusMessage = when (availability) {
-                RewardedAdAvailability.LOADING -> "AD STILL LOADING; BASE COINS ARE YOURS"
-                RewardedAdAvailability.UNAVAILABLE -> "AD UNAVAILABLE; BASE COINS ARE YOURS"
-                RewardedAdAvailability.DISABLED -> "ADS OFF; BASE COINS ARE YOURS"
+                RewardedAdAvailability.LOADING -> "AD STILL LOADING"
+                RewardedAdAvailability.UNAVAILABLE -> "AD UNAVAILABLE"
+                RewardedAdAvailability.DISABLED -> "ADS OFF"
                 RewardedAdAvailability.READY -> return
             }
             return
         }
 
-        coinAdPending = true
+        transitionRewardState(VictoryRewardUiState.AD_SHOWING)
+        selectedRewardMultiplier = multiplier
         coinChoiceStatusMessage = null
-        ads.showDailyReward { result ->
-            Gdx.app.postRunnable { handleTripleCoinAdResult(result) }
+        adManager.showRewarded(AdPlacement.VICTORY_COIN_MULTIPLIER) { result ->
+            Gdx.app.postRunnable { handleRewardedAdResult(result, multiplier) }
         }
     }
 
-    private fun handleTripleCoinAdResult(result: RewardedAdResult) {
-        if (!coinAdPending) return
-        coinAdPending = false
+    private fun handleRewardedAdResult(result: RewardedAdResult, multiplier: Int) {
+        if (rewardState != VictoryRewardUiState.AD_SHOWING) return
         when (result) {
             RewardedAdResult.REWARDED -> {
-                val bonusCoins = Math.multiplyExact(coinReward.totalCoins, 2)
-                val bonus = coinWallet.awardRewardedAdBonus(bonusCoins, "$completionId-x3")
-                coinChoiceResolved = true
-                if (bonus.awarded) {
-                    coinAdBonus = bonusCoins
-                    coinChoiceFeedback = "3X COINS AWARDED"
-                    playAudioCue(AudioCue.COIN_REWARD)
+                val pendingSaved = if (multiplier == 1) {
+                    rewardProgress.markNormalAdRewardPending(completionId)
                 } else {
-                    coinChoiceFeedback = "3X BONUS ALREADY CLAIMED"
+                    rewardProgress.markAdRewardPending(completionId)
                 }
-                coinChoiceStatusMessage = null
+                if (pendingSaved) {
+                    startRewardedCollection(multiplier, alreadyInProgress = false)
+                } else {
+                    restoreRewardState()
+                }
             }
-            RewardedAdResult.CLOSED_WITHOUT_REWARD ->
-                coinChoiceStatusMessage = "AD CLOSED; BASE COINS ARE YOURS"
-            RewardedAdResult.UNAVAILABLE ->
-                coinChoiceStatusMessage = "AD UNAVAILABLE; BASE COINS ARE YOURS"
-            RewardedAdResult.FAILED ->
-                coinChoiceStatusMessage = "AD FAILED; BASE COINS ARE YOURS"
+            RewardedAdResult.CLOSED_WITHOUT_REWARD -> restoreAfterUnrewardedAd("AD CLOSED - NO REWARD")
+            RewardedAdResult.UNAVAILABLE -> restoreAfterUnrewardedAd("AD UNAVAILABLE")
+            RewardedAdResult.FAILED -> restoreAfterUnrewardedAd("AD FAILED - NO REWARD")
         }
     }
 
-    private data class VictoryStat(val label: String, val value: String, val iconPath: String)
+    private fun startRewardedCollection(multiplier: Int, alreadyInProgress: Boolean) {
+        val collectionStarted = when {
+            multiplier == 1 && alreadyInProgress -> true
+            multiplier == 1 -> rewardProgress.beginNormalAdCollection(completionId)
+            alreadyInProgress -> true
+            else -> rewardProgress.beginAdCollection(completionId)
+        }
+        if (!collectionStarted) {
+            restoreRewardState()
+            return
+        }
+        selectedRewardMultiplier = multiplier
+        collectionStartingBalance = coinWallet.balance
+        val reward = coinWallet.awardLevelCompletion(
+            levelId = levelId,
+            completionId = completionId,
+            vehicleCount = totalCars,
+            stars = stars,
+            rewardMultiplier = multiplier
+        )
+        collectedRewardAmount = if (reward.duplicate) {
+            awardedCompletionCoins().takeIf { it > 0 }
+                ?: Math.multiplyExact(NORMAL_VICTORY_REWARD, multiplier)
+        } else {
+            Math.multiplyExact(reward.totalCoins, multiplier)
+        }
+        if (reward.duplicate) {
+            collectionStartingBalance =
+                (coinWallet.balance - collectedRewardAmount).coerceAtLeast(0)
+        }
+        if (multiplier == 1) {
+            rewardProgress.markNormalAdCollected(completionId)
+        } else {
+            rewardProgress.markAdCollected(completionId)
+        }
+        coinChoiceStatusMessage = null
+        playAudioCue(AudioCue.COIN_REWARD)
+        transitionRewardState(VictoryRewardUiState.COLLECTING)
+    }
 
-    private fun drawVictoryStars(
-        ui: ScreenUi,
-        layout: VictoryScreenLayout,
-        earned: Int,
-        elapsed: Float,
-        reducedMotion: Boolean
+    private fun restoreAfterUnrewardedAd(message: String) {
+        coinChoiceStatusMessage = message
+        transitionRewardState(VictoryRewardUiState.INITIAL)
+    }
+
+    private fun restoreRewardState() {
+        if (coinReward.duplicate) {
+            restoreDuplicateReward()
+            return
+        }
+        when (rewardProgress.stage(completionId)) {
+            VictoryRewardProgressStage.AVAILABLE -> Unit
+            VictoryRewardProgressStage.NORMAL_AD_REWARD_PENDING -> {
+                startRewardedCollection(1, alreadyInProgress = false)
+            }
+            VictoryRewardProgressStage.NORMAL_AD_COLLECTION_IN_PROGRESS -> {
+                startRewardedCollection(1, alreadyInProgress = true)
+            }
+            VictoryRewardProgressStage.AD_REWARD_PENDING -> {
+                startRewardedCollection(3, alreadyInProgress = false)
+            }
+            VictoryRewardProgressStage.AD_COLLECTION_IN_PROGRESS -> {
+                startRewardedCollection(3, alreadyInProgress = true)
+            }
+            VictoryRewardProgressStage.NORMAL_COLLECTED -> {
+                collectedRewardAmount = coinReward.totalCoins
+                transitionRewardState(VictoryRewardUiState.COMPACT_VICTORY)
+            }
+            VictoryRewardProgressStage.AD_COLLECTED -> {
+                collectedRewardAmount = Math.multiplyExact(coinReward.totalCoins, 3)
+                transitionRewardState(VictoryRewardUiState.COMPACT_VICTORY)
+            }
+        }
+    }
+
+    private fun restoreDuplicateReward() {
+        val hasAdBonus = coinWallet.transactions.any {
+            it.referenceId == "$completionId-x3" &&
+                it.kind == CoinTransactionKind.REWARDED_AD_REWARD
+        }
+        collectedRewardAmount = awardedCompletionCoins().takeIf { it > 0 }
+            ?: if (hasAdBonus) Math.multiplyExact(NORMAL_VICTORY_REWARD, 3)
+            else NORMAL_VICTORY_REWARD
+        if (hasAdBonus) {
+            rewardProgress.markAdCollected(completionId)
+        } else {
+            rewardProgress.markNormalCollected(completionId)
+        }
+        transitionRewardState(VictoryRewardUiState.COMPACT_VICTORY)
+    }
+
+    private fun awardedCompletionCoins(): Int = coinWallet.transactions
+        .asSequence()
+        .filter { it.referenceId == completionId || it.referenceId == "$completionId-x3" }
+        .sumOf { it.delta }
+        .coerceAtLeast(0)
+
+    private fun advanceRewardState(delta: Float, reducedMotion: Boolean) {
+        val step = victoryRewardAnimationStep(delta)
+        rewardStateElapsed += step
+        when (rewardState) {
+            VictoryRewardUiState.COLLECTING ->
+                if (reducedMotion ||
+                    rewardStateElapsed >= VICTORY_COLLECTION_ANIMATION_DURATION
+                ) {
+                    transitionRewardState(VictoryRewardUiState.SHUTTER_COLLAPSING)
+                }
+            VictoryRewardUiState.SHUTTER_COLLAPSING ->
+                if (reducedMotion ||
+                    rewardStateElapsed >= VICTORY_COMPACT_TRANSITION_DURATION
+                ) {
+                    transitionRewardState(VictoryRewardUiState.COMPACT_VICTORY)
+                }
+            else -> Unit
+        }
+    }
+
+    private fun transitionRewardState(destination: VictoryRewardUiState) {
+        rewardState = destination
+        rewardStateElapsed = 0f
+    }
+
+    private fun displayedRewardAmount(): Int =
+        if (rewardState == VictoryRewardUiState.SHUTTER_COLLAPSING ||
+            rewardState == VictoryRewardUiState.COMPACT_VICTORY
+        ) {
+            collectedRewardAmount
+        } else {
+            coinReward.totalCoins
+        }
+
+    private fun navigationBlocked(): Boolean = rewardState in setOf(
+        VictoryRewardUiState.AD_SHOWING,
+        VictoryRewardUiState.AWAITING_COLLECTION,
+        VictoryRewardUiState.COLLECTING,
+        VictoryRewardUiState.SHUTTER_COLLAPSING
+    )
+
+    private fun drawInitialRewardControls(
+        current: VictoryScreenLayout,
+        availability: RewardedAdAvailability
     ) {
-        val slotWidth = min(layout.stars.height, layout.stars.width / (3f + 2f * VICTORY_STAR_GAP_RATIO))
-        val gap = slotWidth * VICTORY_STAR_GAP_RATIO
-        val total = slotWidth * 3f + gap * 2f
-        val starElapsed = if (reducedMotion) 0f else elapsed
-        repeat(3) { index ->
-            val bounds = UiBounds(
-                layout.stars.left + (layout.stars.width - total) / 2f + index * (slotWidth + gap),
-                layout.stars.bottom,
-                slotWidth,
-                slotWidth
-            )
-            ui.drawVictoryStarSlot(
-                bounds,
-                index < earned,
-                victoryEntranceProgress(elapsed, index * 0.13f, 0.45f, reducedMotion),
-                starElapsed,
-                index,
-                reducedMotion
+        val normalRewardEnabled = shouldShowCoinChoice()
+        val adRewardEnabled = normalRewardEnabled &&
+            availability == RewardedAdAvailability.READY
+        ui.drawVictoryRewardOptionButton(
+            current.keepCoins,
+            "ui/victory/collect-100-button.png",
+            pressed = buttonPressed(current.keepCoins),
+            enabled = normalRewardEnabled
+        )
+        ui.drawVictoryRewardOptionButton(
+            current.watchAd,
+            "ui/victory/watch-ad-300-button.png",
+            pressed = buttonPressed(current.watchAd),
+            enabled = adRewardEnabled
+        )
+        drawCompactNavigationButton(
+            current.home,
+            "victory_ui_assets/victory_nav_home_clean.png",
+            enabled = true
+        )
+        drawCompactNavigationButton(
+            current.next,
+            "victory_ui_assets/victory_nav_next_clean.png",
+            enabled = nextAvailable
+        )
+        drawCompactNavigationButton(
+            current.levels,
+            "victory_ui_assets/victory_nav_levels_clean.png",
+            enabled = true
+        )
+        if (coinChoiceStatusMessage != null) {
+            val statusBounds = victoryPopupSourceRect(layout.popup, 354f, 817f, 185f, 30f)
+            ui.drawVictoryPopupSolidPatch(statusBounds, 0.025f, 0.075f, 0.16f, 0.96f)
+            ui.drawText(
+                coinChoiceStatusMessage!!.uppercase(),
+                statusBounds.left + statusBounds.width / 2f,
+                statusBounds.bottom + statusBounds.height * 0.3f,
+                Color.WHITE,
+                0.82f,
+                statusBounds.width,
+                statusBounds.height,
+                bold = true
             )
         }
+        if (shouldShowCoinChoice()) {
+            ui.registerAccessibleButton(
+                "Collect ${coinReward.totalCoins} coins",
+                current.keepCoins,
+                enabled = normalRewardEnabled
+            )
+            ui.registerAccessibleButton(
+                if (adManager.isDummy) {
+                    "Watch a dummy test ad for ${Math.multiplyExact(coinReward.totalCoins, 3)} coins"
+                } else {
+                    "Watch a rewarded ad for ${Math.multiplyExact(coinReward.totalCoins, 3)} coins"
+                },
+                current.watchAd,
+                enabled = adRewardEnabled
+            )
+        }
+    }
+
+    private fun drawAdShowingState(current: VictoryScreenLayout) {
+        ui.drawVictoryPopupSolidPatch(current.popup, 0.005f, 0.015f, 0.045f, 0.72f)
+        val modalWidth = current.popup.width * 0.78f
+        val modalHeight = current.popup.height * 0.32f
+        val modal = UiBounds(
+            current.popup.left + (current.popup.width - modalWidth) / 2f,
+            current.popup.bottom + (current.popup.height - modalHeight) / 2f,
+            modalWidth,
+            modalHeight
+        )
+        ui.drawVictoryPopupSolidPatch(modal, 0.01f, 0.08f, 0.17f, 0.98f)
+        ui.drawText(
+            "WATCHING REWARDED AD...",
+            modal.left + modal.width / 2f,
+            modal.bottom + modal.height * 0.64f,
+            Color.WHITE,
+            1.02f,
+            modal.width * 0.92f,
+            modal.height * 0.24f,
+            bold = true
+        )
+        ui.drawLoadingBar(
+            UiBounds(
+                modal.left + modal.width * 0.22f,
+                modal.bottom + modal.height * 0.24f,
+                modal.width * 0.56f,
+                max(5f, modal.height * 0.08f)
+            ),
+            elapsed
+        )
+    }
+
+    private fun drawCoinCollectionScreen(delta: Float, reducedMotion: Boolean) {
+        val width = ui.viewport.worldWidth
+        val height = ui.viewport.worldHeight
+        val collection = victoryCoinCollectionLayout(width, height)
+        val animation = victoryCoinCollectionAnimationProgress(
+            rewardStateElapsed,
+            reducedMotion
+        )
+        val confirmedRewardAmount = coinWallet.balance - collectionStartingBalance
+        check(confirmedRewardAmount == collectedRewardAmount) {
+            "The persisted wallet delta does not match the confirmed Victory reward."
+        }
+        val animatedRewardAmount =
+            (confirmedRewardAmount * animation.balanceProgress).toInt()
+        val displayedBalance = collectionStartingBalance +
+            animatedRewardAmount
+        val holdFadeStart =
+            VICTORY_COLLECTION_ANIMATION_DURATION - COLLECTION_FADE_OUT_DURATION
+        val outroFade = if (reducedMotion) {
+            1f
+        } else {
+            1f - ((rewardStateElapsed - holdFadeStart) / COLLECTION_FADE_OUT_DURATION)
+                .coerceIn(0f, 1f)
+        }
+        val fade = animation.introProgress * outroFade
+        ui.begin(
+            background = Color.valueOf("F5EBD5"),
+            backdrop = null
+        )
+        ui.drawVictoryCoinCollectionBackdrop()
+        val transferEnd = VICTORY_COLLECTION_INTRO_DURATION +
+            VICTORY_COIN_TRANSFER_DURATION
+        val arrivalPulse = if (reducedMotion) {
+            0f
+        } else if (rewardStateElapsed >= transferEnd) {
+            (1f - (rewardStateElapsed - transferEnd) / WALLET_CONFIRMATION_PULSE_DURATION)
+                .coerceIn(0f, 1f)
+        } else {
+            ((sin(rewardStateElapsed * Math.PI.toFloat() * 4f) + 1f) * 0.5f) *
+                animation.coinTransferProgress
+        }
+        ui.drawVictoryCoinCollectionWallet(
+            collection.wallet,
+            arrivalPulse,
+            alpha = fade
+        )
+        ui.drawVictoryCoinCollectionBalancePanel(
+            collection.balancePanel,
+            collectionBalanceFormatter.format(collectionStartingBalance),
+            collectionBalanceFormatter.format(animatedRewardAmount),
+            collectionBalanceFormatter.format(displayedBalance),
+            walletIconBounds = collection.walletIcon,
+            alpha = fade
+        )
+        ui.drawVictoryCoinCollectionBanner(collection.banner, alpha = fade)
+        drawCoinFlight(
+            collection.source,
+            collection.walletOpening,
+            animation.coinTransferElapsed,
+            VICTORY_COIN_TRANSFER_DURATION,
+            coinCount = 4
+        )
+        ui.drawVictoryCoinCollectionLabels(
+            collection.banner,
+            confirmedRewardAmount,
+            alpha = fade
+        )
+        ui.drawVictoryCoinCollectionConfirmation(
+            collection.confirmation,
+            visible = animation.completionVisible,
+            alpha = fade
+        )
+        ui.finishFrame(delta, reducedMotion)
+    }
+
+    private fun drawCompactState(current: VictoryScreenLayout) {
+        val transition = compactTransition
+        val reward = current.compactReward
+        val rewardProgress = transition.rewardSectionProgress
+        val rewardScale = 0.9f + 0.1f * rewardProgress
+        val rewardVisual = UiBounds(
+            reward.left + reward.width * (1f - rewardScale) / 2f,
+            reward.bottom + reward.height * (1f - rewardScale) / 2f,
+            reward.width * rewardScale,
+            reward.height * rewardScale
+        )
+        ui.drawVictoryCoinReward(
+            rewardVisual,
+            current.rewardAmount,
+            displayedRewardAmount(),
+            alpha = rewardProgress
+        )
+        drawCompactNavigationButton(
+            current.home,
+            "victory_ui_assets/victory_nav_home_clean.png",
+            enabled = true
+        )
+        drawCompactNavigationButton(
+            current.next,
+            "victory_ui_assets/victory_nav_next_clean.png",
+            enabled = nextAvailable
+        )
+        drawCompactNavigationButton(
+            current.levels,
+            "victory_ui_assets/victory_nav_levels_clean.png",
+            enabled = true
+        )
+    }
+
+    private fun drawCompactNavigationButton(
+        bounds: UiBounds,
+        artworkPath: String,
+        enabled: Boolean
+    ) {
+        ui.drawVictoryNavigationButton(
+            bounds,
+            artworkPath,
+            enabled = enabled,
+            pressed = buttonPressed(bounds)
+        )
+    }
+
+    private fun drawCoinFlight(
+        source: UiBounds,
+        destination: UiBounds,
+        elapsed: Float,
+        duration: Float,
+        coinCount: Int
+    ) {
+        val startX = source.left + source.width / 2f
+        val startY = source.bottom + source.height / 2f
+        val endX = destination.left + destination.width / 2f
+        val endY = destination.bottom + destination.height / 2f
+        val size = max(
+            10f,
+            min(ui.viewport.worldWidth * 0.085f, ui.viewport.worldHeight * 0.045f)
+        )
+        repeat(coinCount) { index ->
+            val stagger = index * duration * 0.14f
+            val progress = ((elapsed - stagger) / (duration - stagger)).coerceIn(0f, 1f)
+            if (elapsed < stagger || elapsed > duration) return@repeat
+            val side = if (index % 2 == 0) 1f else -1f
+            val point = victoryCoinFlightPoint(
+                startX,
+                startY,
+                endX,
+                endY,
+                progress,
+                index,
+                ui.viewport.worldWidth,
+                ui.viewport.worldHeight
+            )
+            val shrink = ((progress - 0.84f) / 0.16f).coerceIn(0f, 1f)
+            val perspectiveScale = 0.62f + point.depth * 0.52f - progress * 0.22f
+            val visualSize = size * perspectiveScale * (1f - shrink * 0.42f)
+            val coinBounds = UiBounds(
+                point.x - visualSize / 2f,
+                point.y - visualSize / 2f,
+                visualSize,
+                visualSize
+            )
+            val alpha = (progress * 7f).coerceIn(0f, 1f) *
+                (1f - ((progress - 0.9f) / 0.1f).coerceIn(0f, 1f))
+            val flip = 0.22f + abs(
+                cos(progress * Math.PI.toFloat() * 2f + index * 0.76f)
+            ) * 0.78f
+            ui.drawVictoryCoinParticle(
+                when (index % 4) {
+                    0 -> "reward_ui_separate/02_flying_coin_1.png"
+                    1 -> "reward_ui_separate/03_flying_coin_2.png"
+                    2 -> "reward_ui_separate/04_flying_coin_3.png"
+                    else -> "reward_ui_separate/05_flying_coin_4.png"
+                },
+                coinBounds,
+                alpha,
+                rotationDegrees = side * progress * (250f + index * 24f),
+                horizontalScale = flip
+            )
+        }
+    }
+
+    private fun drawPopupText(
+        bounds: UiBounds,
+        text: String,
+        color: Color,
+        fontScale: Float,
+        baselineRatio: Float = 0.3f
+    ) {
+        ui.drawText(
+            text,
+            bounds.left + bounds.width / 2f,
+            bounds.bottom + bounds.height * baselineRatio,
+            color,
+            fontScale,
+            bounds.width,
+            bounds.height,
+            bold = true,
+            boldOffsetPixels = 1.4f
+        )
     }
 
     companion object {
+        private const val NORMAL_VICTORY_REWARD = 100
+        private const val COLLECTION_FADE_OUT_DURATION = 0.18f
+        private const val WALLET_CONFIRMATION_PULSE_DURATION = 0.42f
         private val VICTORY_GOLD = Color.valueOf("F0C75E")
     }
 }
@@ -2541,10 +2919,12 @@ class SettingsScreen(
     uiSettings: UiSettingsRepository,
     private val onBack: () -> Unit,
     private val onAbout: () -> Unit = {},
-    private val ads: DailyRewardAdsGateway = UnavailableDailyRewardAdsGateway
+    private val ads: DailyRewardAdsGateway = UnavailableDailyRewardAdsGateway,
+    private val subscriptionManager: SubscriptionManager? = null
 ) : UiGameScreen(textures, environmentTextures, uiSettings = uiSettings) {
     private enum class InfoPage {
-        Privacy
+        Privacy,
+        Subscription
     }
 
     private var settingsAnimationElapsed = 0f
@@ -2578,7 +2958,11 @@ class SettingsScreen(
     private val musicVolumeSlider: UiBounds get() = audioVolumeSlider(1)
     private val sfxVolumeSlider: UiBounds get() = audioVolumeSlider(0)
     private val privacyAboutButtons: List<UiBounds>
-        get() = listOf(rowBounds(5), rowBounds(6))
+        get() = listOf(rowBounds(6), rowBounds(7))
+    private val subscriptionEntry: UiBounds
+        get() = rowBounds(5)
+    private val subscriptionActions: List<UiBounds>
+        get() = (0..3).map(::subscriptionActionBounds)
 
     private fun audioVolumeSlider(index: Int): UiBounds {
         return settingsAudioSliderBounds(index, ui.viewport.worldWidth, ui.viewport.worldHeight)
@@ -2596,6 +2980,14 @@ class SettingsScreen(
             when {
                 buttonContains(backButton, point.x, point.y) ->
                     pressButton(pointer, backButton, point.x, point.y)
+                infoPage == InfoPage.Subscription &&
+                    subscriptionActions.any { buttonContains(it, point.x, point.y) } -> {
+                    val bounds = subscriptionActions.first { buttonContains(it, point.x, point.y) }
+                    val actionIndex = subscriptionActions.indexOf(bounds)
+                    if (actionIndex < 2 || subscriptionManager != null) {
+                        pressButton(pointer, bounds, point.x, point.y)
+                    }
+                }
                 infoPage != null -> Unit
                 buttonContains(musicToggle, point.x, point.y) ->
                     pressButton(pointer, musicToggle, point.x, point.y)
@@ -2607,6 +2999,8 @@ class SettingsScreen(
                     pressButton(pointer, reducedMotionToggle, point.x, point.y)
                 buttonContains(particleEffectsToggle, point.x, point.y) ->
                     pressButton(pointer, particleEffectsToggle, point.x, point.y)
+                buttonContains(subscriptionEntry, point.x, point.y) ->
+                    pressButton(pointer, subscriptionEntry, point.x, point.y)
                 privacyAboutButtons.any { buttonContains(it, point.x, point.y) } -> {
                     val bounds = privacyAboutButtons.first { buttonContains(it, point.x, point.y) }
                     pressButton(pointer, bounds, point.x, point.y)
@@ -2654,6 +3048,13 @@ class SettingsScreen(
                     uiSettings.setReducedMotionEnabled(!uiSettings.settings.reducedMotionEnabled)
                 released == particleEffectsToggle ->
                     uiSettings.setParticleEffectsEnabled(!uiSettings.settings.particleEffectsEnabled)
+                released == subscriptionEntry -> infoPage = InfoPage.Subscription
+                released == subscriptionActions[0] ->
+                    subscriptionManager?.purchase(SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID)
+                released == subscriptionActions[1] ->
+                    subscriptionManager?.purchase(SubscriptionEntitlement.YEARLY_BASE_PLAN_ID)
+                released == subscriptionActions[2] -> subscriptionManager?.restorePurchases()
+                released == subscriptionActions[3] -> subscriptionManager?.openSubscriptionManagement()
                 released == privacyAboutButtons[0] -> {
                     if (ads.privacyOptionsRequired()) {
                         ads.showPrivacyOptions {}
@@ -2692,7 +3093,7 @@ class SettingsScreen(
             ui.drawFittedSpriteExact(SETTINGS_PREFERENCES_ASSET, settingsPreferencesBounds())
         } else {
             ui.drawText(
-                "PRIVACY",
+                if (infoPage == InfoPage.Subscription) "AD-FREE PREMIUM" else "PRIVACY",
                 ui.viewport.worldWidth / 2f,
                 ui.viewport.worldHeight * 0.86f,
                 GOLD,
@@ -2702,12 +3103,23 @@ class SettingsScreen(
         }
         ui.drawFittedSpriteExact(SETTINGS_BACK_ASSET, backButton, pressed = buttonPressed(backButton))
         if (infoPage != null) {
-            drawInfoPage(infoPage!!, panel)
-            ui.registerAccessibleButton("Close privacy details", backButton)
+            if (infoPage == InfoPage.Subscription) {
+                drawSubscriptionPage()
+            } else {
+                drawInfoPage(infoPage!!, panel)
+            }
+            ui.registerAccessibleButton(
+                if (infoPage == InfoPage.Subscription) "Close subscription details" else "Close privacy details",
+                backButton
+            )
             ui.registerAccessibleText(
-                "Progress and preferences are stored locally on this device. " +
-                    "The game does not request account sign-in or network access.",
-                panel
+                if (infoPage == InfoPage.Subscription) {
+                    "Optional ad-free subscription. Purchase and restore are handled by Google Play."
+                } else {
+                    "Progress and preferences are stored locally. Optional purchases require internet; " +
+                        "no game account sign-in is required."
+                },
+                if (infoPage == InfoPage.Subscription) subscriptionPanelBounds() else panel
             )
             ui.finishFrame(delta)
             return
@@ -2727,6 +3139,13 @@ class SettingsScreen(
                     "PARTICLE EFFECTS",
                     UiSettingGlyph.PARTICLES
                 )
+                5 -> ui.drawSettingsFeatureRow(
+                    bounds,
+                    "AD-FREE PREMIUM",
+                    UiSettingGlyph.PRIVACY
+                )
+                6 -> ui.drawSprite(SETTINGS_ROW_ASSETS[3], bounds)
+                7 -> ui.drawSprite(SETTINGS_ROW_ASSETS[4], bounds)
                 else -> ui.drawSprite(
                     SETTINGS_ROW_ASSETS[if (index <= 2) index else index - 2],
                     bounds
@@ -2763,6 +3182,7 @@ class SettingsScreen(
         )
         ui.registerAccessibleSlider("Music volume", sliderTouchBounds(musicVolumeSlider), settings.musicVolume)
         ui.registerAccessibleSlider("Sound effects volume", sliderTouchBounds(sfxVolumeSlider), settings.sfxVolume)
+        ui.registerAccessibleButton("Ad-Free Premium subscription", subscriptionEntry)
         ui.registerAccessibleButton("Privacy options", privacyAboutButtons[0])
         ui.registerAccessibleButton("About the game", privacyAboutButtons[1])
         ui.finishFrame(delta)
@@ -2838,9 +3258,10 @@ class SettingsScreen(
             InfoPage.Privacy -> listOf(
                 "Progress and preferences are stored",
                 "locally on this device.",
-                "This game does not request account sign-in",
-                "or network access."
+                "Optional purchases require internet.",
+                "No game account sign-in is required."
             )
+            InfoPage.Subscription -> emptyList()
         }
         val firstY = contentPanel.bottom + contentPanel.height * 0.69f
         lines.forEachIndexed { index, line ->
@@ -2853,6 +3274,74 @@ class SettingsScreen(
                 maxWidth
             )
         }
+    }
+
+    private fun drawSubscriptionPage() {
+        val modal = subscriptionPanelBounds()
+        val state = subscriptionManager?.uiState
+        val offers = state?.offers.orEmpty().associateBy { it.basePlanId }
+        val entitlement = state?.entitlement ?: SubscriptionEntitlement()
+        ui.drawDimOverlay(0.66f)
+        ui.drawPanel(modal)
+        ui.drawText(
+            if (entitlement.grantsAdFree()) "AD-FREE PREMIUM ACTIVE" else "AD-FREE PREMIUM",
+            modal.left + modal.width / 2f,
+            modal.bottom + modal.height * 0.88f,
+            GOLD,
+            0.94f,
+            modal.width * 0.86f
+        )
+        ui.drawText(
+            state?.message ?: "Optional subscription. Manage or cancel through Google Play.",
+            modal.left + modal.width / 2f,
+            modal.bottom + modal.height * 0.77f,
+            WHITE,
+            0.62f,
+            modal.width * 0.84f
+        )
+        val monthlyPrice = offers[SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID]
+            ?.localizedPrice
+            ?.let { "$it / month" }
+        val yearlyPrice = offers[SubscriptionEntitlement.YEARLY_BASE_PLAN_ID]
+            ?.localizedPrice
+            ?.let { "$it / year" }
+        ui.drawSettingsAction(
+            subscriptionActions[0],
+            "MONTHLY${monthlyPrice?.let { " - $it" } ?: ""}"
+        )
+        ui.drawSettingsAction(
+            subscriptionActions[1],
+            "YEARLY${yearlyPrice?.let { " - $it" } ?: ""}"
+        )
+        ui.drawSettingsAction(subscriptionActions[2], "RESTORE PURCHASES")
+        ui.drawSettingsAction(subscriptionActions[3], "MANAGE SUBSCRIPTION")
+        ui.drawText(
+            "Auto-renews unless cancelled. Cancel in Google Play.",
+            modal.left + modal.width / 2f,
+            modal.bottom + modal.height * 0.07f,
+            WHITE,
+            0.48f,
+            modal.width * 0.84f
+        )
+        ui.registerAccessibleButton("Monthly subscription", subscriptionActions[0])
+        ui.registerAccessibleButton("Yearly subscription", subscriptionActions[1])
+        ui.registerAccessibleButton("Restore purchases", subscriptionActions[2])
+        ui.registerAccessibleButton("Manage subscription", subscriptionActions[3])
+    }
+
+    private fun subscriptionPanelBounds(): UiBounds {
+        return settingsSubscriptionPanelBounds(
+            ui.viewport.worldWidth,
+            ui.viewport.worldHeight
+        )
+    }
+
+    private fun subscriptionActionBounds(index: Int): UiBounds {
+        return settingsSubscriptionActionBounds(
+            index,
+            ui.viewport.worldWidth,
+            ui.viewport.worldHeight
+        )
     }
 
     private companion object {
@@ -2880,7 +3369,7 @@ class SettingsScreen(
     }
 }
 
-internal const val SETTINGS_ROW_COUNT = 7
+internal const val SETTINGS_ROW_COUNT = 8
 
 internal fun settingsPanelBounds(width: Float, height: Float): UiBounds {
     require(width > 0f && height > 0f)
@@ -2896,7 +3385,7 @@ internal fun settingsRowBounds(index: Int, width: Float, height: Float): UiBound
 
     val panel = settingsPanelBounds(width, height)
     val expandedLayout = height >= 700f
-    val gap = if (expandedLayout) {
+    val maximumGap = if (expandedLayout) {
         15.5f
     } else {
         max(4f, min(16f, panel.height * 0.02f))
@@ -2915,15 +3404,54 @@ internal fun settingsRowBounds(index: Int, width: Float, height: Float): UiBound
             panel.height * if (expandedLayout) 0.092f else 0.08f
         )
     )
-    val heights = listOf(audio, audio, regular, regular, regular, regular, regular)
+    val heights = listOf(audio, audio, regular, regular, regular, regular, regular, regular)
+    val gap = min(
+        maximumGap,
+        (panel.height - heights.sum()).coerceAtLeast(0f) / (SETTINGS_ROW_COUNT - 1)
+    )
     val contentHeight = heights.sum() + gap * (SETTINGS_ROW_COUNT - 1)
-    val firstTop = max(height * if (expandedLayout) 0.80f else 0.81f, panel.bottom + contentHeight)
+    val firstTop = max(
+        height * if (expandedLayout) 0.80f else 0.81f,
+        panel.bottom + contentHeight
+    ).coerceAtMost(panel.top)
     val offset = (0 until index).fold(0f) { total, row -> total + heights[row] + gap }
+    val bottom = (firstTop - offset - heights[index]).coerceAtLeast(panel.bottom)
+    val top = (bottom + heights[index]).coerceAtMost(panel.top)
     return UiBounds(
         panel.left + 12f,
-        firstTop - offset - heights[index],
+        bottom,
         panel.width - 24f,
-        heights[index]
+        top - bottom
+    )
+}
+
+internal fun settingsSubscriptionPanelBounds(width: Float, height: Float): UiBounds {
+    require(width > 0f && height > 0f)
+    val panelWidth = min(width * 0.88f, 460f)
+    val panelHeight = min(height * 0.84f, 560f)
+    return UiBounds(
+        (width - panelWidth) / 2f,
+        (height - panelHeight) / 2f,
+        panelWidth,
+        panelHeight
+    )
+}
+
+internal fun settingsSubscriptionActionBounds(
+    index: Int,
+    width: Float,
+    screenHeight: Float
+): UiBounds {
+    require(index in 0..3)
+    val panel = settingsSubscriptionPanelBounds(width, screenHeight)
+    val actionHeight = max(MIN_UI_TOUCH_TARGET, panel.height * 0.09f)
+    val gap = max(5f, panel.height * 0.02f)
+    val firstBottom = panel.bottom + panel.height * 0.68f - actionHeight
+    return UiBounds(
+        panel.left + panel.width * 0.08f,
+        firstBottom - index * (actionHeight + gap),
+        panel.width * 0.84f,
+        actionHeight
     )
 }
 

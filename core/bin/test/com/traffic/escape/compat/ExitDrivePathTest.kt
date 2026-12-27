@@ -599,6 +599,19 @@ class ExitDrivePathTest {
         assertEquals(ExitDrivePhase.LEVEL_COMPLETE, sequence.phase)
         assertTrue(sequence.hasLeftParking)
         assertTrue(sequence.isComplete)
+        val spriteFit = VehicleSpriteLayout.fitForVehicle(
+            vehicle,
+            level.targetVehicleId,
+            layout.cellSize
+        )
+        assertTrue(
+            path.isSpriteOutsideViewport(
+                sequence.pose,
+                spriteFit.width,
+                spriteFit.height
+            ),
+            "The player car must be fully outside the viewport before its route completes."
+        )
         assertEquals(0f, sequence.currentSpeed)
         val finishedPose = sequence.pose
         sequence.advance(5f)

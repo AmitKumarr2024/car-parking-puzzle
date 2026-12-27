@@ -19,28 +19,21 @@ data class GameLayout(
     val board: BoardSize = BoardSize(),
     val gameplayBounds: DecorationBounds = DecorationBounds(0f, 0f, screenWidth, screenHeight)
 ) {
+    val boardGeometry = BoardGeometry(boardLeft, boardBottom, cellSize, board)
+
     val cellSize: Float
         get() = boardWidth / board.columns
 
     val boardRight: Float
-        get() = boardLeft + boardWidth
+        get() = boardGeometry.right
 
     val boardTop: Float
-        get() = boardBottom + boardHeight
+        get() = boardGeometry.top
 
     fun cellCenter(position: Position): Vector2 =
-        Vector2(
-            boardLeft + (position.column + 0.5f) * cellSize,
-            boardTop - (position.row + 0.5f) * cellSize
-        )
+        boardGeometry.cellCenter(position)
 
-    fun boardPositionAt(x: Float, y: Float): Position? {
-        if (x < boardLeft || x >= boardRight || y < boardBottom || y >= boardTop) return null
-        val column = ((x - boardLeft) / cellSize).toInt()
-        val row = ((boardTop - y) / cellSize).toInt()
-        if (row !in 0 until board.rows || column !in 0 until board.columns) return null
-        return Position(row, column)
-    }
+    fun boardPositionAt(x: Float, y: Float): Position? = boardGeometry.cellAt(x, y)
 
     fun containsRestart(x: Float, y: Float): Boolean =
         x in restartLeft..(restartLeft + restartWidth) &&

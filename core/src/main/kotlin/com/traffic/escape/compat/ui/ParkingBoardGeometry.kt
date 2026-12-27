@@ -71,9 +71,8 @@ object ParkingBoardGeometry {
                 .map { exit ->
                     when (side) {
                         ExitSide.LEFT, ExitSide.RIGHT -> {
-                            val center = layout.boardTop - (exit.position + 0.5f) * layout.cellSize
-                            val halfWidth = layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO / 2f
-                            center - halfWidth to center + halfWidth
+                            layout.boardTop - (exit.position + 1) * layout.cellSize to
+                                layout.boardTop - exit.position * layout.cellSize
                         }
                         ExitSide.TOP, ExitSide.BOTTOM ->
                             layout.boardLeft + exit.position * layout.cellSize to

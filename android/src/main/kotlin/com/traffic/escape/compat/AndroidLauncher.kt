@@ -2,11 +2,16 @@ package com.traffic.escape.compat
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.badlogic.gdx.Gdx
@@ -14,13 +19,21 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.traffic.escape.compat.settings.ReducedMotionPreference
+import com.traffic.escape.compat.ads.AdConfiguration
+import com.traffic.escape.compat.ads.AdManager
+import com.traffic.escape.compat.ads.CappedAdManager
+import com.traffic.escape.compat.ads.DummyAdManager
+import com.traffic.escape.compat.ads.DailyRewardAdsGateway
 import com.traffic.escape.compat.screens.AboutAction
 import com.traffic.escape.compat.screens.AboutActionHandler
 import com.traffic.escape.compat.ui.ScreenAccessibilityRegistry
 
 class AndroidLauncher : AndroidApplication(), AboutActionHandler {
     private var backInvokedCallback: OnBackInvokedCallback? = null
-    private lateinit var dailyRewardAds: AndroidDailyRewardAds
+    private var dailyRewardAds: AndroidDailyRewardAds? = null
+    private var bannerAds: AndroidBannerAdsGateway? = null
+    private var subscriptionManager: AndroidSubscriptionManager? = null
+    private lateinit var adManager: AdManager
     private var accessibilityHost: AndroidAccessibilityHost? = null
     @Volatile
     private var systemAnimationsReduced = false
@@ -33,19 +46,65 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
             useImmersiveMode = true
             numSamples = 4
         }
-        dailyRewardAds = AndroidDailyRewardAds(this)
+        val adConfiguration = if (BuildConfig.DEBUG) {
+            AdConfiguration.development(BuildConfig.ADMOB_USE_DUMMY_ADS)
+        } else {
+            AdConfiguration.production()
+        }
+        val adGateway: DailyRewardAdsGateway = if (adConfiguration.useDummyAds) {
+            DummyAdManager()
+        } else {
+            AndroidDailyRewardAds(this).also { dailyRewardAds = it }
+        }
+        val bannerGateway = AndroidBannerAdsGateway(
+            this,
+            adConfiguration.useDummyAds,
+            BuildConfig.ADMOB_BANNER_AD_UNIT_ID
+        ).also { bannerAds = it }
+        val subscription = AndroidSubscriptionManager(
+            this,
+            BuildConfig.SUBSCRIPTION_API_BASE_URL
+        ).also { subscriptionManager = it }
+        adManager = CappedAdManager(
+            adGateway,
+            adConfiguration,
+            bannerAds = bannerGateway,
+            subscription = subscription,
+            interstitialStateStore = AndroidInterstitialAdStateStore(this)
+        )
         val gameView = initializeForView(
             TrafficEscapeGame(
                 this,
                 BuildConfig.DEBUG,
                 BuildConfig.VERSION_NAME,
                 BuildConfig.DEVELOPER_CREDIT,
-                dailyRewardAds,
-                reducedMotionPreference = reducedMotionPreference
+                adManager,
+                reducedMotionPreference = reducedMotionPreference,
+                subscriptionManager = subscription
             ),
             configuration
         )
         val content = AndroidAccessibilityHost(this).also { accessibilityHost = it }
+        val bannerSlot = FrameLayout(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+                content,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            addView(
+                bannerSlot,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0
+                )
+            )
+        }
+        bannerGateway.attach(root, bannerSlot)
         content.addView(
             gameView,
             FrameLayout.LayoutParams(
@@ -53,11 +112,28 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        setContentView(content)
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+            root.requestApplyInsets()
+        }
         ScreenAccessibilityRegistry.setChangeListener {
             runOnUiThread { accessibilityHost?.notifyAccessibilityTreeChanged() }
         }
-        dailyRewardAds.start()
+        dailyRewardAds?.setAdRequestsReadyListener(bannerGateway::setAdRequestsReady)
+        dailyRewardAds?.start()
+        subscription.start()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback = OnBackInvokedCallback {
                 Gdx.app.postRunnable {
@@ -77,7 +153,12 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
     override fun onDestroy() {
         ScreenAccessibilityRegistry.setChangeListener(null)
         accessibilityHost = null
-        if (::dailyRewardAds.isInitialized) dailyRewardAds.onHostDestroyed()
+        adManager.close()
+        subscriptionManager?.onHostDestroyed()
+        subscriptionManager = null
+        bannerAds?.onHostDestroyed()
+        bannerAds = null
+        dailyRewardAds?.onHostDestroyed()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
             backInvokedCallback = null
@@ -88,7 +169,20 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
     override fun onResume() {
         super.onResume()
         refreshReducedMotionPreference()
-        if (::dailyRewardAds.isInitialized) dailyRewardAds.onHostResume()
+        bannerAds?.onHostResume()
+        dailyRewardAds?.onHostResume()
+        subscriptionManager?.onHostResume()
+    }
+
+    override fun onPause() {
+        dailyRewardAds?.onHostPause()
+        bannerAds?.onHostPause()
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        bannerAds?.onConfigurationChanged()
     }
 
     private fun refreshReducedMotionPreference() {

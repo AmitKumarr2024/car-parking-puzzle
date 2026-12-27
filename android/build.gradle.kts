@@ -1,6 +1,8 @@
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Sync
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URI
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -21,8 +23,132 @@ val packagedPedestrianAssets = layout.buildDirectory.dir("generated/pedestrianAs
 val packagedAudioAssets = layout.buildDirectory.dir("generated/audioAssets")
 val packagedFontAssets = layout.buildDirectory.dir("generated/fontAssets")
 val packagedCarAssets = layout.buildDirectory.dir("generated/carAssets")
-val releaseAdMobAppId = providers.gradleProperty("ADMOB_APP_ID").orElse("").get()
-val releaseRewardedAdUnitId = providers.gradleProperty("ADMOB_REWARDED_AD_UNIT_ID").orElse("").get()
+val googleTestAdMobPublisherId = "ca-app-pub-3940256099942544"
+val googleTestAdMobAppId = "$googleTestAdMobPublisherId~3347511713"
+val googleTestRewardedAdUnitId = "$googleTestAdMobPublisherId/5224354917"
+val googleTestBannerAdUnitId = "$googleTestAdMobPublisherId/6300978111"
+val googleTestInterstitialAdUnitId = "$googleTestAdMobPublisherId/1033173712"
+val localAdMobProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.isFile) {
+        localPropertiesFile.inputStream().use { stream -> load(stream) }
+    }
+}
+fun releaseAdMobValue(name: String): String =
+    providers.environmentVariable(name)
+        .orElse(localAdMobProperties.getProperty(name, ""))
+        .orElse("")
+        .get()
+        .trim()
+val releaseAdMobAppId = releaseAdMobValue("ADMOB_APP_ID")
+val releaseRewardedAdUnitId = releaseAdMobValue("ADMOB_REWARDED_AD_UNIT_ID")
+val releaseBannerAdUnitId = releaseAdMobValue("ADMOB_BANNER_AD_UNIT_ID")
+val releaseInterstitialAdUnitId = releaseAdMobValue("ADMOB_INTERSTITIAL_AD_UNIT_ID")
+val adMobAppIdPattern = Regex("^ca-app-pub-[0-9]{16}~[0-9]{10}$")
+val adMobAdUnitIdPattern = Regex("^ca-app-pub-[0-9]{16}/[0-9]{10}$")
+val adMobPublisherPattern = Regex("^ca-app-pub-([0-9]{16})[~/][0-9]{10}$")
+val subscriptionApiBaseUrl = providers.gradleProperty("SUBSCRIPTION_API_BASE_URL")
+    .orElse(providers.environmentVariable("SUBSCRIPTION_API_BASE_URL"))
+    .orElse("")
+    .get()
+    .trim()
+fun releaseSigningValue(name: String): String =
+    providers.gradleProperty(name)
+        .orElse(providers.environmentVariable(name))
+        .orElse("")
+        .get()
+        .trim()
+val releaseStoreFile = releaseSigningValue("ANDROID_RELEASE_STORE_FILE")
+val releaseStorePassword = releaseSigningValue("ANDROID_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("ANDROID_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("ANDROID_RELEASE_KEY_PASSWORD")
+val releaseSigningValues = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+)
+val releaseSigningConfigured = releaseSigningValues.all(String::isNotBlank)
+val releaseSigningPartiallyConfigured =
+    releaseSigningValues.any(String::isNotBlank) && !releaseSigningConfigured
+val validateReleaseAdMobIds by tasks.registering {
+    doLast {
+        val configuredIds = listOf(
+            releaseAdMobAppId,
+            releaseRewardedAdUnitId,
+            releaseBannerAdUnitId,
+            releaseInterstitialAdUnitId
+        )
+        if (configuredIds.any(String::isBlank)) {
+            val missingIds = listOf(
+                "ADMOB_APP_ID" to releaseAdMobAppId,
+                "ADMOB_REWARDED_AD_UNIT_ID" to releaseRewardedAdUnitId,
+                "ADMOB_BANNER_AD_UNIT_ID" to releaseBannerAdUnitId,
+                "ADMOB_INTERSTITIAL_AD_UNIT_ID" to releaseInterstitialAdUnitId
+            ).filter { (_, value) -> value.isBlank() }.map { (name, _) -> name }
+            throw GradleException(
+                "Missing required Release AdMob IDs: ${missingIds.joinToString()}. " +
+                    "Set them in root local.properties or as secure environment variables."
+            )
+        }
+        if (configuredIds.any { it.startsWith(googleTestAdMobPublisherId) }) {
+            throw GradleException("Google test AdMob IDs must not be used in release builds.")
+        }
+        if (releaseAdMobAppId.isNotBlank() && !adMobAppIdPattern.matches(releaseAdMobAppId)) {
+            throw GradleException("The release AdMob App ID is malformed.")
+        }
+        if (releaseRewardedAdUnitId.isNotBlank() &&
+            !adMobAdUnitIdPattern.matches(releaseRewardedAdUnitId)
+        ) {
+            throw GradleException("The release rewarded Ad Unit ID is malformed.")
+        }
+        if (releaseBannerAdUnitId.isNotBlank() &&
+            !adMobAdUnitIdPattern.matches(releaseBannerAdUnitId)
+        ) {
+            throw GradleException("The release banner Ad Unit ID is malformed.")
+        }
+        if (releaseInterstitialAdUnitId.isNotBlank() &&
+            !adMobAdUnitIdPattern.matches(releaseInterstitialAdUnitId)
+        ) {
+            throw GradleException("The release interstitial Ad Unit ID is malformed.")
+        }
+        val publishers = configuredIds
+            .filter(String::isNotBlank)
+            .mapNotNull { adMobPublisherPattern.matchEntire(it)?.groupValues?.get(1) }
+            .toSet()
+        if (publishers.size > 1) {
+            throw GradleException("Release AdMob IDs must use the same publisher account.")
+        }
+        if (subscriptionApiBaseUrl.isNotBlank()) {
+            val endpoint = try {
+                URI(subscriptionApiBaseUrl)
+            } catch (_: java.net.URISyntaxException) {
+                null
+            }
+            if (endpoint?.scheme != "https" || endpoint.host.isNullOrBlank()) {
+                throw GradleException("The release subscription endpoint must be a valid HTTPS URL.")
+            }
+        }
+    }
+}
+
+val validateReleaseSigning by tasks.registering {
+    doLast {
+        if (releaseSigningPartiallyConfigured) {
+            throw GradleException(
+                "Release signing needs all four ANDROID_RELEASE_* values or none of them."
+            )
+        }
+        if (releaseSigningConfigured && !file(releaseStoreFile).isFile) {
+            throw GradleException("The configured release keystore file does not exist.")
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(validateReleaseAdMobIds)
+    dependsOn(validateReleaseSigning)
+}
 
 fun buildConfigLiteral(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -92,6 +218,12 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/buttons/hint-button.png",
             "ui/buttons/pause-button.png",
             "ui/hud/gameplay-background.png",
+            "gameplay_top_hud_stacked/hud_pause.png",
+            "gameplay_top_hud_stacked/hud_moves_dynamic.png",
+            "gameplay_top_hud_stacked/hud_level_dynamic.png",
+            "gameplay_top_hud_stacked/hud_cars_dynamic.png",
+            "gameplay_top_hud_stacked/hud_restart.png",
+            "gameplay_top_hud_stacked/hud_level_star_fill.png",
             "ui/hud/gameplay-pause-button.png",
             "ui/hud/gameplay-restart-button.png",
             "ui/hud/gameplay-laurel-left.png",
@@ -114,7 +246,15 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/hud/gameplay-popup-lightning.png",
             "ui/hud/gameplay-popup-info-bar.png",
             "ui/hud/gameplay-popup-use-green.png",
+            "ui/hud/gameplay-popup-use-blue.png",
             "ui/hud/gameplay-popup-divider-cyan.png",
+            "ui/hud/gameplay-popup-hint-use.png",
+            "ui/hud/gameplay-popup-hint-ad.png",
+            "ui/hud/gameplay-popup-clear-path-use.png",
+            "ui/hud/gameplay-popup-clear-path-ad.png",
+            "ui/hud/gameplay-popup-slow-motion-use.png",
+            "ui/hud/gameplay-popup-slow-motion-ad.png",
+            "ui/hud/gameplay-popup-undo-use.png",
             "ui/hud/gameplay-footer-undo.png",
             "ui/hud/gameplay-footer-clear-path.png",
             "ui/hud/gameplay-footer-slow-motion.png",
@@ -129,7 +269,6 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/pause/pause-settings-button.png",
             "ui/pause/pause-home-button.png",
             "ui/pause/pause-boosters-button.png",
-            "ui/pause/pause-coin-button.png",
             "ui/buttons/home-play-button.png",
             "ui/buttons/home-play-arrow.png",
             "ui/buttons/home-levels-button.png",
@@ -187,12 +326,25 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/about/about-contact-button.png",
             "ui/tutorial/*.png",
             "ui/level-select/*.png",
+            "victory_ui_assets/victory_popup_dynamic.png",
+            "victory_ui_assets/victory_popup_dynamic_1_star.png",
+            "victory_ui_assets/victory_popup_dynamic_2_star.png",
+            "victory_ui_assets/victory_popup_clean.png",
+            "victory_ui_assets/victory_popup_clean_1_star.png",
+            "victory_ui_assets/victory_popup_clean_2_star.png",
+            "victory_ui_assets/blue_panel_clean.png",
+            "victory_ui_assets/coin_reward_clean.png",
+            "victory_ui_assets/victory_nav_home_clean.png",
+            "victory_ui_assets/victory_nav_next_clean.png",
+            "victory_ui_assets/victory_nav_levels_clean.png",
             "ui/level-cards/level-card-locked.png",
             "ui/level-cards/level-card-unlocked-01.png",
             "ui/level-cards/level-card-unlocked-02.png",
             "ui/panels/level-complete-panel.png",
             "ui/badges/victory-badge.png",
             "ui/victory/*.png",
+            "ui/reward-collection/*.png",
+            "reward_ui_separate/*.png",
             "ui/loading/logo.png",
             "ui/loading/parking-board.png",
             "ui/loading/progress-frame.png",
@@ -206,6 +358,7 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/splash/*.png",
             "ui/awards/*.png",
             "ui/daily-challenges/*.png",
+            "daily_challenge_assets/*.png",
             "ui/live-events/*.png"
         )
     }
@@ -281,27 +434,59 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("String", "DEVELOPER_CREDIT", "\"dailyseeto.com\"")
+        buildConfigField("boolean", "ADMOB_USE_DUMMY_ADS", "false")
+        buildConfigField(
+            "String",
+            "SUBSCRIPTION_API_BASE_URL",
+            buildConfigLiteral(subscriptionApiBaseUrl)
+        )
         manifestPlaceholders["admobAppId"] = ""
+    }
+
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("releaseFromEnvironment") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         getByName("debug") {
-            manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+            manifestPlaceholders["admobAppId"] = googleTestAdMobAppId
             buildConfigField(
                 "String",
                 "ADMOB_APP_ID",
-                buildConfigLiteral("ca-app-pub-3940256099942544~3347511713")
+                buildConfigLiteral(googleTestAdMobAppId)
             )
             buildConfigField(
                 "String",
                 "ADMOB_REWARDED_AD_UNIT_ID",
-                buildConfigLiteral("ca-app-pub-3940256099942544/5224354917")
+                buildConfigLiteral(googleTestRewardedAdUnitId)
+            )
+            buildConfigField(
+                "String",
+                "ADMOB_BANNER_AD_UNIT_ID",
+                buildConfigLiteral(googleTestBannerAdUnitId)
+            )
+            buildConfigField(
+                "String",
+                "ADMOB_INTERSTITIAL_AD_UNIT_ID",
+                buildConfigLiteral(googleTestInterstitialAdUnitId)
             )
         }
         getByName("release") {
             manifestPlaceholders["admobAppId"] = releaseAdMobAppId
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("releaseFromEnvironment")
+            }
             buildConfigField("String", "ADMOB_APP_ID", buildConfigLiteral(releaseAdMobAppId))
             buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", buildConfigLiteral(releaseRewardedAdUnitId))
+            buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", buildConfigLiteral(releaseBannerAdUnitId))
+            buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", buildConfigLiteral(releaseInterstitialAdUnitId))
         }
     }
 
@@ -332,6 +517,7 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation("com.badlogicgames.gdx:gdx-backend-android:1.14.2")
+    implementation("com.android.billingclient:billing-ktx:9.2.1")
     implementation("com.google.android.gms:play-services-ads:24.9.0")
     implementation("com.google.android.ump:user-messaging-platform:4.0.0")
 

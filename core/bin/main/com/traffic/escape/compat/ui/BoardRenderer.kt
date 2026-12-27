@@ -102,7 +102,7 @@ class BoardRenderer(
             surfaceHeight,
             cell
         )
-        drawBoardGrid(surfaceLeft, surfaceBottom, surfaceWidth, surfaceHeight, level, cell)
+        drawBoardGrid(surfaceLeft, surfaceBottom, surfaceWidth, surfaceHeight, layout)
         drawCurbs(left, bottom, width, height, curbThickness, cell, elasticObstacleResponse)
         drawAccessAprons()
         shapes.end()
@@ -137,9 +137,7 @@ class BoardRenderer(
                 vehicle,
                 level.targetVehicleId,
                 position,
-                cell,
-                left,
-                bottom + height,
+                layout,
                 targetFacingExit,
                 collisionShake
             )
@@ -171,20 +169,20 @@ class BoardRenderer(
     ) {
         val vehicle = level.vehicles.firstOrNull { it.id == vehicleId } ?: return
         val position = positions[vehicleId] ?: return
-        val horizontal = vehicle.orientation == Orientation.HORIZONTAL
         val cell = layout.cellSize
-        val footprintWidth = (if (horizontal) vehicle.length else 1) * cell
-        val footprintHeight = (if (horizontal) 1 else vehicle.length) * cell
-        val centerX = layout.boardLeft + position.column * cell + footprintWidth / 2f
-        val centerY = layout.boardTop - position.row * cell - footprintHeight / 2f
+        val center = layout.boardGeometry.vehicleCenter(
+            vehicle,
+            position.row,
+            position.column
+        )
         val spriteFit = VehicleSpriteLayout.visibleFitForVehicle(vehicle, targetVehicleId, cell)
 
         shapes.projectionMatrix = projection
         shapes.begin(ShapeRenderer.ShapeType.Line)
         shapes.color = selectionHighlightColor
         shapes.rect(
-            centerX - spriteFit.width / 2f,
-            centerY - spriteFit.height / 2f,
+            center.x - spriteFit.width / 2f,
+            center.y - spriteFit.height / 2f,
             spriteFit.width,
             spriteFit.height
         )
@@ -208,15 +206,13 @@ class BoardRenderer(
         level.vehicles.forEachIndexed { index, vehicle ->
             if (vehicle.id in hiddenVehicleIds) return@forEachIndexed
             val position = positions.getValue(vehicle.id)
-            val horizontal = vehicle.orientation == Orientation.HORIZONTAL
-            vehicleDepthX[index] = layout.boardLeft + (
-                position.column +
-                    if (horizontal) vehicle.length / 2f else 0.5f
-                ) * layout.cellSize
-            vehicleDepthY[index] = layout.boardBottom + layout.boardHeight - (
-                position.row +
-                    if (horizontal) 0.5f else vehicle.length / 2f
-                ) * layout.cellSize
+            val center = layout.boardGeometry.vehicleCenter(
+                vehicle,
+                position.row,
+                position.column
+            )
+            vehicleDepthX[index] = center.x
+            vehicleDepthY[index] = center.y
             orderedVehicleIndices[orderedVehicleCount++] = index
         }
 
@@ -295,13 +291,13 @@ class BoardRenderer(
         animationTimeSeconds: Float
     ) {
         val cell = layout.cellSize
-        val horizontal = vehicle.orientation == Orientation.HORIZONTAL
-        val left = layout.boardLeft + position.column * cell
-        val top = layout.boardBottom + layout.boardHeight - position.row * cell
-        val width = (if (horizontal) vehicle.length else 1) * cell
-        val height = (if (horizontal) 1 else vehicle.length) * cell
-        val centerX = left + width / 2f
-        val centerY = top - height / 2f
+        val center = layout.boardGeometry.vehicleCenter(
+            vehicle,
+            position.row,
+            position.column
+        )
+        val centerX = center.x
+        val centerY = center.y
         val visibleFit = VehicleSpriteLayout.visibleFitForVehicle(vehicle, targetVehicleId, cell)
         val visibleLeft = centerX - visibleFit.width / 2f
         val visibleRight = centerX + visibleFit.width / 2f
@@ -563,17 +559,18 @@ class BoardRenderer(
         bottom: Float,
         width: Float,
         height: Float,
-        level: LevelDefinition,
-        cellSize: Float
+        layout: GameLayout
     ) {
         shapes.color = BOARD_GRID
+        val geometry = layout.boardGeometry
+        val cellSize = geometry.cellSize
         val lineWidth = maxOf(0.75f, cellSize * BOARD_GRID_LINE_RATIO)
-        for (column in 1 until level.board.columns) {
-            val x = left + column * cellSize - lineWidth / 2f
+        for (column in 1 until geometry.board.columns) {
+            val x = geometry.verticalGridLineX(column) - lineWidth / 2f
             shapes.rect(x, bottom, lineWidth, height)
         }
-        for (row in 1 until level.board.rows) {
-            val y = bottom + row * cellSize - lineWidth / 2f
+        for (row in 1 until geometry.board.rows) {
+            val y = geometry.horizontalGridLineY(row) - lineWidth / 2f
             shapes.rect(left, y, width, lineWidth)
         }
     }

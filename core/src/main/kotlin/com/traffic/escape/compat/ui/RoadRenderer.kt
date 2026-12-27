@@ -416,16 +416,26 @@ internal object RiverFlowGeometry {
         return start.x + (end.x - start.x) * fraction
     }
 
-    fun yAt(river: HeavenRiverPath, progress: Float): Float {
-        val position = progress.coerceIn(0f, 1f) * (river.points.size - 1)
-        val index = position.toInt().coerceAtMost(river.points.lastIndex - 1)
+    fun yAt(river: HeavenRiverPath, progress: Float, screenWidth: Float, screenHeight: Float): Float {
+        val artworkX = (xAt(river, progress) / screenWidth).coerceIn(0f, 1f)
+        val centerline = if (river.flowsLeft) BOTTOM_WATER_CENTERLINE else TOP_WATER_CENTERLINE
+        val position = artworkX * (centerline.lastIndex)
+        val index = position.toInt().coerceAtMost(centerline.lastIndex - 1)
         val fraction = position - index
-        val startIndex = if (river.flowsLeft) river.points.lastIndex - index else index
-        val endIndex = if (river.flowsLeft) startIndex - 1 else startIndex + 1
-        val start = river.points[startIndex]
-        val end = river.points[endIndex]
-        return start.y + (end.y - start.y) * fraction
+        val start = centerline[index]
+        val end = centerline[index + 1]
+        val yFromTop = start + (end - start) * fraction
+        return screenHeight * (1f - yFromTop)
     }
+
+    private val TOP_WATER_CENTERLINE = listOf(
+        0.100f, 0.0856f, 0.0653f, 0.0616f, 0.0747f, 0.0906f, 0.0910f,
+        0.0780f, 0.0653f, 0.0613f, 0.0675f, 0.0856f, 0.100f
+    )
+    private val BOTTOM_WATER_CENTERLINE = listOf(
+        0.914f, 0.8947f, 0.8853f, 0.8893f, 0.902f, 0.9163f, 0.921f,
+        0.9134f, 0.8934f, 0.8822f, 0.8844f, 0.8997f, 0.914f
+    )
 }
 
 class RoadRenderer(private val shapes: ShapeRenderer) {
@@ -597,13 +607,13 @@ class RoadRenderer(private val shapes: ShapeRenderer) {
             if (end <= 1f) {
                 shapes.color = RoadSurfacePalette.RIVER_FLOW
                 var previousX = RiverFlowGeometry.xAt(river, start)
-                var previousY = RiverFlowGeometry.yAt(river, start)
+                var previousY = RiverFlowGeometry.yAt(river, start, screenWidth, screenHeight)
                 var segment = 1
                 while (segment <= RIVER_FLOW_CURVE_SEGMENTS) {
                     val progress = start +
                         (end - start) * segment / RIVER_FLOW_CURVE_SEGMENTS
                     val x = RiverFlowGeometry.xAt(river, progress)
-                    val y = RiverFlowGeometry.yAt(river, progress)
+                    val y = RiverFlowGeometry.yAt(river, progress, screenWidth, screenHeight)
                     shapes.rectLine(previousX, previousY, x, y, strokeWidth)
                     previousX = x
                     previousY = y

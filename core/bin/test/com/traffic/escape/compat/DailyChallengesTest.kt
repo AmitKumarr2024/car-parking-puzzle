@@ -2,6 +2,7 @@ package com.traffic.escape.compat
 
 import com.badlogic.gdx.Preferences
 import com.traffic.escape.compat.ads.RewardedAdCallbackGate
+import com.traffic.escape.compat.ads.RewardedAdAvailability
 import com.traffic.escape.compat.ads.RewardedAdResult
 import com.traffic.escape.compat.ads.UnavailableDailyRewardAdsGateway
 import com.traffic.escape.compat.data.CoinTransactionKind
@@ -19,8 +20,14 @@ import com.traffic.escape.compat.data.PreferencesDailyChallengeStore
 import com.traffic.escape.compat.data.PreferencesLevelProgressStore
 import com.traffic.escape.compat.data.LevelProgressRepository
 import com.traffic.escape.compat.data.BoosterInventoryRepository
-import com.traffic.escape.compat.screens.dailyChallengeScreenLayout
+import com.traffic.escape.compat.screens.DailyChallengeClaimVisualState
+import com.traffic.escape.compat.screens.DailyStreakMilestoneVisualState
+import com.traffic.escape.compat.screens.dailyStreakMilestoneVisualState
 import com.traffic.escape.compat.screens.dailyChallengeRowDisplay
+import com.traffic.escape.compat.screens.dailyChallengeTitleText
+import com.traffic.escape.compat.screens.dailyChallengeScreenLayout
+import com.traffic.escape.compat.screens.dailyAdBonusButtonLabel
+import com.traffic.escape.compat.screens.wrapDailyChallengeText
 import java.util.GregorianCalendar
 import java.util.TimeZone
 import kotlin.test.Test
@@ -171,6 +178,36 @@ class DailyChallengesTest {
     }
 
     @Test
+    fun `daily bonus button label reflects challenge and ad state without exposing dummy mode`() {
+        val repository = createRepository(ManualDailyClock("2025-05-06"))
+
+        fun label(
+            isDummy: Boolean = true,
+            availability: RewardedAdAvailability = RewardedAdAvailability.READY
+        ) = dailyAdBonusButtonLabel(
+            repository.today(),
+            repository.canClaimAdBonus(),
+            availability,
+            isDummy,
+            10
+        )
+
+        assertEquals("CLAIM A CHALLENGE FIRST", label())
+        repository.recordLevelCompletion("footer-label-complete", 30_000L, true)
+        assertEquals("CLAIM REWARD FIRST", label())
+        assertEquals(DailyClaimStatus.CLAIMED, repository.claim("daily-levels").status)
+        assertEquals("BONUS +10 COINS", label())
+        assertEquals("WATCH AD +10", label(isDummy = false))
+        assertEquals(
+            "LOADING AD...",
+            label(isDummy = false, availability = RewardedAdAvailability.LOADING)
+        )
+
+        assertEquals(DailyAdBonusStatus.AWARDED, repository.claimAdBonus())
+        assertEquals("BONUS CLAIMED", label())
+    }
+
+    @Test
     fun `daily rewarded ad limit is configurable and persisted`() {
         val preferences = MemoryPreferences()
         val clock = ManualDailyClock("2025-05-04")
@@ -294,6 +331,7 @@ class DailyChallengesTest {
         assertEquals("IN PROGRESS", zero.claimLabel)
         assertEquals(0f, zero.progressFraction)
         assertFalse(zero.claimEnabled)
+        assertEquals(DailyChallengeClaimVisualState.IN_PROGRESS, zero.claimVisualState)
 
         val partial = dailyChallengeRowDisplay(DailyChallengeProgress(definition, 2, claimed = false))
         assertEquals("PROGRESS: 2 / 5", partial.progressLabel)
@@ -305,72 +343,173 @@ class DailyChallengesTest {
         assertEquals("CLAIM", complete.claimLabel)
         assertEquals(1f, complete.progressFraction)
         assertTrue(complete.claimEnabled)
+        assertEquals(DailyChallengeClaimVisualState.READY, complete.claimVisualState)
 
         val claimed = dailyChallengeRowDisplay(DailyChallengeProgress(definition, 5, claimed = true))
         assertEquals("CLAIMED", claimed.claimLabel)
         assertFalse(claimed.claimEnabled)
+        assertEquals(DailyChallengeClaimVisualState.CLAIMED, claimed.claimVisualState)
     }
 
     @Test
-    fun `daily challenge screen controls fit portrait and landscape layouts`() {
-        listOf(320f to 568f, 360f to 800f, 720f to 1600f, 1280f to 720f)
-            .forEach { (width, height) ->
-                val layout = dailyChallengeScreenLayout(width, height, 4)
-                val visibleBounds = listOf(
-                    layout.titleBadge,
-                    layout.calendar,
-                    layout.topBack,
-                    layout.coinBalance,
-                    layout.coinText,
-                    layout.streak,
-                    layout.streakInfo,
-                    layout.milestoneTrack,
-                    layout.adBonus,
-                    layout.adGift,
-                    layout.adLabel,
-                    layout.back,
-                    layout.message
-                ) + layout.rows.flatMap { row ->
-                    listOf(
-                        row.card,
-                        row.icon,
-                        row.leftSeparator,
-                        row.title,
-                        row.progressText,
-                        row.progressBar,
-                        row.rewardIcon,
-                        row.rewardAmount,
-                        row.rewardLabel,
-                        row.rightSeparator,
-                        row.claim
-                    )
-                }
-                visibleBounds.forEach { bounds ->
-                    assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
-                    assertTrue(bounds.right <= width && bounds.top <= height)
-                }
-                layout.rows.zipWithNext().forEach { (upper, lower) ->
-                    assertTrue(lower.card.top <= upper.card.bottom)
-                }
-                assertTrue(layout.adBonus.right <= layout.back.left)
-                assertTrue(layout.rows.last().card.bottom > layout.message.top)
-                assertTrue(layout.message.bottom >= layout.adBonus.top)
-                layout.rows.forEach { row ->
-                    assertTrue(contains(row.card, row.icon))
-                    assertTrue(contains(row.card, row.leftSeparator))
-                    assertTrue(contains(row.card, row.title))
-                    assertTrue(contains(row.card, row.progressText))
-                    assertTrue(contains(row.card, row.progressBar))
-                    assertTrue(contains(row.card, row.rewardIcon))
-                    assertTrue(contains(row.card, row.rewardAmount))
-                    assertTrue(contains(row.card, row.rewardLabel))
-                    assertTrue(contains(row.card, row.rightSeparator))
-                    assertTrue(contains(row.card, row.claim))
-                }
-                assertFalse(overlaps(layout.titleBadge, layout.coinBalance))
-                assertFalse(overlaps(layout.titleBadge, layout.topBack))
-                assertTrue(layout.streakInfo.width >= minOf(48f, layout.streak.height))
+    fun `long challenge descriptions wrap into readable lines without losing the goal`() {
+        val description = "COMPLETE A LEVEL WITHOUT A BLOCKED MOVE OR ROLLBACK"
+
+        val lines = wrapDailyChallengeText(
+            description,
+            24,
+            preferredBreaksBefore = setOf("WITHOUT", "OR")
+        ).lines()
+
+        assertEquals(
+            listOf("COMPLETE A LEVEL", "WITHOUT A BLOCKED MOVE", "OR ROLLBACK"),
+            lines
+        )
+        assertEquals(description, lines.joinToString(" "))
+        assertTrue(lines.all { it.length <= 24 })
+    }
+
+    @Test
+    fun `blocked move challenge title uses concise lines and preserves both conditions`() {
+        val lines = dailyChallengeTitleText(
+            type = DailyChallengeType.LEVEL_COMPLETED_WITHOUT_OBSTRUCTION,
+            description = "Complete a level without a blocked move or rollback",
+            maxCharacters = 24
+        ).lines()
+
+        assertEquals(
+            listOf("FINISH A LEVEL", "NO BLOCKED MOVES", "NO ROLLBACKS"),
+            lines
+        )
+        assertTrue(lines.all { it.length <= 24 })
+    }
+
+    @Test
+    fun `streak milestones distinguish reached from locked rewards`() {
+        assertEquals(
+            DailyStreakMilestoneVisualState.REACHED,
+            dailyStreakMilestoneVisualState(streakCount = 1, milestone = 1)
+        )
+        assertEquals(
+            DailyStreakMilestoneVisualState.LOCKED,
+            dailyStreakMilestoneVisualState(streakCount = 1, milestone = 3)
+        )
+        assertEquals(
+            DailyStreakMilestoneVisualState.REACHED,
+            dailyStreakMilestoneVisualState(streakCount = 3, milestone = 3)
+        )
+        assertEquals(
+            DailyStreakMilestoneVisualState.LOCKED,
+            dailyStreakMilestoneVisualState(streakCount = 3, milestone = 5)
+        )
+    }
+
+    @Test
+    fun `daily challenge screen matches design coordinates and uniformly fits phone aspect ratios`() {
+        val design = dailyChallengeScreenLayout(972f, 1619f, 4)
+
+        assertEquals(32f, design.topBack.left)
+        assertEquals(34f, 1619f - design.topBack.top)
+        assertEquals(117f, design.topBack.width)
+        assertEquals(82f, design.topBack.height)
+        assertEquals(428f, design.calendar.left)
+        assertEquals(22f, 1619f - design.calendar.top)
+        assertEquals(608f, design.coinBalance.left)
+        assertEquals(32f, 1619f - design.coinBalance.top)
+        assertEquals(178f, design.titleBadge.left)
+        assertEquals(134f, 1619f - design.titleBadge.top)
+        assertEquals(189f, design.streak.left)
+        assertEquals(307f, 1619f - design.streak.top)
+        assertEquals(36f, design.milestoneTrack.left)
+        assertEquals(393f, 1619f - design.milestoneTrack.top)
+        assertEquals(listOf(597f, 783f, 966f, 1153f), design.rows.map { 1619f - it.card.top })
+        assertEquals(22f, design.adBonus.left)
+        assertEquals(1411f, 1619f - design.adBonus.top)
+        assertEquals(546f, design.back.left)
+        assertEquals(1411f, 1619f - design.back.top)
+
+        listOf(
+            320f to 568f,
+            320f to 500f,
+            320f to 460f,
+            320f to 370f,
+            360f to 800f,
+            720f to 1280f,
+            720f to 1600f,
+            1280f to 720f
+        ).forEach { (width, height) ->
+            val target = if (width == 720f) 48f * 2.8f else 48f
+            val layout = dailyChallengeScreenLayout(width, height, 4, target)
+            val visibleBounds = listOf(
+                layout.titleBadge,
+                layout.calendar,
+                layout.topBack,
+                layout.coinBalance,
+                layout.coinIcon,
+                layout.coinPlus,
+                layout.coinText,
+                layout.streak,
+                layout.streakFlame,
+                layout.streakText,
+                layout.streakInfo,
+                layout.milestoneTrack,
+                layout.adBonus,
+                layout.adGift,
+                layout.adLabel,
+                layout.back,
+                layout.message
+            ) + layout.milestoneGifts + layout.milestoneLabels + layout.rows.flatMap { row ->
+                listOf(
+                    row.card,
+                    row.icon,
+                    row.leftSeparator,
+                    row.title,
+                    row.progressText,
+                    row.progressBar,
+                    row.rewardIcon,
+                    row.rewardAmount,
+                    row.rewardLabel,
+                    row.rightSeparator,
+                    row.claim
+                )
             }
+            visibleBounds.forEach { bounds ->
+                assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
+                assertTrue(bounds.right <= width && bounds.top <= height)
+            }
+            val touchBounds = listOf(
+                layout.topBackTouch,
+                layout.streakInfoTouch,
+                layout.adBonusTouch,
+                layout.backTouch
+            ) + layout.rows.map { it.claimTouch }
+            touchBounds.forEach { bounds ->
+                assertTrue(bounds.width >= target && bounds.height >= target)
+                assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
+                assertTrue(bounds.right <= width && bounds.top <= height)
+            }
+            layout.rows.forEach { row ->
+                assertTrue(row.claimTouch.width >= target)
+                assertTrue(row.claimTouch.height >= target)
+                assertTrue(contains(row.card, row.icon))
+                assertTrue(contains(row.card, row.leftSeparator))
+                assertTrue(contains(row.card, row.title))
+                assertTrue(contains(row.card, row.progressText))
+                assertTrue(contains(row.card, row.progressBar))
+                assertTrue(contains(row.card, row.rewardIcon))
+                assertTrue(contains(row.card, row.rewardAmount))
+                assertTrue(contains(row.card, row.rewardLabel))
+                assertTrue(contains(row.card, row.rightSeparator))
+                assertTrue(contains(row.card, row.claim))
+                assertTrue(row.leftSeparator.right <= row.title.left)
+                assertTrue(row.title.right <= row.rightSeparator.left)
+                assertTrue(row.rightSeparator.right <= row.rewardIcon.left)
+                assertTrue(row.rewardLabel.right <= row.claim.left)
+            }
+            assertFalse(overlaps(layout.titleBadge, layout.coinBalance))
+            assertFalse(overlaps(layout.titleBadge, layout.topBack))
+            assertTrue(layout.adBonus.right <= layout.back.left)
+        }
     }
 
     private fun contains(container: com.traffic.escape.compat.ui.UiBounds, child: com.traffic.escape.compat.ui.UiBounds) =

@@ -57,6 +57,9 @@ object RoadEnvironmentLayout {
     private const val EXIT_FLOWER_CLEARANCE_CELL_RATIO = 1.6f
     private const val FLOWER_SIDEWALK_TILE =
         "roads/environment/sidewalks/sidewalk-straight-flower.png"
+    private const val OUTER_SIDE_EXIT_OPENING_WIDTH_CELL_RATIO = 4.8f
+    private const val OUTER_RIGHT_EXIT_OPENING_WIDTH_CELL_RATIO = 4.8f
+    private const val RIGHT_SIDE_EXIT_DROP_CELL_RATIO = 0.25f
 
     fun roadMetrics(layout: GameLayout): RoadSurfaceMetrics = RoadSurfaceMetrics(
         roadWidth = layout.cellSize * ROAD_WIDTH_CELL_RATIO,
@@ -259,6 +262,39 @@ object RoadEnvironmentLayout {
                     }
                 }
             }
+        }
+    }
+
+    fun outerSideExitClearanceBounds(layout: GameLayout): List<DecorationBounds> {
+        val sidewalk = cityBounds(layout).sidewalk
+        val thickness = roadMetrics(layout).sidewalkWidth
+        val halfLeftOpeningWidth =
+            layout.cellSize * OUTER_SIDE_EXIT_OPENING_WIDTH_CELL_RATIO / 2f
+        val halfRightOpeningWidth =
+            layout.cellSize * OUTER_RIGHT_EXIT_OPENING_WIDTH_CELL_RATIO / 2f
+        return listOf(
+            DecorationBounds(
+                sidewalk.left,
+                outerSideExitCenterY(layout, ExitSide.LEFT) - halfLeftOpeningWidth,
+                sidewalk.left + thickness,
+                outerSideExitCenterY(layout, ExitSide.LEFT) + halfLeftOpeningWidth
+            ),
+            DecorationBounds(
+                sidewalk.right - thickness,
+                outerSideExitCenterY(layout, ExitSide.RIGHT) - halfRightOpeningWidth,
+                sidewalk.right,
+                outerSideExitCenterY(layout, ExitSide.RIGHT) + halfRightOpeningWidth
+            )
+        )
+    }
+
+    fun outerSideExitCenterY(layout: GameLayout, side: ExitSide): Float {
+        val centerY = (layout.boardBottom + layout.boardTop) / 2f
+        return when (side) {
+            ExitSide.LEFT -> centerY
+            ExitSide.RIGHT -> centerY - layout.cellSize * RIGHT_SIDE_EXIT_DROP_CELL_RATIO
+            ExitSide.TOP, ExitSide.BOTTOM ->
+                error("Outer side exit center is only defined for left and right outlets.")
         }
     }
 

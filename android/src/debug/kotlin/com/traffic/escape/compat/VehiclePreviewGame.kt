@@ -18,7 +18,6 @@ import com.traffic.escape.compat.model.Vehicle
 import com.traffic.escape.compat.ui.CarSpriteCatalog
 import com.traffic.escape.compat.ui.DecorationBounds
 import com.traffic.escape.compat.ui.WorldProjection
-import com.traffic.escape.compat.ui.RenderPosition
 import com.traffic.escape.compat.ui.VehicleRenderer
 import com.traffic.escape.compat.ui.VehicleSkin
 import com.traffic.escape.compat.ui.VehicleVisualType
@@ -163,16 +162,13 @@ private class VehiclePreviewScreen : com.badlogic.gdx.ScreenAdapter() {
             val worldCenter = projection.unproject(centerX, centerY)
             val vehicle = example.vehicle
             val cellSize = WORLD_CELL_SIZE
-            val horizontal = vehicle.orientation == Orientation.HORIZONTAL
-            val footprintWidth = (if (horizontal) vehicle.length else 1) * cellSize
-            val footprintHeight = (if (horizontal) 1 else vehicle.length) * cellSize
             vehicleRenderer.drawSprite(
                 vehicle = vehicle,
                 targetVehicleId = PREVIEW_TARGET_ID,
-                position = RenderPosition(0f, 0f),
+                centerX = worldCenter.x,
+                centerY = worldCenter.y,
                 cellSize = cellSize,
-                left = worldCenter.x - footprintWidth / 2f,
-                top = worldCenter.y + footprintHeight / 2f
+                facing = vehicle.frontSide
             )
         }
         batch.end()

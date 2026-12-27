@@ -3,6 +3,7 @@ package com.traffic.escape.compat
 import com.traffic.escape.compat.model.BoardSize
 import com.traffic.escape.compat.ui.GameControlsLayout
 import com.traffic.escape.compat.ui.GameHudLayout
+import com.traffic.escape.compat.ui.GameplayTopHudLayout
 import com.traffic.escape.compat.ui.GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
 import com.traffic.escape.compat.ui.nextCounterPulse
 import com.traffic.escape.compat.ui.GameLayout
@@ -13,6 +14,8 @@ import com.traffic.escape.compat.ui.UiAssetCatalog
 import com.traffic.escape.compat.ui.formatCoinBalance
 import com.traffic.escape.compat.ui.formatHintBadgeCount
 import com.traffic.escape.compat.ui.formatLevelNumber
+import com.traffic.escape.compat.ui.coinBalanceRollOffsetRatio
+import com.traffic.escape.compat.ui.HUD_COIN_BALANCE_ROLL_SECONDS
 import com.traffic.escape.compat.ui.footerCountBadgeBounds
 import com.traffic.escape.compat.ui.hintFooterCountBadgeBounds
 import com.traffic.escape.compat.ui.fitHudTextScale
@@ -53,6 +56,18 @@ class GameUiLayoutTest {
     }
 
     @Test
+    fun `coin balance rolls upward on credit and downward on debit`() {
+        assertTrue(coinBalanceRollOffsetRatio(1, 0f, motionEnabled = true) < 0f)
+        assertTrue(coinBalanceRollOffsetRatio(-1, 0f, motionEnabled = true) > 0f)
+        assertEquals(
+            0f,
+            coinBalanceRollOffsetRatio(1, HUD_COIN_BALANCE_ROLL_SECONDS, motionEnabled = true),
+            0.001f
+        )
+        assertEquals(0f, coinBalanceRollOffsetRatio(1, 0f, motionEnabled = false))
+    }
+
+    @Test
     fun `footer count badges stay readable and anchored to each button corner`() {
         listOf(
             UiBounds(0f, 0f, 56f, 56f),
@@ -64,8 +79,8 @@ class GameUiLayoutTest {
 
             assertEquals(badgeSize, badge.width, 0.001f)
             assertEquals(badgeSize, badge.height, 0.001f)
-            assertTrue(badge.left + badge.width / 2f < button.right)
-            assertEquals(button.top, badge.bottom + badge.height / 2f, 0.001f)
+            assertTrue(badge.left + badge.width / 2f <= button.right + 0.001f)
+            assertEquals(button.top + badgeSize * 0.1f, badge.bottom + badge.height / 2f, 0.001f)
             assertTrue(badge.left > button.left + button.width * 0.6f)
             assertTrue(badge.bottom > button.bottom + button.height * 0.6f)
             assertTrue(badge.right > button.right && badge.bottom < button.top)
@@ -74,7 +89,7 @@ class GameUiLayoutTest {
     }
 
     @Test
-    fun `hint count badge is visible and flush with the button corner`() {
+    fun `hint count badge is visible and slightly offset from the button corner`() {
         listOf(
             UiBounds(0f, 0f, 56f, 56f),
             UiBounds(32f, 8f, 44f, 44f),
@@ -85,8 +100,8 @@ class GameUiLayoutTest {
 
             assertEquals(badgeSize, badge.width, 0.001f)
             assertEquals(badgeSize, badge.height, 0.001f)
-            assertEquals(button.right, badge.right, 0.001f)
-            assertEquals(button.top, badge.top, 0.001f)
+            assertEquals(button.right + badgeSize * 0.15f, badge.right, 0.001f)
+            assertEquals(button.top + badgeSize * 0.15f, badge.top, 0.001f)
             assertTrue(badge.left > button.left + button.width * 0.5f)
             assertTrue(badge.bottom > button.bottom + button.height * 0.5f)
         }
@@ -183,6 +198,48 @@ class GameUiLayoutTest {
     }
 
     @Test
+    fun `victory ribbon and results artwork are registered with their original proportions`() {
+        val ribbon = UiAssetCatalog.sprite("victory-ribbon")
+        val statistics = UiAssetCatalog.sprite("victory-stats-panel")
+        val nextButton = UiAssetCatalog.sprite("victory-next-button")
+
+        assertEquals("ui/victory/ribbon.png", ribbon.path)
+        assertEquals(776f / 189f, ribbon.width.toFloat() / ribbon.height, 0.01f)
+        assertEquals("ui/victory/stats-panel.png", statistics.path)
+        assertEquals(772f / 222f, statistics.width.toFloat() / statistics.height, 0.01f)
+        assertEquals("ui/victory/next-button.png", nextButton.path)
+    }
+
+    @Test
+    fun `reference victory popup artwork is registered at its source dimensions`() {
+        val popup = UiAssetCatalog.sprite("victory-popup-art")
+        val oneStarPopup = UiAssetCatalog.sprite("victory-popup-art-1-star")
+        val twoStarPopup = UiAssetCatalog.sprite("victory-popup-art-2-star")
+
+        assertEquals(ScreenUi.VICTORY_POPUP_ART_PATH, popup.path)
+        assertEquals(735, popup.width)
+        assertEquals(1195, popup.height)
+        assertEquals(ScreenUi.VICTORY_POPUP_ART_1_STAR_PATH, oneStarPopup.path)
+        assertEquals(ScreenUi.VICTORY_POPUP_ART_2_STAR_PATH, twoStarPopup.path)
+        assertEquals(popup.width, oneStarPopup.width)
+        assertEquals(popup.height, oneStarPopup.height)
+        assertEquals(popup.width, twoStarPopup.width)
+        assertEquals(popup.height, twoStarPopup.height)
+        assertEquals(
+            "victory_ui_assets/victory_popup_clean_1_star.png",
+            ScreenUi.victoryPopupArtworkPathForStars(1)
+        )
+        assertEquals(
+            "victory_ui_assets/victory_popup_clean_2_star.png",
+            ScreenUi.victoryPopupArtworkPathForStars(2)
+        )
+        assertEquals(
+            "victory_ui_assets/victory_popup_clean.png",
+            ScreenUi.victoryPopupArtworkPathForStars(3)
+        )
+    }
+
+    @Test
     fun `victory time stat uses the packaged stopwatch image`() {
         val stopwatch = UiAssetCatalog.sprite("awards-icon-stopwatch")
 
@@ -192,16 +249,12 @@ class GameUiLayoutTest {
     }
 
     @Test
-    fun `pause booster and coin button artwork is registered`() {
+    fun `pause booster button artwork is registered`() {
         val boosters = UiAssetCatalog.sprite("pause-boosters-button")
-        val coin = UiAssetCatalog.sprite("pause-coin-button")
 
         assertEquals("ui/pause/pause-boosters-button.png", boosters.path)
-        assertEquals("ui/pause/pause-coin-button.png", coin.path)
         assertEquals(950, boosters.width)
         assertEquals(200, boosters.height)
-        assertEquals(950, coin.width)
-        assertEquals(200, coin.height)
     }
 
     @Test
@@ -381,11 +434,10 @@ class GameUiLayoutTest {
             val controls = GameControlsLayout.create(width, height)
             val hud = GameHudLayout.create(screen, controls)
             val statusCards = listOf(hud.movePanel, hud.levelPanel, hud.carsPanel)
-            val topMargin = minOf(6f, width * 0.015f)
 
             assertEquals(controls.headerBounds, hud.headerBounds)
             assertEquals(width / 2f, hud.headerBounds.left + hud.headerBounds.width / 2f, 0.01f)
-            assertTrue(hud.headerBounds.top <= height - topMargin + 0.01f)
+            assertEquals(height, hud.headerBounds.top, 0.01f)
             assertTrue(hud.headerBounds.left >= 0f && hud.headerBounds.right <= width)
             assertTrue(hud.headerBounds.width >= width * 0.94f)
             hud.reservedBounds.forEach { bounds ->
@@ -393,16 +445,20 @@ class GameUiLayoutTest {
                 assertTrue(bounds.right <= width && bounds.top <= height)
             }
             assertTrue(hud.levelValue.width > 0f)
-            assertTrue(controls.pause.right < hud.movePanel.left)
-            assertTrue(hud.movePanel.right < hud.levelPanel.left)
-            assertTrue(hud.levelPanel.right < hud.carsPanel.left)
-            assertTrue(hud.carsPanel.right < controls.restart.left)
+            assertTrue(controls.pause.left + controls.pause.width / 2f < hud.movePanel.left)
+            assertTrue(hud.movePanel.right <= hud.levelPanel.left + 0.01f)
+            assertTrue(hud.levelPanel.right <= hud.carsPanel.left + 0.01f)
+            assertTrue(hud.carsPanel.right < controls.restart.left + controls.restart.width / 2f)
             assertEquals(3, statusCards.size)
             assertEquals(hud.headerBounds.bottom, hud.levelPanel.bottom, 0.01f)
             assertTrue(hud.levelPanel.height > hud.movePanel.height)
-            assertEquals(hud.movePanel.bottom, hud.carsPanel.bottom, 0.01f)
+            assertTrue(hud.movePanel.top <= hud.headerBounds.top + 0.01f)
+            assertTrue(hud.carsPanel.top <= hud.headerBounds.top + 0.01f)
             assertEquals(hud.movePanel.height, hud.carsPanel.height, 0.01f)
-            assertTrue(hud.levelPanel.top <= height)
+            val topArtwork = GameplayTopHudLayout.create(hud.headerBounds)
+            assertTrue(topArtwork.pauseArtwork.left >= -0.01f)
+            assertTrue(topArtwork.restartArtwork.right <= width + 0.01f)
+            assertTrue(hud.levelPanel.top <= height + 0.01f)
             assertTrue(hud.levelValue.bottom >= hud.levelPanel.bottom)
             assertTrue(hud.levelValue.top <= hud.levelPanel.top)
             assertTrue(hud.movesIcon.right < hud.movesLabel.left + hud.movesLabel.width)
@@ -504,13 +560,16 @@ class GameUiLayoutTest {
                     controls.restart.bottom + controls.restart.height / 2f
                 )
             )
+            val topHud = GameplayTopHudLayout.create(controls.headerBounds)
+            val expectedPause = topHud.pauseTouchTarget(controls.pause.width)
+            val expectedRestart = topHud.restartTouchTarget(controls.restart.width)
             assertEquals(
-                controls.headerBounds.left + controls.pause.width / 2f,
+                expectedPause.left + expectedPause.width / 2f,
                 controls.pause.left + controls.pause.width / 2f,
                 0.01f
             )
             assertEquals(
-                controls.headerBounds.right - controls.restart.width / 2f,
+                expectedRestart.left + expectedRestart.width / 2f,
                 controls.restart.left + controls.restart.width / 2f,
                 0.01f
             )

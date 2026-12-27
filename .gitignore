@@ -5,5 +5,15 @@ dev-tools/device-config.json
 **/.gradle/
 **/build/
 **/build-*/
+/local.properties
 *.apk
 *.aab
+
+# Monetization credentials and persistent backend data
+/android/keystore.properties
+/subscription-service/.env
+/subscription-service/data/
+/subscription-service/secrets/
+/subscription-service/*service-account*.json
+*.jks
+*.keystore

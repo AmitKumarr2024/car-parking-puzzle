@@ -1,5 +1,7 @@
 package com.traffic.escape.compat.screens
 
+import com.traffic.escape.compat.ads.BannerPlacement
+
 enum class ScreenRoute {
     HOME,
     DAILY_CHALLENGES,
@@ -14,6 +16,12 @@ enum class ScreenRoute {
     PACK_UNLOCK,
     SETTINGS,
     LOADING
+}
+
+internal fun ScreenRoute.bannerPlacement(): BannerPlacement? = when (this) {
+    ScreenRoute.DAILY_CHALLENGES -> BannerPlacement.DAILY_CHALLENGES
+    ScreenRoute.AWARDS -> BannerPlacement.AWARDS
+    else -> null
 }
 
 internal fun dispatchBackAction(

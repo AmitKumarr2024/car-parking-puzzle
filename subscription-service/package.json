@@ -1,0 +1,26 @@
+{
+  "name": "gridshift-subscription-verification",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "express": "^5.1.0",
+    "google-auth-library": "^10.5.0",
+    "googleapis": "^162.0.0"
+  },
+  "overrides": {
+    "googleapis-common": {
+      "gaxios": "^7.3.1"
+    }
+  },
+  "devDependencies": {
+    "supertest": "^7.1.4"
+  }
+}

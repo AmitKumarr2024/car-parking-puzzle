@@ -10,11 +10,12 @@ import com.traffic.escape.compat.ui.RoadEnvironmentLayout
 import com.traffic.escape.compat.ui.WorldProjection
 import com.traffic.escape.compat.ui.WorldPoint
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class HeavenRiverLayoutTest {
     @Test
-    fun `flow samples bend with the river centerline instead of a straight chord`() {
+    fun `flow samples follow the artwork curve instead of the generated layout path`() {
         val river = HeavenRiverPath(
             listOf(
                 WorldPoint(0f, 0f),
@@ -24,14 +25,47 @@ class HeavenRiverLayoutTest {
             width = 1f,
             flowsLeft = false
         )
-        val startY = RiverFlowGeometry.yAt(river, 0.25f)
-        val middleY = RiverFlowGeometry.yAt(river, 0.5f)
-        val endY = RiverFlowGeometry.yAt(river, 0.75f)
+        val startY = RiverFlowGeometry.yAt(river, 0.25f, 2f, 1000f)
+        val middleY = RiverFlowGeometry.yAt(river, 0.5f, 2f, 1000f)
+        val endY = RiverFlowGeometry.yAt(river, 0.75f, 2f, 1000f)
 
         assertTrue(
-            middleY > (startY + endY) / 2f + 0.5f,
-            "The intermediate flow sample should follow the bend, not the endpoint chord."
+            middleY < (startY + endY) / 2f - 20f,
+            "The flow should follow the artwork's raised center rather than the layout path."
         )
+    }
+
+    @Test
+    fun `flow centerlines match both river artwork contours across screen sizes`() {
+        val expectedByDirection = mapOf(
+            false to listOf(0.0616f, 0.091f, 0.0613f),
+            true to listOf(0.8893f, 0.921f, 0.8822f)
+        )
+        val sampleArtworkX = listOf(0.25f, 0.5f, 0.75f)
+
+        listOf(360f to 800f, 720f to 1600f, 800f to 1280f).forEach { (width, height) ->
+            val rivers = HeavenRiverLayout.create(
+                GameLayout.create(width, height, BoardSize(8, 12))
+            )
+
+            rivers.forEach { river ->
+                sampleArtworkX.forEachIndexed { index, artworkX ->
+                    val leftToRightProgress =
+                        (width * artworkX - river.points.first().x) /
+                            (river.points.last().x - river.points.first().x)
+                    val progress = if (river.flowsLeft) 1f - leftToRightProgress else leftToRightProgress
+                    val actualFromTop = 1f -
+                        RiverFlowGeometry.yAt(river, progress, width, height) / height
+
+                    assertEquals(
+                        expectedByDirection.getValue(river.flowsLeft)[index],
+                        actualFromTop,
+                        0.002f,
+                        "Unexpected flow centerline at x=$artworkX for ${width}x$height."
+                    )
+                }
+            }
+        }
     }
 
     @Test

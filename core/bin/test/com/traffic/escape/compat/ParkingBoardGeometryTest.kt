@@ -78,7 +78,7 @@ class ParkingBoardGeometryTest {
     }
 
     @Test
-    fun `east and west curb openings and aprons are wider while north and south stay unchanged`() {
+    fun `side parking openings retain standard width`() {
         val board = BoardSize(8, 8)
         val exits = listOf(
             Exit(ExitSide.LEFT, 3),
@@ -208,9 +208,10 @@ class ParkingBoardGeometryTest {
             val apron = requireNotNull(aprons[exit])
             assertTrue(accessX in apron.bounds.left..apron.bounds.right)
             assertTrue(accessY in apron.bounds.bottom..apron.bounds.top)
+            val sideOpeningWidth = layout.cellSize * SIDE_EXIT_OPENING_WIDTH_CELL_RATIO
             when (exit.side) {
                 ExitSide.LEFT, ExitSide.RIGHT ->
-                    assertEquals(roadSurfaceWidth, apron.bounds.height, 0.01f)
+                    assertEquals(sideOpeningWidth, apron.bounds.height, 0.01f)
                 ExitSide.TOP, ExitSide.BOTTOM ->
                     assertEquals(roadSurfaceWidth, apron.bounds.width, 0.01f)
             }

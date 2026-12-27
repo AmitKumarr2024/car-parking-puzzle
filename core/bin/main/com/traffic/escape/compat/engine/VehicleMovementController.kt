@@ -44,6 +44,18 @@ data class VehicleMotionCompletion(
         }
 }
 
+data class VehicleMotionDiagnostics(
+        val negativeLimitCells: Float,
+        val positiveLimitCells: Float,
+        val negativeBlockerId: String?,
+        val positiveBlockerId: String?,
+        val offsetCells: Float,
+        val targetOffsetCells: Float,
+        val reservedCells: Set<Position>,
+        val exitRequested: Boolean,
+        val released: Boolean
+)
+
 data class VehicleMovementTuning(
     val accelerationCellsPerSecondSquared: Float = 8f
 ) {
@@ -77,6 +89,21 @@ class VehicleMovementController(
             .flatMapTo(linkedSetOf()) { it.reservedCells }
 
     fun isMoving(vehicleId: String): Boolean = vehicleId in activeMotions
+
+    fun diagnostics(vehicleId: String): VehicleMotionDiagnostics? {
+        val motion = activeMotions[vehicleId] ?: return null
+        return VehicleMotionDiagnostics(
+            negativeLimitCells = motion.negativeLimit,
+            positiveLimitCells = motion.positiveLimit,
+            negativeBlockerId = motion.negativeBlockerId,
+            positiveBlockerId = motion.positiveBlockerId,
+            offsetCells = motion.offset,
+            targetOffsetCells = motion.targetOffset,
+            reservedCells = motion.reservedCells.toSet(),
+            exitRequested = motion.exitRequested,
+            released = motion.released
+        )
+    }
 
     fun begin(state: BoardState, vehicleId: String, maximumSpeedCellsPerSecond: Float): Boolean =
         begin(

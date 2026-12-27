@@ -77,6 +77,7 @@ enum class UiHomeButtonStyle {
 }
 
 enum class UiHomeGlyph {
+    HOME,
     INFO,
     SETTINGS,
     GRID,
@@ -135,11 +136,52 @@ class ScreenUi(
     private val screenName: String = "default",
     private val effectTextures: Map<String, Texture> = emptyMap()
 ) {
+    private class LevelSelectRoundedRectCommand {
+        var left = 0f
+        var bottom = 0f
+        var width = 0f
+        var height = 0f
+        var radius = 0f
+        val color = Color.WHITE.cpy()
+    }
+
+    private class LevelSelectSpriteCommand {
+        var path = ""
+        var left = 0f
+        var bottom = 0f
+        var width = 0f
+        var height = 0f
+        val tint = Color.WHITE.cpy()
+    }
+
+    private class LevelSelectTextCommand {
+        var text = ""
+        var centerX = 0f
+        var baselineY = 0f
+        val color = Color.WHITE.cpy()
+        var fontScale = 1f
+        var maxWidth = 0f
+        var maxHeight = 0f
+        var italicShear = 0f
+        var bold = false
+        var leftAligned = false
+        var rightAligned = false
+        var boldOffsetPixels = 1.2f
+    }
+
     val viewport = ScreenViewport()
     private val batch = SpriteBatch()
     private val shapes = ShapeRenderer()
     private val font = GameFont.create()
     private val glyphs = GlyphLayout()
+    private val levelSelectRoundedRects = mutableListOf<LevelSelectRoundedRectCommand>()
+    private val levelSelectBackgroundSprites = mutableListOf<LevelSelectSpriteCommand>()
+    private val levelSelectSprites = mutableListOf<LevelSelectSpriteCommand>()
+    private val levelSelectTexts = mutableListOf<LevelSelectTextCommand>()
+    private var levelSelectRoundedRectCount = 0
+    private var levelSelectBackgroundSpriteCount = 0
+    private var levelSelectSpriteCount = 0
+    private var levelSelectTextCount = 0
     private val italicTextTransform = Matrix4()
     private val savedTextTransform = Matrix4()
     private val pointer = Vector3()
@@ -151,7 +193,9 @@ class ScreenUi(
     }
     private var transitionElapsed = 0f
     private var homeAnimationElapsed = 0f
-    private var cityAmbientElapsed = 0f
+    private var cityAmbientElapsed = 0.0
+    private var victoryBackdropSource: Texture? = null
+    private var victoryBackdropRegion: TextureRegion? = null
     private val homePlayArrowRegion by lazy {
         val texture = textures[HOME_PLAY_ARROW_PATH]
             ?: error("No loaded UI texture is mapped to '$HOME_PLAY_ARROW_PATH'.")
@@ -163,6 +207,11 @@ class ScreenUi(
     private val homePlayArrowTint = Color.WHITE.cpy()
     private val victoryConfetti = VictoryConfettiSystem()
     private val victoryTint = Color.WHITE.cpy()
+    private val victoryContentRegions = mutableMapOf<String, TextureRegion>()
+    private val victoryPopupStateTint = Color.BLACK.cpy()
+    private val victoryPopupPatchTint = Color()
+    private val victoryPopupPatchRegions = mutableMapOf<String, TextureRegion>()
+    private val victoryPopupArtworkRegions = mutableMapOf<String, TextureRegion>()
     private val startupTint = Color.WHITE.cpy()
     private val splashBrandTint = Color.WHITE.cpy()
     private val accessibilityControls = mutableListOf<ScreenAccessibilityControl>()
@@ -174,7 +223,7 @@ class ScreenUi(
     private val awardsPanelFace = Color.valueOf("071B38")
     private val awardsPanelHighlight = Color.valueOf("15365C")
     private val transitionShade = Color(0f, 0f, 0f, 1f)
-    private val levelSelectPulseTint = Color(0.2f, 1f, 0.05f, 0f)
+    private val levelSelectPulseTint = Color(0.10f, 0.54f, 0.36f, 0f)
     private val scale: Float
         get() = min(viewport.worldWidth / 360f, viewport.worldHeight / 700f)
             .coerceIn(0.75f, 1.4f)
@@ -223,13 +272,213 @@ class ScreenUi(
         if (!blendingEnabled) Gdx.gl.glDisable(GL20.GL_BLEND)
     }
 
+    fun drawVictoryGameplayBackdrop(texture: Texture, shadeAlpha: Float) {
+        if (victoryBackdropSource !== texture) {
+            victoryBackdropSource = texture
+            victoryBackdropRegion = TextureRegion(texture).apply { flip(false, true) }
+        }
+        val bounds = coverImageBounds(
+            viewport.worldWidth,
+            viewport.worldHeight,
+            texture.width.toFloat(),
+            texture.height.toFloat()
+        )
+        batch.projectionMatrix = viewport.camera.combined
+        batch.begin()
+        batch.color = Color.WHITE
+        batch.draw(checkNotNull(victoryBackdropRegion), bounds.left, bounds.bottom, bounds.width, bounds.height)
+        batch.color = Color.WHITE
+        endBatch()
+        drawDimOverlay(shadeAlpha, Color.BLACK)
+    }
+
+    fun drawVictoryPopupArtwork(
+        bounds: UiBounds,
+        alpha: Float = 1f,
+        earnedStars: Int = 3,
+        topSourceHeight: Float = VICTORY_POPUP_ART_HEIGHT
+    ) {
+        val path = victoryPopupArtworkPathForStars(earnedStars)
+        val texture = textures[path]
+            ?: error("No loaded UI texture is mapped to '$path'.")
+        val bottomCapSourceY = VICTORY_POPUP_COMPACT_CROP_START.toInt()
+        val bottomCapHeight = VICTORY_POPUP_BOTTOM_CAP_HEIGHT.toInt()
+        if (topSourceHeight >= texture.height) {
+            drawVictoryImage(path, bounds, alpha)
+            return
+        }
+        val sourceHeight = topSourceHeight.roundToInt().coerceIn(1, bottomCapSourceY)
+        val topRegion = victoryPopupArtworkRegions.getOrPut(path) { TextureRegion(texture) }
+        topRegion.setRegion(0f, 0f, 1f, sourceHeight.toFloat() / texture.height)
+        val connectorSourceHeight = bottomCapSourceY - sourceHeight
+        val tailSourceHeight = texture.height - sourceHeight
+        val tail = victoryPopupArtworkRegions.getOrPut("$path#compact-tail") {
+            TextureRegion(texture)
+        }.apply {
+            setRegion(0, sourceHeight, texture.width, tailSourceHeight)
+        }
+        val scale = bounds.width / texture.width
+        val tailScreenHeight =
+            (bottomCapHeight +
+                connectorSourceHeight * VICTORY_POPUP_COMPACT_CONNECTOR_RATIO) * scale
+        victoryTint.set(Color.WHITE)
+        victoryTint.a *= alpha.coerceIn(0f, 1f)
+        batch.begin()
+        batch.color = victoryTint
+        batch.draw(
+            topRegion,
+            bounds.left,
+            bounds.bottom + tailScreenHeight,
+            bounds.width,
+            sourceHeight * scale
+        )
+        batch.draw(tail, bounds.left, bounds.bottom, bounds.width, tailScreenHeight)
+        batch.color = Color.WHITE
+        endBatch()
+    }
+
+    fun drawVictoryPopupArtworkPatch(
+        bounds: UiBounds,
+        patchId: String,
+        sourceX: Int,
+        sourceY: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        enabled: Boolean = true,
+        pressed: Boolean = false
+    ) {
+        val texture = textures[VICTORY_POPUP_ART_PATH]
+            ?: error("No loaded UI texture is mapped to '$VICTORY_POPUP_ART_PATH'.")
+        val regionKey = "compact-navigation-$patchId"
+        val region = victoryPopupPatchRegions.getOrPut(regionKey) {
+            TextureRegion(texture, sourceX, sourceY, sourceWidth, sourceHeight)
+        }
+        victoryTint.set(Color.WHITE)
+        if (!enabled) victoryTint.mul(0.82f)
+        if (pressed) victoryTint.mul(0.82f)
+        batch.begin()
+        batch.color = victoryTint
+        batch.draw(region, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        batch.color = Color.WHITE
+        endBatch()
+    }
+
+    fun drawVictoryPopupPatch(
+        popup: UiBounds,
+        patchId: String,
+        destinationX: Int,
+        destinationY: Int,
+        destinationWidth: Int,
+        destinationHeight: Int,
+        sourceX: Int,
+        sourceY: Int,
+        sourceWidth: Int,
+        sourceHeight: Int
+    ) {
+        val texture = textures[VICTORY_POPUP_ART_PATH]
+            ?: error("No loaded UI texture is mapped to '$VICTORY_POPUP_ART_PATH'.")
+        val region = victoryPopupPatchRegions.getOrPut(patchId) {
+            TextureRegion(
+                texture,
+                sourceX,
+                sourceY,
+                sourceWidth,
+                sourceHeight
+            )
+        }
+        val bounds = victoryPopupSourceRect(
+            popup,
+            destinationX.toFloat(),
+            destinationY.toFloat(),
+            destinationWidth.toFloat(),
+            destinationHeight.toFloat()
+        )
+        batch.projectionMatrix = viewport.camera.combined
+        batch.begin()
+        batch.color = Color.WHITE
+        batch.draw(region, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        endBatch()
+    }
+
+    fun drawVictoryPopupSolidPatch(
+        bounds: UiBounds,
+        red: Float,
+        green: Float,
+        blue: Float,
+        alpha: Float = 1f,
+        cornerRadius: Float = 0f
+    ) {
+        victoryPopupPatchTint.set(red, green, blue, alpha.coerceIn(0f, 1f))
+        if (cornerRadius > 0f) {
+            fillRoundRect(bounds, cornerRadius, victoryPopupPatchTint)
+            return
+        }
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = victoryPopupPatchTint
+        shapes.rect(bounds.left, bounds.bottom, bounds.width, bounds.height)
+        shapes.end()
+    }
+
+    fun drawVictoryPopupStars(popup: UiBounds, earnedStars: Int) {
+        require(earnedStars in 1..3)
+        repeat(3) { index ->
+            val bounds = victoryPopupSourceRect(
+                popup,
+                500f + index * 45f,
+                594f,
+                40f,
+                42f
+            )
+            drawVictoryImage(
+                if (index < earnedStars) VICTORY_STAR_GOLD_PATH else VICTORY_STAR_EMPTY_PATH,
+                bounds
+            )
+        }
+    }
+
+    fun drawVictoryHeroStars(popup: UiBounds, earnedStars: Int) {
+        require(earnedStars in 1..3)
+        repeat(3) { index ->
+            val bounds = victoryPopupSourceRect(
+                popup,
+                262f + index * 79f,
+                220f,
+                80f,
+                82f
+            )
+            drawVictoryImage(
+                if (index < earnedStars) VICTORY_STAR_GOLD_PATH else VICTORY_STAR_EMPTY_PATH,
+                bounds
+            )
+        }
+    }
+
+    fun drawVictoryPopupButtonState(bounds: UiBounds, enabled: Boolean, pressed: Boolean) {
+        if (enabled && !pressed) return
+        victoryPopupStateTint.set(0.01f, 0.025f, 0.06f, if (enabled) 0.2f else 0.48f)
+        fillRoundRect(bounds, bounds.height * 0.18f, victoryPopupStateTint)
+        if (pressed) {
+            victoryPopupStateTint.set(Color.WHITE)
+            victoryPopupStateTint.a = 0.1f
+            fillRoundRect(
+                UiBounds(
+                    bounds.left + bounds.width * 0.08f,
+                    bounds.bottom + bounds.height * 0.12f,
+                    bounds.width * 0.84f,
+                    bounds.height * 0.76f
+                ),
+                bounds.height * 0.14f,
+                victoryPopupStateTint
+            )
+        }
+    }
+
     fun finishFrame(delta: Float, reducedMotion: Boolean = false) {
         val motionReduced = reducedMotion || uiSettings.isReducedMotionEnabled()
         val animationDelta = if (motionReduced) 0f else delta.coerceAtLeast(0f)
         homeAnimationElapsed = (homeAnimationElapsed + animationDelta) %
             HOME_ANIMATION_LOOP_SECONDS
-        cityAmbientElapsed = (cityAmbientElapsed + animationDelta.coerceIn(0f, 0.1f)) %
-            CITY_AMBIENT_LOOP_SECONDS
+        cityAmbientElapsed += animationDelta.coerceIn(0f, 0.1f).toDouble()
         transitionElapsed = if (motionReduced) {
             SCREEN_FADE_DURATION_SECONDS
         } else {
@@ -553,7 +802,8 @@ class ScreenUi(
         alpha: Float = 1f,
         pressed: Boolean = false,
         enabled: Boolean = true,
-        tint: Color = Color.WHITE
+        tint: Color = Color.WHITE,
+        region: TextureRegion? = null
     ): Boolean {
         val texture = textures[path] ?: return false
         victoryTint.set(tint)
@@ -562,10 +812,67 @@ class ScreenUi(
         victoryTint.a *= alpha.coerceIn(0f, 1f)
         batch.begin()
         batch.color = victoryTint
-        batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        if (region == null) {
+            batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        } else {
+            batch.draw(region, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        }
         batch.color = Color.WHITE
         endBatch()
         return true
+    }
+
+    private fun drawVictoryImageFitted(
+        path: String,
+        bounds: UiBounds,
+        alpha: Float = 1f,
+        pressed: Boolean = false,
+        enabled: Boolean = true
+    ): Boolean {
+        val texture = textures[path] ?: return false
+        val region = victoryContentRegion(path, texture)
+        val sourceWidth = region.regionWidth.toFloat()
+        val sourceHeight = region.regionHeight.toFloat()
+        val imageScale = min(bounds.width / sourceWidth, bounds.height / sourceHeight)
+        val imageWidth = sourceWidth * imageScale
+        val imageHeight = sourceHeight * imageScale
+        return drawVictoryImage(
+            path,
+            UiBounds(
+                bounds.left + (bounds.width - imageWidth) / 2f,
+                bounds.bottom + (bounds.height - imageHeight) / 2f,
+                imageWidth,
+                imageHeight
+            ),
+            alpha,
+            pressed,
+            enabled,
+            region = region
+        )
+    }
+
+    private fun victoryContentRegion(path: String, texture: Texture): TextureRegion {
+        return victoryContentRegions.getOrPut(path) {
+            val crop = when (path) {
+                "reward_ui_separate/01_reward_banner_with_laurel.png" -> intArrayOf(2, 2, 977, 501)
+                "reward_ui_separate/02_flying_coin_1.png" -> intArrayOf(5, 5, 136, 131)
+                "reward_ui_separate/03_flying_coin_2.png" -> intArrayOf(5, 5, 141, 126)
+                "reward_ui_separate/04_flying_coin_3.png" -> intArrayOf(5, 5, 146, 131)
+                "reward_ui_separate/05_flying_coin_4.png" -> intArrayOf(5, 5, 161, 131)
+                "reward_ui_separate/06_wallet_coin_stacks_platform.png" -> intArrayOf(37, 8, 852, 386)
+                "reward_ui_separate/08_coins_added_confirmation.png" -> intArrayOf(2, 2, 757, 167)
+                "reward_ui_separate/09_wallet_icon.png" -> intArrayOf(6, 6, 119, 99)
+                else -> null
+            }
+            if (crop == null) {
+                TextureRegion(texture)
+            } else {
+                check(crop[0] + crop[2] <= texture.width && crop[1] + crop[3] <= texture.height) {
+                    "The content crop for '$path' exceeds its texture bounds."
+                }
+                TextureRegion(texture, crop[0], crop[1], crop[2], crop[3])
+            }
+        }
     }
 
     fun drawVictorySprite(path: String, bounds: UiBounds, progress: Float) {
@@ -576,7 +883,13 @@ class ScreenUi(
         drawTintedSprite(path, scaledBounds(bounds, scale), victoryTint)
     }
 
-    fun drawVictoryBanner(bounds: UiBounds, title: String, progress: Float) {
+    fun drawVictoryBanner(
+        bounds: UiBounds,
+        title: String,
+        progress: Float,
+        subtitle: String = "CHALLENGE CLEARED",
+        ribbonArtwork: Boolean = false
+    ) {
         val alpha = progress.coerceIn(0f, 1f)
         if (alpha <= 0f) return
         val drop = (1f - alpha) * bounds.height * 0.45f
@@ -584,38 +897,440 @@ class ScreenUi(
             UiBounds(bounds.left, bounds.bottom + drop, bounds.width, bounds.height),
             0.8f + alpha * 0.2f
         )
-        drawVictoryTitlePlate(visual, title, alpha)
+        drawVictoryTitlePlate(visual, title, subtitle, alpha, ribbonArtwork)
     }
 
-    fun drawVictoryCoinReward(bounds: UiBounds, coins: Int, alpha: Float = 1f) {
+    fun drawVictoryRewardOptionButton(
+        bounds: UiBounds,
+        artworkPath: String,
+        pressed: Boolean,
+        enabled: Boolean,
+        alpha: Float = 1f
+    ) {
+        check(
+            drawVictoryImageFitted(
+                artworkPath,
+                scaledBounds(bounds, if (pressed) 0.96f else 1f),
+                alpha = alpha,
+                pressed = pressed,
+                enabled = enabled
+            )
+        ) { "No loaded UI texture is mapped to '$artworkPath'." }
+    }
+
+    fun drawVictoryNavigationButton(
+        bounds: UiBounds,
+        artworkPath: String,
+        enabled: Boolean,
+        pressed: Boolean
+    ) {
+        check(
+            drawVictoryImage(
+                artworkPath,
+                scaledBounds(bounds, if (pressed) 0.96f else 1f),
+                pressed = pressed,
+                enabled = enabled
+            )
+        ) { "No loaded UI texture is mapped to '$artworkPath'." }
+    }
+
+    fun drawVictoryCoinCollectionBackdrop() {
+        val width = viewport.worldWidth
+        val height = viewport.worldHeight
+        val path = "reward_ui_separate/10_radiant_background.png"
+        val texture = textures[path]
+            ?: error("No loaded UI texture is mapped to '$path'.")
+        val imageScale = max(width / texture.width, height / texture.height)
+        val imageWidth = texture.width * imageScale
+        val imageHeight = texture.height * imageScale
+        check(
+            drawVictoryImage(
+                path,
+                UiBounds(
+                    (width - imageWidth) / 2f,
+                    (height - imageHeight) / 2f,
+                    imageWidth,
+                    imageHeight
+                )
+            )
+        ) { "No loaded UI texture is mapped to '$path'." }
+    }
+
+    fun drawVictoryCoinCollectionBanner(bounds: UiBounds, alpha: Float = 1f) {
+        val entrance = alpha.coerceIn(0f, 1f)
+        val drop = (1f - entrance) * bounds.height * 0.08f
+        val visual = scaledBounds(
+            UiBounds(bounds.left, bounds.bottom + drop, bounds.width, bounds.height),
+            0.94f + entrance * 0.06f
+        )
+        check(
+            drawVictoryImageFitted(
+                "reward_ui_separate/01_reward_banner_with_laurel.png",
+                visual,
+                alpha = entrance
+            )
+        ) {
+            "No loaded UI texture is mapped to 'reward_ui_separate/01_reward_banner_with_laurel.png'."
+        }
+    }
+
+    fun drawVictoryCoinCollectionLabels(
+        bounds: UiBounds,
+        coins: Int,
+        alpha: Float = 1f
+    ) {
+        if (alpha <= 0f) return
+        val amountText = "+$coins COINS"
+        val amountX = bounds.left + bounds.width * 0.5f
+        val amountY = bounds.bottom + bounds.height * 0.34f
+        drawText(
+            amountText,
+            amountX,
+            amountY - scale * 0.055f,
+            Color.valueOf("681405").cpy().apply {
+                a = alpha.coerceIn(0f, 1f)
+            },
+            scale * 1.95f,
+            bounds.width * 0.84f,
+            bounds.height * 0.3f,
+            bold = true,
+            boldOffsetPixels = 2.4f
+        )
+        val gold = Color.valueOf("FFE46A").cpy().apply { a = alpha.coerceIn(0f, 1f) }
+        drawText(
+            amountText,
+            amountX,
+            amountY,
+            gold,
+            scale * 1.95f,
+            bounds.width * 0.84f,
+            bounds.height * 0.3f,
+            bold = true,
+            boldOffsetPixels = 1.8f
+        )
+    }
+
+    fun drawVictoryCoinCollectionWallet(
+        bounds: UiBounds,
+        pulse: Float,
+        alpha: Float = 1f
+    ) {
+        val visiblePulse = pulse.coerceIn(0f, 1f)
+        if (visiblePulse > 0f) {
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            for (layer in 5 downTo 1) {
+                victoryTint.set(
+                    1f,
+                    0.72f,
+                    0.12f,
+                    visiblePulse * 0.018f * (6 - layer)
+                )
+                shapes.color = victoryTint
+                shapes.circle(
+                    bounds.left + bounds.width / 2f,
+                    bounds.bottom + bounds.height * 0.52f,
+                    bounds.width * (0.13f + layer * 0.045f),
+                    48
+                )
+            }
+            shapes.end()
+        }
+        val visual = scaledBounds(bounds, 1f + pulse.coerceIn(0f, 1f) * 0.035f)
+        check(
+            drawVictoryImageFitted(
+                "reward_ui_separate/06_wallet_coin_stacks_platform.png",
+                visual,
+                alpha = alpha
+            )
+        ) {
+            "No loaded UI texture is mapped to 'reward_ui_separate/06_wallet_coin_stacks_platform.png'."
+        }
+    }
+
+    fun drawVictoryCoinCollectionBalancePanel(
+        bounds: UiBounds,
+        startingBalance: String,
+        rewardAmount: String,
+        displayedBalance: String,
+        walletIconBounds: UiBounds,
+        alpha: Float = 1f
+    ) {
+        val panelPath = "reward_ui_separate/07_wallet_balance_panel.png"
+        check(
+            drawVictoryImageFitted(
+                panelPath,
+                bounds,
+                alpha = alpha
+            )
+        ) {
+            "No loaded UI texture is mapped to '$panelPath'."
+        }
+        check(
+            drawVictoryImageFitted(
+                "reward_ui_separate/09_wallet_icon.png",
+                walletIconBounds,
+                alpha = alpha
+            )
+        ) {
+            "No loaded UI texture is mapped to 'reward_ui_separate/09_wallet_icon.png'."
+        }
+        val balanceY = bounds.bottom + bounds.height * 0.39f
+        val balanceFontScale = scale * 1.3f
+        val titleShadow = Color.valueOf("06183B").cpy().apply {
+            a = alpha.coerceIn(0f, 1f)
+        }
+        fun drawEquationPart(
+            text: String,
+            centerRatio: Float,
+            widthRatio: Float,
+            color: Color
+        ) {
+            val centerX = bounds.left + bounds.width * centerRatio
+            val maxWidth = bounds.width * widthRatio
+            drawText(
+                text,
+                centerX,
+                balanceY - scale * 0.02f,
+                titleShadow,
+                balanceFontScale,
+                maxWidth,
+                bounds.height * 0.28f,
+                bold = true,
+                boldOffsetPixels = 2f
+            )
+            victoryTint.set(color)
+            victoryTint.a = alpha.coerceIn(0f, 1f)
+            drawText(
+                text,
+                centerX,
+                balanceY,
+                victoryTint,
+                balanceFontScale,
+                maxWidth,
+                bounds.height * 0.28f,
+                bold = true,
+                boldOffsetPixels = 1.8f
+            )
+        }
+        drawEquationPart(startingBalance, 0.21f, 0.28f, Color.WHITE)
+        drawEquationPart("+$rewardAmount", 0.43f, 0.23f, VICTORY_BUTTON_GOLD)
+        drawEquationPart("=", 0.59f, 0.1f, Color.WHITE)
+        drawEquationPart(displayedBalance, 0.79f, 0.32f, VICTORY_BUTTON_GOLD)
+    }
+
+    fun drawVictoryCoinCollectionConfirmation(
+        bounds: UiBounds,
+        visible: Boolean,
+        alpha: Float = 1f
+    ) {
+        if (!visible || alpha <= 0f) return
+        check(
+            drawVictoryImageFitted(
+                "reward_ui_separate/08_coins_added_confirmation.png",
+                bounds,
+                alpha = alpha
+            )
+        ) {
+            "No loaded UI texture is mapped to 'reward_ui_separate/08_coins_added_confirmation.png'."
+        }
+    }
+
+    fun drawVictoryCoinReward(
+        bounds: UiBounds,
+        amountBounds: UiBounds,
+        coins: Int,
+        alpha: Float = 1f
+    ) {
         require(coins >= 0) { "Victory coin reward cannot be negative." }
         if (coins == 0 || alpha <= 0f) return
 
-        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
-        val iconSize = min(bounds.height * 0.95f, bounds.width * 0.22f)
-        drawVictoryImage(
-            VICTORY_COIN_PATH,
-            UiBounds(
-                bounds.left + bounds.width * 0.1f,
-                bounds.bottom + (bounds.height - iconSize) / 2f,
-                iconSize,
-                iconSize
-            ),
-            alpha = alpha,
-            tint = Color.WHITE
+        check(drawVictoryImage(VICTORY_REWARD_PANEL_PATH, bounds, alpha)) {
+            "No loaded UI texture is mapped to '$VICTORY_REWARD_PANEL_PATH'."
+        }
+        check(
+            drawVictoryImageFitted(
+                VICTORY_REWARD_STACK_PATH,
+                UiBounds(
+                    bounds.left + bounds.width * 0.06f,
+                    bounds.bottom + bounds.height * 0.08f,
+                    bounds.width * 0.38f,
+                    bounds.height * 0.84f
+                ),
+                alpha = alpha
+            )
+        ) {
+            "No loaded UI texture is mapped to '$VICTORY_REWARD_STACK_PATH'."
+        }
+        val titleCenterX = amountBounds.left + amountBounds.width / 2f
+        val titleY = bounds.bottom + bounds.height * 0.74f
+        victoryTint.set(Color.valueOf("06183B"))
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "YOUR REWARD",
+            titleCenterX,
+            titleY - scale * 0.035f,
+            victoryTint,
+            scale * 1.02f,
+            amountBounds.width,
+            amountBounds.height * 0.35f,
+            bold = true,
+            boldOffsetPixels = 2f
+        )
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "YOUR REWARD",
+            titleCenterX,
+            titleY,
+            victoryTint,
+            scale * 1.02f,
+            amountBounds.width,
+            amountBounds.height * 0.35f,
+            bold = true,
+            boldOffsetPixels = 1.5f
+        )
+        victoryTint.set(Color.valueOf("681405"))
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "+$coins COINS",
+            titleCenterX,
+            amountBounds.bottom + amountBounds.height * 0.55f - scale * 0.04f,
+            victoryTint,
+            scale * 1.46f,
+            amountBounds.width,
+            amountBounds.height * 0.76f,
+            bold = true,
+            boldOffsetPixels = 2f
         )
         victoryTint.set(VICTORY_BUTTON_GOLD)
         victoryTint.a = alpha.coerceIn(0f, 1f)
         drawText(
             "+$coins COINS",
-            bounds.left + bounds.width * 0.62f,
-            bounds.bottom + bounds.height * 0.5f,
+            titleCenterX,
+            amountBounds.bottom + amountBounds.height * 0.55f,
             victoryTint,
-            scale * 1.42f,
-            bounds.width * 0.68f,
-            bounds.height * 0.82f,
+            scale * 1.46f,
+            amountBounds.width,
+            amountBounds.height * 0.76f,
             bold = true,
             boldOffsetPixels = 1.6f
+        )
+    }
+
+    fun drawVictoryCoinParticle(
+        bounds: UiBounds,
+        alpha: Float,
+        rotationDegrees: Float,
+        horizontalScale: Float = 1f
+    ) {
+        if (alpha <= 0f) return
+        val coinPath = VICTORY_COIN_PATH
+        val coin = textures[coinPath]
+            ?: error("No loaded UI texture is mapped to '$coinPath'.")
+        drawVictoryCoinParticle(
+            victoryContentRegion(coinPath, coin),
+            bounds,
+            alpha,
+            rotationDegrees,
+            horizontalScale
+        )
+    }
+
+    fun drawVictoryCoinParticle(
+        assetPath: String,
+        bounds: UiBounds,
+        alpha: Float,
+        rotationDegrees: Float,
+        horizontalScale: Float = 1f
+    ) {
+        if (alpha <= 0f) return
+        val coin = textures[assetPath]
+            ?: error("No loaded UI texture is mapped to '$assetPath'.")
+        drawVictoryCoinParticle(
+            victoryContentRegion(assetPath, coin),
+            bounds,
+            alpha,
+            rotationDegrees,
+            horizontalScale
+        )
+    }
+
+    private fun drawVictoryCoinParticle(
+        coin: TextureRegion,
+        bounds: UiBounds,
+        alpha: Float,
+        rotationDegrees: Float,
+        horizontalScale: Float
+    ) {
+        val opacity = alpha.coerceIn(0f, 1f)
+        val coinWidth = max(bounds.width, bounds.height)
+        val coinHeight = coinWidth * coin.regionHeight / coin.regionWidth
+        val centerX = bounds.left + bounds.width / 2f
+        val centerY = bounds.bottom + bounds.height / 2f
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        for (layer in 3 downTo 1) {
+            victoryTint.set(0.12f, 0.055f, 0.008f, opacity * 0.035f * (4 - layer))
+            shapes.color = victoryTint
+            val shadowWidth = coinWidth * (0.62f + layer * 0.12f)
+            val shadowHeight = coinHeight * (0.13f + layer * 0.035f)
+            shapes.ellipse(
+                centerX - shadowWidth / 2f,
+                centerY - coinHeight * 0.38f - shadowHeight / 2f,
+                shadowWidth,
+                shadowHeight,
+                24
+            )
+        }
+        shapes.end()
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = opacity
+        batch.begin()
+        batch.color = victoryTint
+        batch.draw(
+            coin,
+            centerX - coinWidth / 2f,
+            centerY - coinHeight / 2f,
+            coinWidth / 2f,
+            coinHeight / 2f,
+            coinWidth,
+            coinHeight,
+            horizontalScale.coerceIn(0.18f, 1f),
+            1f,
+            rotationDegrees
+        )
+        batch.color = Color.WHITE
+        batch.end()
+    }
+
+    fun drawVictoryPopupPanel(bounds: UiBounds) {
+        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, 1f)
+    }
+
+    fun drawVictoryWalletBalance(bounds: UiBounds, balanceText: String) {
+        val radius = min(bounds.height * 0.36f, 14f)
+        victoryTint.set(VICTORY_BLUE_SHADOW)
+        fillRoundRect(
+            UiBounds(bounds.left, bounds.bottom - 2f, bounds.width, bounds.height),
+            radius,
+            victoryTint
+        )
+        victoryTint.set(Color.valueOf("101C35"))
+        fillRoundRect(
+            UiBounds(bounds.left + 1.5f, bounds.bottom + 1.5f, bounds.width - 3f, bounds.height - 3f),
+            max(1f, radius - 1.5f),
+            victoryTint
+        )
+        victoryTint.set(Color.WHITE)
+        drawText(
+            balanceText,
+            bounds.left + bounds.width / 2f,
+            bounds.bottom + bounds.height * 0.3f,
+            victoryTint,
+            scale * 1.3f,
+            bounds.width * 0.96f,
+            bounds.height * 0.82f,
+            bold = true,
+            boldOffsetPixels = 1.2f
         )
     }
 
@@ -629,23 +1344,36 @@ class ScreenUi(
             VICTORY_COIN_PATH,
             UiBounds(
                 bounds.left + bounds.width * 0.15f,
-                bounds.bottom + bounds.height * 0.85f - iconSize / 2f,
+                bounds.bottom + bounds.height * 0.77f - iconSize / 2f,
                 iconSize,
                 iconSize
             ),
             alpha = alpha,
             tint = VICTORY_BUTTON_GOLD
         )
+        victoryTint.set(Color.WHITE)
+        victoryTint.a = alpha.coerceIn(0f, 1f)
+        drawText(
+            "YOUR REWARD",
+            bounds.left + bounds.width / 2f,
+            bounds.bottom + bounds.height * 0.94f,
+            victoryTint,
+            scale * 0.92f,
+            bounds.width * 0.9f,
+            bounds.height * 0.18f,
+            bold = true,
+            boldOffsetPixels = 1.6f
+        )
         victoryTint.set(VICTORY_BUTTON_GOLD)
         victoryTint.a = alpha.coerceIn(0f, 1f)
         drawText(
-            "+$coins COINS EARNED",
+            "+$coins COINS",
             bounds.left + bounds.width * 0.63f,
-            bounds.bottom + bounds.height * 0.85f,
+            bounds.bottom + bounds.height * 0.77f,
             victoryTint,
             scale * 1.24f,
             bounds.width * 0.7f,
-            bounds.height * 0.28f,
+            bounds.height * 0.2f,
             bold = true,
             boldOffsetPixels = 1.6f
         )
@@ -664,17 +1392,29 @@ class ScreenUi(
         )
     }
 
-    private fun drawVictoryTitlePlate(bounds: UiBounds, title: String, alpha: Float) {
-        drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
+    private fun drawVictoryTitlePlate(
+        bounds: UiBounds,
+        title: String,
+        subtitle: String,
+        alpha: Float,
+        ribbonArtwork: Boolean
+    ) {
+        if (ribbonArtwork) {
+            check(drawVictoryImage(VICTORY_RIBBON_PATH, bounds, alpha)) {
+                "No loaded UI texture is mapped to '$VICTORY_RIBBON_PATH'."
+            }
+        } else {
+            drawVictoryButtonFrame(bounds, VICTORY_RESULTS_FACE, alpha)
+        }
         val centerX = bounds.left + bounds.width / 2f
         victoryTint.set(VICTORY_TITLE_OVERLINE)
         victoryTint.a = alpha
         drawText(
-            "CHALLENGE CLEARED",
+            subtitle,
             centerX,
             bounds.bottom + bounds.height * 0.72f,
             victoryTint,
-            scale * 0.72f,
+            scale * 0.66f,
             bounds.width * 0.86f,
             bounds.height * 0.32f,
             bold = true,
@@ -850,7 +1590,10 @@ class ScreenUi(
         enabled: Boolean,
         pressed: Boolean,
         attention: Float,
-        alpha: Float = 1f
+        alpha: Float = 1f,
+        compact: Boolean = false,
+        labelScale: Float? = null,
+        labelBaselineRatio: Float = 0.5f
     ) {
         val configured = configuredButtonBounds(bounds)
         val visual = scaledBounds(
@@ -862,14 +1605,20 @@ class ScreenUi(
             pressed -> VICTORY_GREEN_PRESSED
             else -> VICTORY_GREEN_FACE
         }
-        drawVictoryButtonFrame(visual, face, alpha, pressed)
+        if (enabled && !compact) {
+            check(drawVictoryImageFitted(VICTORY_NEXT_BUTTON_PATH, visual, alpha, pressed)) {
+                "No loaded UI texture is mapped to '$VICTORY_NEXT_BUTTON_PATH'."
+            }
+        } else {
+            drawVictoryButtonFrame(visual, face, alpha, pressed)
+        }
         val textColor = if (enabled) Color.WHITE else VICTORY_DISABLED_TEXT
         victoryTint.set(textColor)
         victoryTint.a *= alpha.coerceIn(0f, 1f)
         val labelLeft: Float
         val labelWidth: Float
         if (enabled) {
-            val iconSize = visual.height * 0.5f
+            val iconSize = visual.height * if (compact) 0.34f else 0.5f
             drawVictoryImage(
                 VICTORY_PLAY_ICON_PATH,
                 UiBounds(
@@ -882,8 +1631,8 @@ class ScreenUi(
                 pressed = pressed,
                 tint = VICTORY_BUTTON_GOLD
             )
-            labelLeft = visual.left + visual.width * 0.29f
-            labelWidth = visual.width * 0.68f
+            labelLeft = visual.left + visual.width * if (compact) 0.25f else 0.29f
+            labelWidth = visual.width * if (compact) 0.7f else 0.68f
         } else {
             labelLeft = visual.left + visual.width * 0.05f
             labelWidth = visual.width * 0.9f
@@ -891,13 +1640,13 @@ class ScreenUi(
         drawText(
             label,
             labelLeft + labelWidth / 2f,
-            visual.bottom + visual.height * 0.5f,
+            visual.bottom + visual.height * labelBaselineRatio,
             victoryTint,
-            scale * 1.3f,
+            scale * (labelScale ?: if (compact) 1.02f else 1.3f),
             labelWidth,
-            visual.height * 0.72f,
+            visual.height * if (compact) 0.5f else 0.72f,
             bold = true,
-            boldOffsetPixels = 1.6f
+            boldOffsetPixels = 1.2f
         )
     }
 
@@ -1428,7 +2177,7 @@ class ScreenUi(
         drawText(
             title,
             bounds.left + bounds.width / 2f,
-            bounds.bottom + bounds.height * 0.56f,
+            bounds.bottom + bounds.height * 0.63f,
             Color.WHITE,
             scale * 1.02f,
             bounds.width * 0.78f
@@ -2724,7 +3473,11 @@ class ScreenUi(
             bounds.width - inset * 2f,
             bounds.height - inset * 2f
         )
-        fillRoundRect(faceBounds, faceBounds.height / 2f, PAUSE_PANEL_FACE)
+        fillRoundRect(
+            faceBounds,
+            faceBounds.height / 2f,
+            PAUSE_PANEL_FACE
+        )
     }
 
     fun drawPageDots(
@@ -2848,6 +3601,14 @@ class ScreenUi(
         drawModernPanelRaw(configuredPanelBounds(bounds), fillAlpha, accent)
     }
 
+    fun drawSolidRoundedRect(
+        bounds: UiBounds,
+        color: Color,
+        radius: Float = bounds.height / 2f
+    ) {
+        fillRoundRect(bounds, radius, color)
+    }
+
     fun drawSplashBrandBadge(bounds: UiBounds, alpha: Float, sweep: Float) {
         val visibleAlpha = alpha.coerceIn(0f, 1f)
         if (visibleAlpha <= 0f) return
@@ -2925,27 +3686,46 @@ class ScreenUi(
         )
     }
 
-    fun drawVictoryResultsPanel(bounds: UiBounds, rowCount: Int, alpha: Float = 1f) {
+    fun drawVictoryResultsPanel(
+        bounds: UiBounds,
+        rowCount: Int,
+        alpha: Float = 1f,
+        artworkPath: String? = null
+    ) {
         val panel = configuredPanelBounds(bounds)
         val visibleAlpha = alpha.coerceIn(0f, 1f)
         val radius = min(18f, panel.height * 0.1f) * (developerConfig?.borderRadiusScale ?: 1f)
-        victoryTint.set(VICTORY_RESULTS_SHADOW)
-        victoryTint.a *= visibleAlpha
-        fillRoundRect(
-            UiBounds(panel.left, panel.bottom - 3f, panel.width, panel.height),
-            radius,
-            victoryTint
-        )
-        victoryTint.set(VICTORY_RESULTS_BORDER)
-        victoryTint.a *= visibleAlpha
-        fillRoundRect(panel, radius, victoryTint)
-        victoryTint.set(VICTORY_RESULTS_FACE)
-        victoryTint.a *= visibleAlpha
-        fillRoundRect(
-            UiBounds(panel.left + 2.5f, panel.bottom + 2.5f, panel.width - 5f, panel.height - 5f),
-            max(1f, radius - 2f),
-            victoryTint
-        )
+        val artwork = artworkPath?.let { path ->
+            textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
+        }
+        val artworkAspectRatio = artwork?.let { it.width.toFloat() / it.height }
+        val panelAspectRatio = panel.width / panel.height
+        val useArtwork = artworkAspectRatio != null &&
+            panelAspectRatio in artworkAspectRatio * 0.9f..artworkAspectRatio * 1.1f
+        if (useArtwork) {
+            val path = artworkPath ?: error("Victory panel artwork path is missing.")
+            check(drawVictoryImageFitted(path, panel, visibleAlpha)) {
+                "No loaded UI texture is mapped to '$path'."
+            }
+        } else {
+            victoryTint.set(VICTORY_RESULTS_SHADOW)
+            victoryTint.a *= visibleAlpha
+            fillRoundRect(
+                UiBounds(panel.left, panel.bottom - 3f, panel.width, panel.height),
+                radius,
+                victoryTint
+            )
+            victoryTint.set(VICTORY_RESULTS_BORDER)
+            victoryTint.a *= visibleAlpha
+            fillRoundRect(panel, radius, victoryTint)
+            victoryTint.set(VICTORY_RESULTS_FACE)
+            victoryTint.a *= visibleAlpha
+            fillRoundRect(
+                UiBounds(panel.left + 2.5f, panel.bottom + 2.5f, panel.width - 5f, panel.height - 5f),
+                max(1f, radius - 2f),
+                victoryTint
+            )
+        }
         if (rowCount <= 1) return
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         victoryTint.set(VICTORY_RESULTS_DIVIDER)
@@ -3708,6 +4488,75 @@ class ScreenUi(
         }
     }
 
+    fun drawDailyChallengePanel(bounds: UiBounds, goldBorder: Boolean = false) {
+        val radius = min(bounds.height * 0.28f, 24f)
+        val borderWidth = max(6f, min(bounds.height * 0.065f, 12f))
+        val gold = goldBorder
+        val outerBottom = Color.valueOf(if (gold) "8B3D08" else "005B80")
+        val outerTop = Color.valueOf(if (gold) "FFD85B" else "A2F7FF")
+        val rimBottom = Color.valueOf(if (gold) "D2760B" else "0788B2")
+        val rimTop = Color.valueOf(if (gold) "FFF7B7" else "E4FFFF")
+        val innerBottom = Color.valueOf(if (gold) "F2A41B" else "11C7EB")
+        val innerTop = Color.valueOf(if (gold) "FFF1A1" else "8AF2FF")
+        val faceBottom = Color.valueOf(if (gold) "06264F" else "062A55")
+        val faceTop = Color.valueOf(if (gold) "124B7B" else "0B4770")
+        val face = UiBounds(
+            bounds.left + borderWidth,
+            bounds.bottom + borderWidth,
+            bounds.width - borderWidth * 2f,
+            bounds.height - borderWidth * 2f
+        )
+
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        shapes.color = Color.valueOf("04152B")
+        fillHomeRoundRect(
+            bounds.left,
+            bounds.bottom - max(3f, bounds.height * 0.035f),
+            bounds.width,
+            bounds.height,
+            radius
+        )
+        shapes.color = outerBottom
+        fillHomeRoundRect(bounds.left, bounds.bottom, bounds.width, bounds.height, radius)
+        fillHomeGradientRoundRect(
+            bounds.left + 2f,
+            bounds.bottom + 2f,
+            bounds.width - 4f,
+            bounds.height - 4f,
+            max(1f, radius - 2f),
+            outerBottom,
+            outerTop
+        )
+        fillHomeGradientRoundRect(
+            bounds.left + 5f,
+            bounds.bottom + 5f,
+            bounds.width - 10f,
+            bounds.height - 10f,
+            max(1f, radius - 5f),
+            rimBottom,
+            rimTop
+        )
+        fillHomeGradientRoundRect(
+            bounds.left + 8f,
+            bounds.bottom + 8f,
+            bounds.width - 16f,
+            bounds.height - 16f,
+            max(1f, radius - 8f),
+            innerBottom,
+            innerTop
+        )
+        fillHomeGradientRoundRect(
+            face.left,
+            face.bottom,
+            face.width,
+            face.height,
+            max(1f, radius - borderWidth),
+            faceBottom,
+            faceTop
+        )
+        shapes.end()
+    }
+
     private fun drawHomePlayChevrons(bounds: UiBounds) {
         val availableSideSpace = min(bounds.left, viewport.worldWidth - bounds.right).coerceAtLeast(0f)
         if (availableSideSpace <= 0f) return
@@ -3756,6 +4605,34 @@ class ScreenUi(
         val centerY = bounds.bottom + bounds.height / 2f
         val size = min(bounds.width, bounds.height)
         when (glyph) {
+            UiHomeGlyph.HOME -> {
+                val halfWidth = size * 0.38f
+                val roofY = centerY + size * 0.08f
+                shapes.begin(ShapeRenderer.ShapeType.Filled)
+                shapes.color = Color.WHITE
+                shapes.triangle(
+                    centerX - halfWidth,
+                    roofY,
+                    centerX + halfWidth,
+                    roofY,
+                    centerX,
+                    centerY + size * 0.42f
+                )
+                shapes.rect(
+                    centerX - halfWidth * 0.72f,
+                    centerY - size * 0.36f,
+                    halfWidth * 1.44f,
+                    size * 0.45f
+                )
+                shapes.color = HOME_PURPLE_FACE
+                shapes.rect(
+                    centerX - size * 0.08f,
+                    centerY - size * 0.36f,
+                    size * 0.16f,
+                    size * 0.22f
+                )
+                shapes.end()
+            }
             UiHomeGlyph.INFO, UiHomeGlyph.ABOUT ->
                 drawSettingsGlyph(bounds, UiSettingGlyph.ABOUT)
             UiHomeGlyph.SETTINGS -> {
@@ -3981,10 +4858,10 @@ class ScreenUi(
     ) {
         val locked = state == LevelCardState.LOCKED
         val cardPath = "ui/level-select/tile-background-tight.png"
-        drawFittedSpriteExact(cardPath, bounds, pressed)
+        queueLevelSelectBackgroundSprite(cardPath, bounds, pressed = pressed)
         if (state == LevelCardState.CURRENT) {
             levelSelectPulseTint.a = glowAlpha * 0.35f
-            drawTintedSprite(cardPath, bounds, levelSelectPulseTint)
+            queueLevelSelectBackgroundSprite(cardPath, bounds, tint = levelSelectPulseTint)
         }
         val faceInsetX = bounds.width * 0.08f
         val faceInsetY = bounds.height * 0.08f
@@ -3999,47 +4876,56 @@ class ScreenUi(
             LevelCardState.COMPLETED, LevelCardState.UNLOCKED -> LEVEL_SELECT_COMPLETE_FACE
             LevelCardState.LOCKED -> LEVEL_SELECT_LOCKED_FACE
         }
-        fillRoundRect(faceBounds, faceBounds.height * 0.08f, faceColor)
+        queueLevelSelectRoundedRect(faceBounds, faceBounds.height * 0.08f, faceColor)
         val centerX = bounds.left + bounds.width / 2f
-        drawText(
+        queueLevelSelectText(
             levelNumber.toString().padStart(2, '0'),
             centerX,
             bounds.bottom + bounds.height * 0.79f,
             Color.WHITE,
-            scale * 1.30f,
-            bounds.width * 0.78f,
-            bounds.height * 0.30f,
-            bold = true,
-            boldOffsetPixels = 1.6f
+            scale * 1.20f,
+            bounds.width * 0.68f,
+            bounds.height * 0.28f
         )
         difficultyLabel?.let {
-            drawText(
+            queueLevelSelectText(
                 it,
                 centerX,
                 bounds.bottom + bounds.height * 0.56f,
                 Color.valueOf("E1EBF7"),
-                scale * 0.64f,
+                scale * 0.62f,
                 bounds.width * 0.90f,
                 bounds.height * 0.10f,
-                bold = true,
-                boldOffsetPixels = 1.6f
             )
         }
         if (recommended) {
-            drawText(
+            val badgeWidth = bounds.width * 0.34f
+            val badgeHeight = bounds.height * 0.15f
+            val badge = UiBounds(
+                bounds.right - badgeWidth - bounds.width * 0.045f,
+                bounds.top - badgeHeight - bounds.height * 0.07f,
+                badgeWidth,
+                badgeHeight
+            )
+            val badgeRadius = badgeHeight * 0.38f
+            queueLevelSelectRoundedRect(
+                UiBounds(badge.left, badge.bottom - bounds.height * 0.01f, badge.width, badge.height),
+                badgeRadius,
+                Color.valueOf("A66A12")
+            )
+            queueLevelSelectRoundedRect(badge, badgeRadius, Color.valueOf("FFD34A"))
+            queueLevelSelectText(
                 "NEXT",
-                centerX,
-                bounds.bottom + bounds.height * 0.42f,
-                Color.valueOf("FFE28A"),
-                scale * 0.58f,
-                bounds.width * 0.64f,
-                bounds.height * 0.09f,
-                bold = true,
-                boldOffsetPixels = 1.6f
+                badge.left + badge.width / 2f,
+                badge.bottom + badge.height * 0.50f,
+                Color.valueOf("56390B"),
+                scale * 0.50f,
+                badge.width * 0.92f,
+                badge.height * 0.84f
             )
         }
         if (locked) {
-            drawFittedSpriteExact(
+            queueLevelSelectSprite(
                 "ui/level-select/lock-tight.png",
                 UiBounds(
                     centerX - bounds.width * 0.135f,
@@ -4059,7 +4945,7 @@ class ScreenUi(
                 } else {
                     "ui/level-select/star-empty-tight.png"
                 }
-                drawFittedSpriteExact(
+                queueLevelSelectSprite(
                     starPath,
                     UiBounds(
                         firstStarX + starIndex * (starSize + starGap),
@@ -4071,6 +4957,236 @@ class ScreenUi(
             }
         }
 
+    }
+
+    fun flushLevelSelectCardLayers() {
+        drawQueuedLevelSelectSprites(levelSelectBackgroundSprites, levelSelectBackgroundSpriteCount)
+        levelSelectBackgroundSpriteCount = 0
+
+        if (levelSelectRoundedRectCount > 0) {
+            shapes.begin(ShapeRenderer.ShapeType.Filled)
+            for (index in 0 until levelSelectRoundedRectCount) {
+                val command = levelSelectRoundedRects[index]
+                shapes.color = command.color
+                drawRoundedRectGeometry(
+                    command.left,
+                    command.bottom,
+                    command.width,
+                    command.height,
+                    command.radius
+                )
+            }
+            shapes.end()
+            levelSelectRoundedRectCount = 0
+        }
+
+        drawQueuedLevelSelectSprites(levelSelectSprites, levelSelectSpriteCount)
+        levelSelectSpriteCount = 0
+    }
+
+    fun flushLevelSelectText() {
+        if (levelSelectTextCount > 0) {
+            val oldScaleX = font.data.scaleX
+            val oldScaleY = font.data.scaleY
+            val oldColor = font.color.cpy()
+            val config = developerConfig
+            val uiScale = uiSettings.settings.uiScale
+            batch.begin()
+            for (index in 0 until levelSelectTextCount) {
+                val command = levelSelectTexts[index]
+                val effectiveScale = command.fontScale * uiScale * (config?.fontScale ?: 1f)
+                font.data.setScale(GameFont.atlasScale(effectiveScale))
+                glyphs.setText(font, command.text)
+                val heightLimit = if (command.maxHeight == Float.MAX_VALUE) {
+                    max(viewport.worldHeight * 0.08f, 16f)
+                } else {
+                    command.maxHeight
+                }
+                val fit = textFitScale(
+                    glyphs.width,
+                    glyphs.height,
+                    command.maxWidth,
+                    heightLimit
+                )
+                if (fit < 1f) {
+                    font.data.setScale(GameFont.atlasScale(effectiveScale * fit))
+                    glyphs.setText(font, command.text)
+                }
+                val containerWidth = command.maxWidth
+                    .takeIf { it.isFinite() && it < Float.MAX_VALUE } ?: glyphs.width
+                val textX = when {
+                    command.leftAligned ->
+                        command.centerX - containerWidth / 2f
+                    command.rightAligned ->
+                        command.centerX + containerWidth / 2f - glyphs.width
+                    config?.textAlignment == DeveloperTextAlignment.LEFT ->
+                        command.centerX - containerWidth / 2f
+                    config?.textAlignment == DeveloperTextAlignment.RIGHT ->
+                        command.centerX + containerWidth / 2f - glyphs.width
+                    else ->
+                        command.centerX - glyphs.width / 2f
+                }
+                val x = GameFont.snapToPixel(textX, viewport.unitsPerPixel)
+                val y = GameFont.snapToPixel(command.baselineY, viewport.unitsPerPixel)
+                if (command.italicShear != 0f) {
+                    savedTextTransform.set(batch.transformMatrix)
+                    italicTextTransform.set(savedTextTransform)
+                    val transformValues = italicTextTransform.`val`
+                    transformValues[Matrix4.M01] += command.italicShear
+                    transformValues[Matrix4.M03] -= command.italicShear * y
+                    batch.setTransformMatrix(italicTextTransform)
+                }
+                font.color = command.color
+                if (command.bold) {
+                    val weightOffset = viewport.unitsPerPixel * command.boldOffsetPixels
+                    font.draw(batch, command.text, x - weightOffset, y)
+                    font.draw(batch, command.text, x + weightOffset, y)
+                }
+                font.draw(batch, command.text, x, y)
+                if (command.italicShear != 0f) {
+                    batch.setTransformMatrix(savedTextTransform)
+                }
+            }
+            endBatch()
+            font.color = oldColor
+            font.data.setScale(oldScaleX, oldScaleY)
+            levelSelectTextCount = 0
+        }
+    }
+
+    fun queueLevelSelectBackgroundSprite(
+        path: String,
+        bounds: UiBounds,
+        pressed: Boolean = false,
+        tint: Color = Color.WHITE
+    ) {
+        queueLevelSelectSprite(
+            levelSelectBackgroundSprites,
+            path,
+            bounds,
+            if (pressed) PRESSED_ICON_TINT else tint
+        )
+    }
+
+    fun queueLevelSelectForegroundSprite(
+        path: String,
+        bounds: UiBounds,
+        tint: Color = Color.WHITE
+    ) {
+        queueLevelSelectSprite(levelSelectSprites, path, bounds, tint)
+    }
+
+    private fun queueLevelSelectRoundedRect(bounds: UiBounds, radius: Float, color: Color) {
+        if (levelSelectRoundedRectCount == levelSelectRoundedRects.size) {
+            levelSelectRoundedRects += LevelSelectRoundedRectCommand()
+        }
+        val command = levelSelectRoundedRects[levelSelectRoundedRectCount++]
+        command.left = bounds.left
+        command.bottom = bounds.bottom
+        command.width = bounds.width
+        command.height = bounds.height
+        command.radius = radius
+        command.color.set(color)
+    }
+
+    private fun queueLevelSelectSprite(path: String, bounds: UiBounds) {
+        queueLevelSelectSprite(levelSelectSprites, path, bounds, Color.WHITE)
+    }
+
+    private fun queueLevelSelectSprite(
+        commands: MutableList<LevelSelectSpriteCommand>,
+        path: String,
+        bounds: UiBounds,
+        tint: Color
+    ) {
+        val commandCount = if (commands === levelSelectBackgroundSprites) {
+            levelSelectBackgroundSpriteCount
+        } else {
+            levelSelectSpriteCount
+        }
+        if (commandCount == commands.size) {
+            commands += LevelSelectSpriteCommand()
+        }
+        val command = commands[commandCount]
+        if (commands === levelSelectBackgroundSprites) {
+            levelSelectBackgroundSpriteCount++
+        } else {
+            levelSelectSpriteCount++
+        }
+        command.path = path
+        command.left = bounds.left
+        command.bottom = bounds.bottom
+        command.width = bounds.width
+        command.height = bounds.height
+        command.tint.set(tint)
+    }
+
+    private fun drawQueuedLevelSelectSprites(
+        commands: List<LevelSelectSpriteCommand>,
+        commandCount: Int
+    ) {
+        if (commandCount == 0) return
+        batch.begin()
+        for (index in 0 until commandCount) {
+            val command = commands[index]
+            val texture = textures[command.path]
+                ?: error("No loaded UI texture is mapped to '${command.path}'.")
+            batch.color = command.tint
+            drawTextureFit(
+                texture,
+                UiBounds(command.left, command.bottom, command.width, command.height)
+            )
+        }
+        batch.color = Color.WHITE
+        endBatch()
+    }
+
+    fun queueLevelSelectText(
+        text: String,
+        centerX: Float,
+        baselineY: Float,
+        color: Color,
+        fontScale: Float,
+        maxWidth: Float,
+        maxHeight: Float,
+        italicShear: Float = 0f,
+        bold: Boolean = false,
+        leftAligned: Boolean = false,
+        rightAligned: Boolean = false,
+        boldOffsetPixels: Float = 1.2f
+    ) {
+        if (levelSelectTextCount == levelSelectTexts.size) {
+            levelSelectTexts += LevelSelectTextCommand()
+        }
+        val command = levelSelectTexts[levelSelectTextCount++]
+        command.text = text
+        command.centerX = centerX
+        command.baselineY = baselineY
+        command.color.set(color)
+        command.fontScale = fontScale
+        command.maxWidth = maxWidth
+        command.maxHeight = maxHeight
+        command.italicShear = italicShear
+        command.bold = bold
+        command.leftAligned = leftAligned
+        command.rightAligned = rightAligned
+        command.boldOffsetPixels = boldOffsetPixels
+    }
+
+    private fun drawRoundedRectGeometry(
+        left: Float,
+        bottom: Float,
+        width: Float,
+        height: Float,
+        requestedRadius: Float
+    ) {
+        val radius = min(requestedRadius, min(width, height) / 2f).coerceAtLeast(0f)
+        shapes.rect(left + radius, bottom, max(0f, width - radius * 2f), height)
+        shapes.rect(left, bottom + radius, width, max(0f, height - radius * 2f))
+        shapes.circle(left + radius, bottom + radius, radius, 24)
+        shapes.circle(left + width - radius, bottom + radius, radius, 24)
+        shapes.circle(left + width - radius, bottom + height - radius, radius, 24)
+        shapes.circle(left + radius, bottom + height - radius, radius, 24)
     }
 
     fun drawLevelSelectPanel(bounds: UiBounds) {
@@ -4317,11 +5433,72 @@ class ScreenUi(
         font.data.setScale(oldX, oldY)
     }
 
+    fun drawTextCenteredInBounds(
+        text: String,
+        bounds: UiBounds,
+        color: Color = MENU_TEXT,
+        fontScale: Float = scale,
+        maxWidth: Float = bounds.width,
+        maxHeight: Float = bounds.height,
+        bold: Boolean = false,
+        leftAligned: Boolean = false
+    ) {
+        val oldX = font.data.scaleX
+        val oldY = font.data.scaleY
+        val config = developerConfig
+        val effectiveScale = fontScale * uiSettings.settings.uiScale * (config?.fontScale ?: 1f)
+        font.data.setScale(GameFont.atlasScale(effectiveScale))
+        glyphs.setText(font, text)
+        val fit = textFitScale(glyphs.width, glyphs.height, maxWidth, maxHeight)
+        if (fit < 1f) {
+            font.data.setScale(GameFont.atlasScale(effectiveScale * fit))
+        }
+        val baselineOffset = (font.data.capHeight + font.data.descent) / 2f
+        font.data.setScale(oldX, oldY)
+        drawText(
+            text = text,
+            centerX = bounds.left + bounds.width / 2f,
+            baselineY = bounds.bottom + bounds.height / 2f - baselineOffset,
+            color = color,
+            fontScale = fontScale,
+            maxWidth = maxWidth,
+            maxHeight = maxHeight,
+            bold = bold,
+            leftAligned = leftAligned
+        )
+    }
+
     fun drawSprite(path: String, bounds: UiBounds, tint: Color = Color.WHITE) {
         val texture = textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
         batch.begin()
         batch.color = tint
         batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height)
+        batch.color = Color.WHITE
+        endBatch()
+    }
+
+    fun drawSpriteRegion(
+        path: String,
+        bounds: UiBounds,
+        sourceLeft: Float,
+        sourceTop: Float,
+        sourceWidth: Float,
+        sourceHeight: Float,
+        tint: Color = Color.WHITE
+    ) {
+        require(
+            sourceLeft >= 0f && sourceTop >= 0f &&
+                sourceWidth > 0f && sourceHeight > 0f &&
+                sourceLeft + sourceWidth <= 1f && sourceTop + sourceHeight <= 1f
+        )
+        val texture = textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
+        val u = sourceLeft
+        val u2 = sourceLeft + sourceWidth
+        val v = sourceTop + sourceHeight
+        val v2 = sourceTop
+        batch.begin()
+        batch.color = tint
+        batch.draw(texture, bounds.left, bounds.bottom, bounds.width, bounds.height, u, v, u2, v2)
         batch.color = Color.WHITE
         endBatch()
     }
@@ -4413,8 +5590,13 @@ class ScreenUi(
         }
     }
 
-    fun drawFittedSpriteExact(path: String, bounds: UiBounds, pressed: Boolean = false) {
-        drawSpriteFit(path, bounds, if (pressed) PRESSED_ICON_TINT else Color.WHITE)
+    fun drawFittedSpriteExact(
+        path: String,
+        bounds: UiBounds,
+        pressed: Boolean = false,
+        tint: Color = Color.WHITE
+    ) {
+        drawSpriteFit(path, bounds, if (pressed) PRESSED_ICON_TINT else tint)
     }
 
     fun drawAwardsNinePatch(path: String, bounds: UiBounds) {
@@ -5076,7 +6258,9 @@ class ScreenUi(
         val cloudFraction = cloudWidth / viewportWidth
         val cycleWidth = 1f + cloudFraction
         val start = initialFraction + cloudFraction / 2f
-        val drift = cityAmbientElapsed * CITY_CLOUD_DRIFT_SPEED * speedMultiplier
+        val drift = (
+            cityAmbientElapsed * CITY_CLOUD_DRIFT_SPEED * speedMultiplier
+        ).rem(cycleWidth.toDouble()).toFloat()
         return ((start + drift) % cycleWidth - cloudFraction / 2f) * viewportWidth
     }
 
@@ -5257,7 +6441,31 @@ class ScreenUi(
         const val TROPHY_ICON_PATH = "ui/icons/trophy-icon.png"
         const val VICTORY_STAR_GOLD_PATH = "ui/victory/star-gold.png"
         const val VICTORY_STAR_EMPTY_PATH = "ui/victory/star-empty.png"
+        internal fun victoryPopupArtworkPathForStars(earnedStars: Int): String {
+            require(earnedStars in 1..3) { "Victory star count must be between 1 and 3." }
+            return when (earnedStars) {
+                1 -> VICTORY_POPUP_CLEAN_1_STAR_PATH
+                2 -> VICTORY_POPUP_CLEAN_2_STAR_PATH
+                else -> VICTORY_POPUP_CLEAN_PATH
+            }
+        }
         const val VICTORY_HERO_PATH = "ui/victory/victory-hero.png"
+        const val VICTORY_RIBBON_PATH = "ui/victory/ribbon.png"
+        const val VICTORY_STATS_PANEL_PATH = "ui/victory/stats-panel.png"
+        const val VICTORY_NEXT_BUTTON_PATH = "ui/victory/next-button.png"
+        const val VICTORY_POPUP_ART_PATH = "victory_ui_assets/victory_popup_dynamic.png"
+        const val VICTORY_POPUP_ART_1_STAR_PATH =
+            "victory_ui_assets/victory_popup_dynamic_1_star.png"
+        const val VICTORY_POPUP_ART_2_STAR_PATH =
+            "victory_ui_assets/victory_popup_dynamic_2_star.png"
+        private const val VICTORY_POPUP_CLEAN_PATH =
+            "victory_ui_assets/victory_popup_clean.png"
+        private const val VICTORY_POPUP_CLEAN_1_STAR_PATH =
+            "victory_ui_assets/victory_popup_clean_1_star.png"
+        private const val VICTORY_POPUP_CLEAN_2_STAR_PATH =
+            "victory_ui_assets/victory_popup_clean_2_star.png"
+        private const val VICTORY_REWARD_PANEL_PATH = "victory_ui_assets/blue_panel_clean.png"
+        private const val VICTORY_REWARD_STACK_PATH = "victory_ui_assets/coin_reward_clean.png"
         const val VICTORY_TROPHY_PATH = "ui/victory/trophy.png"
         const val VICTORY_FLAG_LEFT_PATH = "ui/victory/flag-left.png"
         const val VICTORY_FLAG_RIGHT_PATH = "ui/victory/flag-right.png"
@@ -5329,7 +6537,7 @@ class ScreenUi(
         private val MENU_PANEL = Color.valueOf("FFFFFF")
         private val MENU_PANEL_PRESSED = Color.valueOf("EAF1F4")
         private val MENU_BORDER = Color.valueOf("D5E0E7")
-        private val LEVEL_SELECT_CURRENT_FACE = Color.valueOf("006C00")
+        private val LEVEL_SELECT_CURRENT_FACE = Color.valueOf("145B45")
         private val LEVEL_SELECT_COMPLETE_FACE = Color.valueOf("002665")
         private val LEVEL_SELECT_LOCKED_FACE = Color.valueOf("112E56")
         private val MENU_ACCENT = Color.valueOf("247F79")
@@ -5575,8 +6783,7 @@ class ScreenUi(
         private val CLOUD_COLOR = Color(1f, 1f, 1f, 0.62f)
         private const val CLOUD_SPRITE_PATH = "ui/clouds/animated-cloud.png"
         private const val ANIMATED_CLOUD_HEIGHT_RATIO = 0.5f
-        private const val CITY_CLOUD_DRIFT_SPEED = 0.006f
-        private const val CITY_AMBIENT_LOOP_SECONDS = 7800f
+        private const val CITY_CLOUD_DRIFT_SPEED = 0.012f
         private val CITY_HORIZON = Color(0.63f, 0.8f, 0.67f, 1f)
         private val CITY_GROUND = Color(0.27f, 0.55f, 0.25f, 1f)
         private val CITY_ROAD = Color(0.2f, 0.23f, 0.28f, 1f)

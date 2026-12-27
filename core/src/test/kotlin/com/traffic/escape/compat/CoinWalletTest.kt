@@ -17,30 +17,29 @@ import kotlin.test.assertTrue
 
 class CoinWalletTest {
     @Test
-    fun `first clear replay and three star rewards are idempotent and speed independent`() {
+    fun `level completion reward is fixed and idempotent for first clear and replay`() {
         val wallet = CoinWalletRepository(MemoryWalletStore())
 
         val first = wallet.awardLevelCompletion("level-1", "run-1", vehicleCount = 3, stars = 3)
         assertTrue(first.firstCompletion)
-        assertEquals(30, first.baseCoins)
-        assertEquals(10, first.performanceBonus)
-        assertEquals(40, wallet.balance)
-        assertEquals(40L, wallet.lifetimeCoinsEarned)
+        assertEquals(100, first.baseCoins)
+        assertEquals(0, first.performanceBonus)
+        assertEquals(100, wallet.balance)
+        assertEquals(100L, wallet.lifetimeCoinsEarned)
 
         val replay = wallet.awardLevelCompletion("level-1", "run-2", vehicleCount = 3, stars = 1)
         assertFalse(replay.firstCompletion)
-        assertEquals(3, replay.baseCoins)
+        assertEquals(100, replay.baseCoins)
         assertEquals(0, replay.performanceBonus)
-        assertEquals(43, wallet.balance)
-        assertEquals(43L, wallet.lifetimeCoinsEarned)
+        assertEquals(200, wallet.balance)
+        assertEquals(200L, wallet.lifetimeCoinsEarned)
 
         val duplicate = wallet.awardLevelCompletion("level-1", "run-2", vehicleCount = 3, stars = 3)
         assertTrue(duplicate.duplicate)
-        assertEquals(43, wallet.balance)
-        assertEquals(3, wallet.transactions.size)
+        assertEquals(200, wallet.balance)
+        assertEquals(2, wallet.transactions.size)
         assertEquals(CoinTransactionKind.FIRST_COMPLETION_REWARD, wallet.transactions[0].kind)
-        assertEquals(CoinTransactionKind.THREE_STAR_BONUS, wallet.transactions[1].kind)
-        assertEquals(CoinTransactionKind.REPLAY_COMPLETION_REWARD, wallet.transactions[2].kind)
+        assertEquals(CoinTransactionKind.REPLAY_COMPLETION_REWARD, wallet.transactions[1].kind)
     }
 
     @Test
@@ -79,9 +78,50 @@ class CoinWalletTest {
     }
 
     @Test
+    fun `completion reward preview is free and triple claim persists atomically`() {
+        val store = MemoryWalletStore()
+        val wallet = CoinWalletRepository(store)
+
+        val preview = wallet.previewLevelCompletionReward("level-1", "run-1", 2, 3)
+        assertEquals(100, preview.totalCoins)
+        assertEquals(0, wallet.balance)
+        assertTrue(wallet.transactions.isEmpty())
+
+        val claimed = wallet.awardLevelCompletion(
+            "level-1",
+            "run-1",
+            vehicleCount = 2,
+            stars = 3,
+            rewardMultiplier = 3
+        )
+        assertEquals(100, claimed.totalCoins)
+        assertEquals(300, wallet.balance)
+        assertEquals(
+            listOf(
+                CoinTransactionKind.FIRST_COMPLETION_REWARD,
+                CoinTransactionKind.REWARDED_AD_REWARD
+            ),
+            wallet.transactions.map { it.kind }
+        )
+        assertEquals(listOf(100, 200), wallet.transactions.map { it.delta })
+
+        val restored = CoinWalletRepository(store)
+        assertTrue(restored.previewLevelCompletionReward("level-1", "run-1", 2, 3).duplicate)
+        assertTrue(
+            restored.awardLevelCompletion(
+                "level-1",
+                "run-1",
+                vehicleCount = 2,
+                stars = 3,
+                rewardMultiplier = 3
+            ).duplicate
+        )
+        assertEquals(300, restored.balance)
+    }
+
+    @Test
     fun `configured costs validate spending and insufficient funds do not mutate balance`() {
-        val wallet = CoinWalletRepository(MemoryWalletStore())
-        wallet.awardLevelCompletion("level-1", "run-1", vehicleCount = 1, stars = 1)
+        val wallet = CoinWalletRepository(MemoryWalletStore(balance = 10))
 
         assertEquals(10, wallet.cost(CoinPurchase.HINT))
         assertEquals(CoinSpendResult.SPENT, wallet.spend(CoinPurchase.HINT, "hint-1"))
@@ -125,7 +165,7 @@ class CoinWalletTest {
     @Test
     fun `transaction history is bounded`() {
         val wallet = CoinWalletRepository(MemoryWalletStore())
-        repeat(30) { index ->
+        repeat(CoinWallet.MAX_TRANSACTION_HISTORY + 10) { index ->
             wallet.awardLevelCompletion("level-$index", "run-$index", vehicleCount = 1, stars = 3)
         }
         assertEquals(CoinWallet.MAX_TRANSACTION_HISTORY, wallet.transactions.size)
@@ -196,11 +236,11 @@ class CoinWalletTest {
         assertEquals(CoinSpendResult.SPENT, first.spend(CoinPurchase.HINT, "hint-1"))
 
         val restored = PreferencesCoinWalletStore(preferences).load()
-        assertEquals(110, restored.balance)
-        assertEquals(120L, restored.lifetimeCoinsEarned)
+        assertEquals(190, restored.balance)
+        assertEquals(200L, restored.lifetimeCoinsEarned)
         assertEquals(setOf("level-1"), restored.firstCompletionRewardedLevels)
         assertEquals(listOf("run-1", "hint-1"), restored.processedOperationIds)
-        assertEquals(listOf(20, -10), restored.transactions.map { it.delta })
+        assertEquals(listOf(100, -10), restored.transactions.map { it.delta })
     }
 
     @Test

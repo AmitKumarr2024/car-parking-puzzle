@@ -9,10 +9,13 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.OrthographicCamera
 import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.Texture.TextureFilter
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
+import com.badlogic.gdx.utils.ScreenUtils
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.viewport.ScreenViewport
+import com.badlogic.gdx.utils.viewport.Viewport
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.UUID
@@ -28,6 +31,13 @@ import com.traffic.escape.compat.data.BoosterType
 import com.traffic.escape.compat.data.CoinPurchase
 import com.traffic.escape.compat.data.CoinSpendResult
 import com.traffic.escape.compat.data.CoinWalletRepository
+import com.traffic.escape.compat.ads.AdManager
+import com.traffic.escape.compat.ads.AdPlacement
+import com.traffic.escape.compat.ads.DailyRewardAdsGateway
+import com.traffic.escape.compat.ads.RewardedAdAvailability
+import com.traffic.escape.compat.ads.RewardedAdResult
+import com.traffic.escape.compat.ads.UnavailableDailyRewardAdsGateway
+import com.traffic.escape.compat.ads.asAdManager
 import com.traffic.escape.compat.engine.ClearanceTimer
 import com.traffic.escape.compat.engine.LevelVictoryTrigger
 import com.traffic.escape.compat.engine.MoveCounter
@@ -78,6 +88,7 @@ import com.traffic.escape.compat.ui.SCREEN_FADE_DURATION_SECONDS
 import com.traffic.escape.compat.ui.VehicleCollisionShake
 import com.traffic.escape.compat.ui.VehicleSpriteLayout
 import com.traffic.escape.compat.ui.WorldProjection
+import com.traffic.escape.compat.ui.WorldPoint
 import com.traffic.escape.compat.ui.TransformedSpriteBounds
 import com.traffic.escape.compat.ui.PedestrianFrameSet
 import com.traffic.escape.compat.ui.PedestrianLayout
@@ -169,8 +180,10 @@ class GameScreen(
     private val uiSettings: UiSettingsRepository,
     private var dailyRunId: String = UUID.randomUUID().toString(),
     private val onVehicleExited: (String) -> Unit = {},
-    private val onDailyChallenges: () -> Unit = {}
+    private val onDailyChallenges: () -> Unit = {},
+    rewardedAds: DailyRewardAdsGateway = UnavailableDailyRewardAdsGateway
 ) : ScreenAdapter() {
+    private val adManager: AdManager = rewardedAds.asAdManager()
     private val engine = PuzzleEngine(level)
     private val moveCounter = MoveCounter()
     private val tapExitController = TapExitController(engine)
@@ -182,8 +195,8 @@ class GameScreen(
     private var lastCollisionFeedbackAttemptId: Long? = null
     private val worldCamera = OrthographicCamera()
     private val uiCamera = OrthographicCamera()
-    private val viewport = ScreenViewport(worldCamera)
-    private val uiViewport = ScreenViewport(uiCamera)
+    private var viewport: Viewport = ScreenViewport(worldCamera)
+    private var uiViewport: Viewport = ScreenViewport(uiCamera)
     private val pointerWorld = Vector3()
     private lateinit var batch: SpriteBatch
     private lateinit var shapes: ShapeRenderer
@@ -204,9 +217,6 @@ class GameScreen(
         val position = engine.initialState.positions[index]
         vehicle.id to ContinuousPosition(position.row.toFloat(), position.column.toFloat())
     }.toMap().toMutableMap()
-    private val pinnedContactOffsets = mutableMapOf<String, RenderPosition>()
-    private val pendingContactAlignmentVehicleIds = mutableSetOf<String>()
-    private val pendingContactBlockerVehicleIds = mutableMapOf<String, String>()
     private val undoHistory = MoveUndoHistory()
     private val renderPositions = engine.vehicles.associate { vehicle ->
         vehicle.id to RenderPosition(0f, 0f)
@@ -236,6 +246,7 @@ class GameScreen(
     private var clearPathDirty = false
     private var slowMotionRemaining = 0f
     private var victoryNotificationPending = false
+    private var capturedVictoryBackdrop: Texture? = null
     private var experiencedObstructionOrRollback = false
     private var screenFadeElapsed = 0f
     private val transitionShade = Color(0f, 0f, 0f, 1f)
@@ -245,6 +256,8 @@ class GameScreen(
     private var transitionHudFeature: GameplayHudFeature? = null
     private var hudPopupTransitionProgress = 0f
     private var popupMessage: String? = null
+    private var rewardedActionPending = false
+    private var rewardedActionFeature: GameplayHudFeature? = null
     private var popupTouchAction: PopupTouchAction? = null
     private var modalTouchCaptured = false
     private var gameInput: GameInput? = null
@@ -278,9 +291,10 @@ class GameScreen(
             cityRenderer = CityDecorationRenderer(batch, environmentTextures, shapes)
             pedestrianRenderer = PedestrianRenderer(batch, pedestrianFrames, shapes, font)
             boardRenderer = BoardRenderer(shapes, batch, carTextures)
-            viewport.unitsPerPixel = 1f / Gdx.graphics.density.coerceAtLeast(1f)
-            uiViewport.unitsPerPixel = viewport.unitsPerPixel
-            hud = GameHud(batch, shapes, font, uiTextures, uiViewport.unitsPerPixel)
+            val unitsPerPixel = 1f / Gdx.graphics.density.coerceAtLeast(1f)
+            (viewport as? ScreenViewport)?.unitsPerPixel = unitsPerPixel
+            (uiViewport as? ScreenViewport)?.unitsPerPixel = unitsPerPixel
+            hud = GameHud(batch, shapes, font, uiTextures, unitsPerPixel)
             resize(Gdx.graphics.width, Gdx.graphics.height)
         }
         Gdx.input.setCatchKey(Input.Keys.BACK, true)
@@ -302,7 +316,7 @@ class GameScreen(
         )
         layout = preparedScene.layout
         uiLayout = GameUiLayout.create(layout, Gdx.graphics.density.coerceAtLeast(1f))
-        controls = GameControlsLayout.create(layout.screenWidth, layout.screenHeight)
+        controls = GameControlsLayout.create(layout)
         val sceneProjection = preparedScene.projection
         worldProjection = sceneProjection.translatedVertically(
             -layout.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
@@ -334,6 +348,55 @@ class GameScreen(
         roadRenderer.resize(level, layout, worldProjection)
         appliedDeveloperConfig = DeveloperUiConfigContext.current?.screen("gameplay")
         developerConfigInitialized = true
+    }
+
+    internal fun configureInputGeometryForTest(
+        viewport: Viewport,
+        uiViewport: Viewport,
+        width: Int,
+        height: Int,
+        density: Float
+    ) {
+        require(width > 0 && height > 0 && density > 0f)
+        this.viewport = viewport
+        this.uiViewport = uiViewport
+        val preparedScene = CityDecorationLayout.prepare(level, width, height, density)
+        layout = preparedScene.layout
+        uiLayout = GameUiLayout.create(layout, density)
+        controls = GameControlsLayout.create(layout)
+        worldProjection = preparedScene.projection.translatedVertically(
+            -layout.screenHeight * GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO
+        )
+    }
+
+    internal fun createInputProcessorForTest(): InputAdapter =
+        GameInput().also { gameInput = it }
+
+    internal fun renderedPositionsForTest(): Map<String, RenderPosition> =
+        renderedPositionsForHitTest()
+
+    internal fun savedBoardStateForTest(): BoardState = state
+
+    internal fun advanceVehicleMotionForTest(deltaSeconds: Float): Boolean {
+        val completion = vehicleMovementController.advance(deltaSeconds) ?: return false
+        completeVehicleMotion(completion)
+        return true
+    }
+
+    internal fun takeVictoryBackdrop(): Texture? =
+        capturedVictoryBackdrop.also { capturedVictoryBackdrop = null }
+
+    private fun captureVictoryBackdrop(): Texture {
+        val width = Gdx.graphics.width.coerceAtLeast(1)
+        val height = Gdx.graphics.height.coerceAtLeast(1)
+        val pixmap = ScreenUtils.getFrameBufferPixmap(0, 0, width, height)
+        return try {
+            Texture(pixmap).apply {
+                setFilter(TextureFilter.Linear, TextureFilter.Linear)
+            }
+        } finally {
+            pixmap.dispose()
+        }
     }
 
     override fun render(delta: Float) {
@@ -388,11 +451,9 @@ class GameScreen(
             elasticObstacleResponse = elasticObstacleResponse,
             hint = vehicleHint,
             selectedVehicleId = vehicleMovementController.activeVehicleId,
-            contactAdjustedVehicleId = vehicleMovementController.activeVehicleId,
-            pinnedContactOffsets = effectivePinnedContactOffsets(),
-            hintAnimationTimeSeconds = hintAnimationTimeSeconds,
-            preferredContactVehicleId = vehicleMovementController.activeVehicleId
-                ?.let(pendingContactBlockerVehicleIds::get)
+            // Contact alignment must not add movement beyond the controller's clamped pose.
+            contactAdjustedVehicleId = null,
+            hintAnimationTimeSeconds = hintAnimationTimeSeconds
         )
         effectsRenderer.decorativeEffectsEnabled =
             uiSettings.settings.particleEffectsEnabled && !uiSettings.isReducedMotionEnabled()
@@ -439,6 +500,10 @@ class GameScreen(
             clearPathActive = clearPathActive,
             slowMotionActive = slowMotionRemaining > 0f
         )
+        if (victoryNotificationPending) {
+            capturedVictoryBackdrop?.dispose()
+            capturedVictoryBackdrop = captureVictoryBackdrop()
+        }
         if (winVisible) {
             hud.drawWinOverlay(completionStats(), layout, uiLayout)
             effectsRenderer.drawVictoryCelebration(uiLayout)
@@ -484,6 +549,19 @@ class GameScreen(
                     hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE &&
                     content.useEnabled
             )
+            if (content.watchAdVisible) {
+                accessibleControls += ScreenAccessibilityControl(
+                    label = if (adManager.isDummy) {
+                        "Watch a dummy test ad to use ${selectedFeature.title} for free"
+                    } else {
+                        "Watch an ad to use ${selectedFeature.title} for free"
+                    },
+                    bounds = popup.watchAdButton,
+                    enabled = selectedHudFeature != null &&
+                        hudPopupTransitionProgress >= HUD_POPUP_TRANSITION_COMPLETE &&
+                        content.watchAdEnabled
+                )
+            }
             accessibleControls += ScreenAccessibilityControl(
                 label = "Close ${selectedFeature.title} details",
                 bounds = popup.closeButton,
@@ -604,6 +682,8 @@ class GameScreen(
 
     override fun dispose() {
         gameInput?.cancelGesture()
+        capturedVictoryBackdrop?.dispose()
+        capturedVictoryBackdrop = null
         vehicleMovementController.reset()
         exitDrives.keys.toList().forEach(audioManager::stopVehicleDrivingSound)
         hintGeneration++
@@ -744,20 +824,10 @@ class GameScreen(
     }
 
     private fun renderedPositionsForHitTest(): Map<String, RenderPosition> {
-        val visibleVehicles = engine.vehicles.filterNot { vehicle ->
+        val positions = renderedPositions()
+        return engine.vehicles.filterNot { vehicle ->
             engine.isVehicleCleared(state, vehicle.id) || vehicle.id in exitDrives
-        }
-        val movingVehicleId = vehicleMovementController.activeVehicleId
-        return VehicleSpriteLayout.contactAdjustedPositions(
-            vehicles = visibleVehicles,
-            targetVehicleId = level.targetVehicleId,
-            cellSize = layout.cellSize,
-            positions = renderedPositions(),
-            movingVehicleId = movingVehicleId,
-            pinnedContactOffsets = effectivePinnedContactOffsets(),
-            preferredContactVehicleId = movingVehicleId
-                ?.let(pendingContactBlockerVehicleIds::get)
-        )
+        }.associate { vehicle -> vehicle.id to positions.getValue(vehicle.id) }
     }
 
     private fun continuousPositionSnapshot(): Map<String, ContinuousPosition> =
@@ -788,48 +858,19 @@ class GameScreen(
 
     private fun gridAlignedState(): BoardState? = stateForContinuousPositions(requireGridAlignment = true)
 
-    private fun updatePinnedContactOffset(
-        vehicleId: String,
-        boardState: BoardState,
-        preferredContactVehicleId: String? = null
-    ) {
-        val contactVehicles = engine.vehicles.filterNot { currentVehicle ->
-            engine.isVehicleCleared(boardState, currentVehicle.id) ||
-                currentVehicle.id in boardState.departingVehicleIds ||
-                currentVehicle.id in exitDrives
-        }
-        val vehicle = contactVehicles.firstOrNull { it.id == vehicleId } ?: return
-        val positions = continuousPositions.mapValues { (currentVehicleId, position) ->
-            val pinnedOffset = pinnedContactOffsets[currentVehicleId]
-                ?.takeIf { currentVehicleId != vehicleId }
-            RenderPosition(
-                position.row + (pinnedOffset?.row ?: 0f),
-                position.column + (pinnedOffset?.column ?: 0f)
-            )
-        }
-        val position = positions.getValue(vehicleId)
-        val adjusted = VehicleSpriteLayout.contactAdjustedPosition(
-            vehicle,
-            level.targetVehicleId,
-            layout.cellSize,
-            contactVehicles,
-            positions,
-            preferredContactVehicleId = preferredContactVehicleId
-        )
-        val offset = RenderPosition(adjusted.row - position.row, adjusted.column - position.column)
-        if (offset.row == 0f && offset.column == 0f) {
-            pinnedContactOffsets.remove(vehicleId)
-        } else {
-            pinnedContactOffsets[vehicleId] = offset
-        }
-    }
-
-    private fun effectivePinnedContactOffsets(): Map<String, RenderPosition> = pinnedContactOffsets
-
     private fun screenToWorld(screenX: Int, screenY: Int): Vector3 {
         pointerWorld.set(screenX.toFloat(), screenY.toFloat(), 0f)
         return viewport.unproject(pointerWorld)
     }
+
+    private fun logicalPointFromScreen(screenX: Int, screenY: Int): WorldPoint =
+        VehicleTouchGeometry.logicalPointFromScreen(
+            viewport,
+            pointerWorld,
+            worldProjection,
+            screenX,
+            screenY
+        )
 
     private fun screenToUi(screenX: Int, screenY: Int): Vector3 {
         pointerWorld.set(screenX.toFloat(), screenY.toFloat(), 0f)
@@ -861,9 +902,6 @@ class GameScreen(
         dailyRunId = UUID.randomUUID().toString()
         notifiedVehicleExitIds.clear()
         experiencedObstructionOrRollback = false
-        pinnedContactOffsets.clear()
-        pendingContactAlignmentVehicleIds.clear()
-        pendingContactBlockerVehicleIds.clear()
         hintGeneration++
         hintSearchState = null
         hintBudget.refill()
@@ -899,7 +937,7 @@ class GameScreen(
         resetLevel()
     }
 
-    private fun requestHint() {
+    private fun requestHint(freeThroughAd: Boolean = false) {
         if (winVisible || engine.isLevelComplete(state)) {
             hintText = "Level already cleared"
             vehicleHint = null
@@ -920,10 +958,10 @@ class GameScreen(
         }
         clearPathActive = false
         clearPathDirty = false
-        requestHintPlan(HintPurpose.SINGLE_HINT)
+        requestHintPlan(HintPurpose.SINGLE_HINT, freeThroughAd)
     }
 
-    fun activateClearPathBooster() {
+    fun activateClearPathBooster(freeThroughAd: Boolean = false) {
         if (winVisible || engine.isLevelComplete(state)) {
             hintText = "Level already cleared"
             vehicleHint = null
@@ -941,16 +979,16 @@ class GameScreen(
             refreshClearPathIfReady()
             return
         }
-        requestHintPlan(HintPurpose.CLEAR_PATH)
+        requestHintPlan(HintPurpose.CLEAR_PATH, freeThroughAd)
     }
 
-    fun activateSlowMotionBooster() {
+    fun activateSlowMotionBooster(freeThroughAd: Boolean = false) {
         if (slowMotionRemaining > 0f) {
             hintText = "Slow Motion is already active"
             hintTimer = HINT_DISPLAY_SECONDS
             return
         }
-        if (!boosterInventory.consume(BoosterType.SLOW_MOTION)) {
+        if (!freeThroughAd && !boosterInventory.consume(BoosterType.SLOW_MOTION)) {
             when (coinWallet.spend(CoinPurchase.SLOW_MOTION, UUID.randomUUID().toString())) {
                 CoinSpendResult.SPENT, CoinSpendResult.ALREADY_PROCESSED -> Unit
                 CoinSpendResult.INSUFFICIENT_FUNDS -> {
@@ -966,7 +1004,7 @@ class GameScreen(
         hintTimer = HINT_DISPLAY_SECONDS
     }
 
-    private fun requestHintPlan(purpose: HintPurpose) {
+    private fun requestHintPlan(purpose: HintPurpose, freeThroughAd: Boolean = false) {
         val requestedState = gridAlignedState()
         if (requestedState == null) {
             if (purpose == HintPurpose.CLEAR_PATH) {
@@ -1003,7 +1041,7 @@ class GameScreen(
                 when (result) {
                     is HintPlan.Suggested -> {
                         val activatingClearPath = purpose == HintPurpose.CLEAR_PATH && !clearPathActive
-                        if (purpose == HintPurpose.SINGLE_HINT) {
+                        if (purpose == HintPurpose.SINGLE_HINT && !freeThroughAd) {
                             if (hintBudget.remaining > 0) {
                                 hintBudget.consume()
                             } else {
@@ -1017,7 +1055,7 @@ class GameScreen(
                                 }
                             }
                         }
-                        if (activatingClearPath &&
+                        if (activatingClearPath && !freeThroughAd &&
                             !boosterInventory.consume(BoosterType.CLEAR_PATH)
                         ) {
                             when (coinWallet.spend(CoinPurchase.CLEAR_PATH, UUID.randomUUID().toString())) {
@@ -1082,13 +1120,9 @@ class GameScreen(
     }
 
     private fun completeVehicleMotion(completion: com.traffic.escape.compat.engine.VehicleMotionCompletion) {
-        val shouldPinContactOffset =
-            completion.vehicleId in pendingContactAlignmentVehicleIds
-        val preferredContactVehicleId =
-            pendingContactBlockerVehicleIds.remove(completion.vehicleId)
-        if (shouldPinContactOffset) {
-            pendingContactAlignmentVehicleIds.remove(completion.vehicleId)
-        }
+        val vehicleIndex = engine.vehicles.indexOfFirst { it.id == completion.vehicleId }
+        check(vehicleIndex >= 0) { "Unknown vehicle '${completion.vehicleId}' completed a drag." }
+        if (state.positions.getOrNull(vehicleIndex) == null) return
         if (completion.moved && completion.exitRequested) {
             continuousPositions[completion.vehicleId] = completion.finalPosition
             stateForContinuousPositions()?.let { state = it }
@@ -1105,13 +1139,6 @@ class GameScreen(
                     savedPosition.column.toFloat()
                 )
                 experiencedObstructionOrRollback = true
-                if (shouldPinContactOffset) {
-                    updatePinnedContactOffset(
-                        completion.vehicleId,
-                        state,
-                        preferredContactVehicleId
-                    )
-                }
             } else {
                 undoHistory.recordContinuous(
                     previousState = state,
@@ -1121,21 +1148,10 @@ class GameScreen(
                     isValidState = engine::isValidState
                 )
                 state = committedState
-                updatePinnedContactOffset(
-                    completion.vehicleId,
-                    state,
-                    preferredContactVehicleId
-                )
                 moveCounter.recordMovement()
                 audioManager.play(AudioCue.VEHICLE_MOVED)
                 if (clearPathActive) clearPathDirty = true
             }
-        } else if (shouldPinContactOffset) {
-            updatePinnedContactOffset(
-                completion.vehicleId,
-                state,
-                preferredContactVehicleId
-            )
         }
         if (completion.exitRequested) {
             startVehicleExit(completion.vehicleId, completion.exitDirection)
@@ -1160,7 +1176,6 @@ class GameScreen(
             continuousPositions.clear()
             continuousPositions.putAll(previous.continuousPositions)
         }
-        updatePinnedContactOffset(previous.movedVehicleId, state)
         moveCounter.restore(previous.moves)
         vehicleMovementController.reset()
         hintText = null
@@ -1216,6 +1231,12 @@ class GameScreen(
                 )
             }
         }
+        val watchAdVisible = feature != GameplayHudFeature.UNDO
+        val watchAdEnabled = watchAdVisible &&
+            !rewardedActionPending &&
+            canStartActionFor(feature) &&
+            canUseRewardedFeature(feature) &&
+            adManager.availability(adPlacementFor(feature)) == RewardedAdAvailability.READY
         val message = popupMessage ?: when {
             !availability.useEnabled && availability.requiredCost > 0 &&
                 coinWallet.balance < availability.requiredCost ->
@@ -1224,13 +1245,16 @@ class GameScreen(
             feature == GameplayHudFeature.SLOW_MOTION && slowMotionRemaining > 0f ->
                 "Slow Motion is already active"
             !canStartActionFor(feature) -> "Wait for cars to stop"
+            adManager.isDummy && watchAdVisible &&
+                adManager.availability(adPlacementFor(feature)) == RewardedAdAvailability.READY ->
+                "DUMMY TEST AD"
             else -> null
         }
         return GameplayHudPopupContent(
             feature = feature,
             costLabel = availability.costLabel,
             availableLabel = availability.availableLabel,
-            useEnabled = availability.useEnabled,
+            useEnabled = availability.useEnabled && !rewardedActionPending,
             iconBadgeCount = when (feature) {
                 GameplayHudFeature.UNDO -> null
                 GameplayHudFeature.CLEAR_PATH -> clearPathCharges.takeIf { it > 0 }
@@ -1245,8 +1269,25 @@ class GameScreen(
             },
             slowMotionDurationSeconds = if (feature == GameplayHudFeature.SLOW_MOTION) {
                 SLOW_MOTION_DURATION_SECONDS.toInt()
-            } else null
+            } else null,
+            watchAdVisible = watchAdVisible,
+            watchAdEnabled = watchAdEnabled
         )
+    }
+
+    private fun canUseRewardedFeature(feature: GameplayHudFeature): Boolean =
+        when (feature) {
+            GameplayHudFeature.UNDO -> false
+            GameplayHudFeature.CLEAR_PATH -> !clearPathActive
+            GameplayHudFeature.SLOW_MOTION -> slowMotionRemaining <= 0f
+            GameplayHudFeature.HINT -> true
+        }
+
+    private fun adPlacementFor(feature: GameplayHudFeature): AdPlacement = when (feature) {
+        GameplayHudFeature.UNDO -> error("Undo does not have a rewarded-ad placement.")
+        GameplayHudFeature.HINT -> AdPlacement.FREE_HINT
+        GameplayHudFeature.CLEAR_PATH -> AdPlacement.FREE_CLEAR_PATH
+        GameplayHudFeature.SLOW_MOTION -> AdPlacement.FREE_SLOW_MOTION
     }
 
     private data class PopupAvailability(
@@ -1268,8 +1309,20 @@ class GameScreen(
         val screenWidth = layout.screenWidth
         val screenHeight = layout.screenHeight
         val boardTop = gameplayBoardBounds().top
-        val topHudBottom = controls.headerBounds.bottom
-        return GameplayHudPopupLayout.create(screenWidth, screenHeight, boardTop, topHudBottom)
+        val levelHudBottom = controls.levelShield.bottom
+        val clearPathCharges = boosterInventory.count(BoosterType.CLEAR_PATH)
+        val slowMotionCharges = boosterInventory.count(BoosterType.SLOW_MOTION)
+        val bottomHudTop = GameHudLayout.create(layout, controls)
+            .bottomHudTop(clearPathCharges, slowMotionCharges)
+        return GameplayHudPopupLayout.create(
+            screenWidth,
+            screenHeight,
+            boardTop,
+            levelHudBottom,
+            bottomHudTop,
+            showWatchAdButton = (selectedHudFeature ?: transitionHudFeature)
+                ?.let { it != GameplayHudFeature.UNDO } == true
+        )
     }
 
     private fun openFeaturePopup(control: GameControl) {
@@ -1282,6 +1335,55 @@ class GameScreen(
     private fun dismissFeaturePopup() {
         selectedHudFeature = null
         popupMessage = null
+    }
+
+    private fun requestRewardedFeatureUse() {
+        val feature = selectedHudFeature ?: return
+        if (!canUseRewardedFeature(feature) || !canStartActionFor(feature)) {
+            popupMessage = "This feature cannot be used for free right now"
+            return
+        }
+        if (rewardedActionPending) return
+        val placement = adPlacementFor(feature)
+        when (adManager.availability(placement)) {
+            RewardedAdAvailability.READY -> Unit
+            RewardedAdAvailability.LOADING -> {
+                popupMessage = "Rewarded ad is still loading"
+                return
+            }
+            RewardedAdAvailability.UNAVAILABLE -> {
+                popupMessage = "Rewarded ad unavailable"
+                return
+            }
+            RewardedAdAvailability.DISABLED -> {
+                popupMessage = "Rewarded ads are disabled"
+                return
+            }
+        }
+
+        rewardedActionPending = true
+        rewardedActionFeature = feature
+        popupMessage = "Watching ad..."
+        adManager.showRewarded(placement) { result ->
+            Gdx.app.postRunnable {
+                if (rewardedActionFeature != feature) return@postRunnable
+                rewardedActionPending = false
+                rewardedActionFeature = null
+                if (selectedHudFeature != feature) return@postRunnable
+                when (result) {
+                    RewardedAdResult.REWARDED -> {
+                        popupMessage = null
+                        activateSelectedFeature(freeThroughAd = true)
+                    }
+                    RewardedAdResult.CLOSED_WITHOUT_REWARD ->
+                        popupMessage = "Watch the full ad to use this for free"
+                    RewardedAdResult.UNAVAILABLE ->
+                        popupMessage = "Rewarded ad unavailable"
+                    RewardedAdResult.FAILED ->
+                        popupMessage = "Ad failed; no coins were used"
+                }
+            }
+        }
     }
 
     private fun advanceHudPopupTransition(delta: Float) {
@@ -1299,10 +1401,13 @@ class GameScreen(
         }
     }
 
-    private fun activateSelectedFeature() {
+    private fun activateSelectedFeature(freeThroughAd: Boolean = false) {
         val feature = selectedHudFeature ?: return
         val content = popupContent(feature)
-        if (!content.useEnabled) {
+        val adUseIsValid = freeThroughAd &&
+            canUseRewardedFeature(feature) &&
+            canStartActionFor(feature)
+        if (!content.useEnabled && !adUseIsValid) {
             popupMessage = content.message ?: "This feature is not available right now"
             return
         }
@@ -1315,17 +1420,17 @@ class GameScreen(
             GameplayHudFeature.CLEAR_PATH -> {
                 audioManager.play(AudioCue.BUTTON_CLICK)
                 dismissFeaturePopup()
-                activateClearPathBooster()
+                activateClearPathBooster(freeThroughAd)
             }
             GameplayHudFeature.SLOW_MOTION -> {
                 audioManager.play(AudioCue.BUTTON_CLICK)
                 dismissFeaturePopup()
-                activateSlowMotionBooster()
+                activateSlowMotionBooster(freeThroughAd)
             }
             GameplayHudFeature.HINT -> {
                 audioManager.play(AudioCue.BUTTON_CLICK)
                 dismissFeaturePopup()
-                requestHint()
+                requestHint(freeThroughAd)
             }
         }
     }
@@ -1408,11 +1513,15 @@ class GameScreen(
         impact.curbId?.let { curbSide ->
             val side = ExitSide.valueOf(curbSide.uppercase())
             val motionPose = vehicleMovementController.pose(impact.movingVehicleId) ?: return@let
+            val movingVehicle = engine.vehicles.first { it.id == impact.movingVehicleId }
+            val center = layout.boardGeometry.vehicleCenter(
+                movingVehicle,
+                motionPose.row,
+                motionPose.column
+            )
             val alongEdge = when (side) {
-                ExitSide.LEFT, ExitSide.RIGHT ->
-                    layout.boardTop - (motionPose.row + 0.5f) * layout.cellSize
-                ExitSide.TOP, ExitSide.BOTTOM ->
-                    layout.boardLeft + (motionPose.column + 0.5f) * layout.cellSize
+                ExitSide.LEFT, ExitSide.RIGHT -> center.y
+                ExitSide.TOP, ExitSide.BOTTOM -> center.x
             }
             ParkingBoardGeometry.curbSegmentId(level, layout, side, alongEdge)?.let { segmentId ->
                 elasticObstacleResponse.start(segmentId, impact.normalX, impact.normalY)
@@ -1451,7 +1560,8 @@ class GameScreen(
     private enum class PopupTouchAction {
         NONE,
         DISMISS,
-        USE
+        USE,
+        WATCH_AD
     }
 
     private inner class GameInput : InputAdapter() {
@@ -1465,6 +1575,7 @@ class GameScreen(
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
             if (button != 0) return false
             if (pointerCapture.isCaptured) return true
+            val logical = logicalPointFromScreen(screenX, screenY)
             val uiPoint = screenToUi(screenX, screenY)
             val selectedFeature = selectedHudFeature
             val popupFeature = selectedFeature ?: transitionHudFeature
@@ -1498,10 +1609,10 @@ class GameScreen(
                 }
                 return true
             }
-            if (vehicleMovementController.isDragging) return true
+            if (vehicleMovementController.isDragging) {
+                return true
+            }
 
-            val world = screenToWorld(screenX, screenY)
-            val logical = worldProjection.unproject(world.x, world.y)
             val vehicleId = VehicleTouchGeometry.hitTest(
                 engine,
                 state,
@@ -1510,7 +1621,8 @@ class GameScreen(
                 logical.y,
                 renderedPositionsForHitTest()
             )
-            val selectedVehicleId = when (val target = resolveGameplayInputTarget(control, vehicleId)) {
+            val target = resolveGameplayInputTarget(control, vehicleId)
+            val selectedVehicleId = when (target) {
                 is GameplayInputTarget.Control -> {
                     if (!pointerCapture.capture(pointer)) return true
                     pressedControl = target.control
@@ -1520,7 +1632,9 @@ class GameScreen(
                 is GameplayInputTarget.Vehicle -> target.vehicleId
                 null -> return false
             }
-            if (vehicleMovementController.isMoving(selectedVehicleId)) return true
+            if (vehicleMovementController.isMoving(selectedVehicleId)) {
+                return true
+            }
             if (!pointerCapture.capture(pointer)) return true
             val vehicle = engine.vehicles.first { it.id == selectedVehicleId }
             if (vehicleMovementController.begin(
@@ -1531,7 +1645,6 @@ class GameScreen(
                 )
             ) {
                 dragVehicleId = selectedVehicleId
-                pendingContactAlignmentVehicleIds += selectedVehicleId
                 dragStartAxisCoordinate = VehicleTouchGeometry.axisCoordinate(
                     vehicle,
                     layout,
@@ -1550,24 +1663,20 @@ class GameScreen(
         private fun applyVehicleDragPointer(screenX: Int, screenY: Int) {
             val vehicleId = dragVehicleId ?: return
             val vehicle = engine.vehicles.first { it.id == vehicleId }
-            val world = screenToWorld(screenX, screenY)
-            val logical = worldProjection.unproject(world.x, world.y)
-            val delta = VehicleTouchGeometry.axisCoordinate(
+            val logical = logicalPointFromScreen(screenX, screenY)
+            val delta = VehicleTouchGeometry.dragDeltaCells(
                 vehicle,
                 layout,
+                dragStartAxisCoordinate,
                 logical.x,
                 logical.y
-            ) - dragStartAxisCoordinate
+            )
             if (!dragMovementStarted && kotlin.math.abs(delta) >= DRAG_START_THRESHOLD_CELLS) {
                 clearanceTimer.start()
                 dragMovementStarted = true
-                pendingContactAlignmentVehicleIds += vehicleId
             }
-            vehicleMovementController.dragTo(state, delta)?.let {
-                if (it.struckVehicleId != null) {
-                    pendingContactAlignmentVehicleIds += it.movingVehicleId
-                    pendingContactBlockerVehicleIds[it.movingVehicleId] = it.struckVehicleId
-                }
+            val impact = vehicleMovementController.dragTo(state, delta)
+            impact?.let {
                 recordVehicleImpact(it, collisionAttemptId)
             }
         }
@@ -1575,14 +1684,18 @@ class GameScreen(
         override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
             if (!pointerCapture.isCaptured) return false
             if (!pointerCapture.owns(pointer)) return true
-            if (modalTouchCaptured) return true
+            if (modalTouchCaptured) {
+                return true
+            }
             val control = pressedControl
             if (control != null) {
                 val uiPoint = screenToUi(screenX, screenY)
                 pressedControlInside = activeGameControlAt(uiPoint.x, uiPoint.y) == control
                 return true
             }
-            if (completionActionPressed) return true
+            if (completionActionPressed) {
+                return true
+            }
             if (dragVehicleId == null) return false
             applyVehicleDragPointer(screenX, screenY)
             return true
@@ -1609,6 +1722,10 @@ class GameScreen(
                     dismissFeaturePopup()
                 } else if (actionOnDown == PopupTouchAction.USE && actionOnUp == PopupTouchAction.USE) {
                     activateSelectedFeature()
+                } else if (actionOnDown == PopupTouchAction.WATCH_AD &&
+                    actionOnUp == PopupTouchAction.WATCH_AD
+                ) {
+                    requestRewardedFeatureUse()
                 }
                 return true
             }
@@ -1665,8 +1782,6 @@ class GameScreen(
             val vehicleId = dragVehicleId
             if (vehicleId != null) {
                 vehicleMovementController.cancelDrag()
-                pendingContactAlignmentVehicleIds.remove(vehicleId)
-                pendingContactBlockerVehicleIds.remove(vehicleId)
             }
             clearGestureState()
         }
@@ -1689,9 +1804,12 @@ class GameScreen(
             val feature = selectedHudFeature ?: transitionHudFeature
                 ?: return PopupTouchAction.NONE
             val popup = popupLayout()
+            val content = popupContent(feature)
             return when {
                 popup.closeButton.contains(x, y) -> PopupTouchAction.DISMISS
                 popup.useButton.contains(x, y) -> PopupTouchAction.USE
+                content.watchAdVisible && popup.watchAdButton.contains(x, y) ->
+                    PopupTouchAction.WATCH_AD
                 !popup.panel.contains(x, y) -> PopupTouchAction.DISMISS
                 else -> PopupTouchAction.NONE
             }

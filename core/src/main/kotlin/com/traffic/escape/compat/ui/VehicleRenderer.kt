@@ -318,27 +318,25 @@ class VehicleRenderer(
         vehicle: Vehicle,
         targetVehicleId: String,
         position: RenderPosition,
-        cellSize: Float,
-        left: Float,
-        top: Float,
+        layout: GameLayout,
         targetFacingExit: ExitSide? = null,
         collisionShake: VehicleCollisionShake? = null
     ) {
-        val horizontal = vehicle.orientation == Orientation.HORIZONTAL
-        val footprintWidth = if (horizontal) vehicle.length * cellSize else cellSize
-        val footprintHeight = if (horizontal) cellSize else vehicle.length * cellSize
-        val centerX = left + position.column * cellSize + footprintWidth / 2f
-        val centerY = top - position.row * cellSize - footprintHeight / 2f
+        val center = layout.boardGeometry.vehicleCenter(
+            vehicle,
+            position.row,
+            position.column
+        )
         val facing = if (vehicle.id == targetVehicleId) targetFacingExit ?: vehicle.frontSide else vehicle.frontSide
         drawSprite(
             vehicle,
             targetVehicleId,
-            centerX,
-            centerY,
-            cellSize,
+            center.x,
+            center.y,
+            layout.cellSize,
             VehicleSpriteLayout.rotationForExit(facing),
-            collisionShake?.horizontalOffsetFor(vehicle.id, cellSize) ?: 0f,
-            collisionShake?.verticalOffsetFor(vehicle.id, cellSize) ?: 0f
+            collisionShake?.horizontalOffsetFor(vehicle.id, layout.cellSize) ?: 0f,
+            collisionShake?.verticalOffsetFor(vehicle.id, layout.cellSize) ?: 0f
         )
     }
 
@@ -359,6 +357,28 @@ class VehicleRenderer(
             centerY,
             cellSize,
             rotationDegrees,
+            offsetX,
+            offsetY
+        )
+    }
+
+    fun drawSprite(
+        vehicle: Vehicle,
+        targetVehicleId: String,
+        centerX: Float,
+        centerY: Float,
+        cellSize: Float,
+        facing: ExitSide = vehicle.frontSide,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f
+    ) {
+        drawSprite(
+            vehicle,
+            targetVehicleId,
+            centerX,
+            centerY,
+            cellSize,
+            VehicleSpriteLayout.rotationForExit(facing),
             offsetX,
             offsetY
         )

@@ -1,0 +1,68 @@
+services:
+  subscription-service:
+    build:
+      context: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      TRUST_PROXY: "true"
+      ANDROID_PACKAGE_NAME: ${ANDROID_PACKAGE_NAME:?Set ANDROID_PACKAGE_NAME}
+      PUBLIC_BASE_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST}
+      SUBSCRIPTION_DB_PATH: /data/subscriptions.sqlite
+      PURCHASE_TOKEN_ENCRYPTION_KEY: ${PURCHASE_TOKEN_ENCRYPTION_KEY:?Set PURCHASE_TOKEN_ENCRYPTION_KEY}
+      PURCHASE_TOKEN_HASH_KEY: ${PURCHASE_TOKEN_HASH_KEY:?Set PURCHASE_TOKEN_HASH_KEY}
+      RTDN_AUDIENCE: ${RTDN_AUDIENCE:?Set RTDN_AUDIENCE}
+      RTDN_SERVICE_ACCOUNT_EMAIL: ${RTDN_SERVICE_ACCOUNT_EMAIL:?Set RTDN_SERVICE_ACCOUNT_EMAIL}
+      RTDN_PUBSUB_SUBSCRIPTION_NAME: ${RTDN_PUBSUB_SUBSCRIPTION_NAME:?Set RTDN_PUBSUB_SUBSCRIPTION_NAME}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/google_play_service_account
+    expose:
+      - "8080"
+    volumes:
+      - subscription_data:/data
+    secrets:
+      - google_play_service_account
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  https-proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST to a DNS name}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      subscription-service:
+        condition: service_healthy
+
+volumes:
+  subscription_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  google_play_service_account:
+    file: ${GOOGLE_PLAY_SERVICE_ACCOUNT_FILE:?Set GOOGLE_PLAY_SERVICE_ACCOUNT_FILE to the protected credential file}

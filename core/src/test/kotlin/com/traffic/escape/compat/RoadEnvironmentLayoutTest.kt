@@ -3,6 +3,7 @@ package com.traffic.escape.compat
 import com.badlogic.gdx.files.FileHandle
 import com.traffic.escape.compat.data.LevelRepository
 import com.traffic.escape.compat.model.BoardSize
+import com.traffic.escape.compat.model.ExitSide
 import com.traffic.escape.compat.ui.CityDecorationLayout
 import com.traffic.escape.compat.ui.DecorationBounds
 import com.traffic.escape.compat.ui.GameLayout
@@ -393,5 +394,50 @@ class RoadEnvironmentLayoutTest {
                 flowerFreeBounds.any(tile.bounds::intersects)
             }
         )
+    }
+
+    @Test
+    fun `outer side exits clear wider sidewalk gaps while parking exit routes remain connected`() {
+        val source = requireNotNull(javaClass.classLoader.getResource("level-3.json"))
+        val level = LevelRepository().load(FileHandle(File(source.toURI())))
+        val layout = GameLayout.create(720f, 1600f, level.board)
+        val clearances = RoadEnvironmentLayout.outerSideExitClearanceBounds(layout)
+        val tiles = RoadEnvironmentLayout.sidewalkDecorationTiles(
+            layout,
+            blockedBounds = clearances
+        )
+        val allTiles = RoadEnvironmentLayout.sidewalkDecorationTiles(layout)
+        val metrics = RoadEnvironmentLayout.roadMetrics(layout)
+
+        assertEquals(2, clearances.size)
+        clearances.forEachIndexed { index, bounds ->
+            val expectedWidth = layout.cellSize * 4.8f
+            assertEquals(expectedWidth, bounds.height, 0.01f)
+            assertTrue(tiles.none { it.bounds.intersects(bounds) })
+        }
+        assertTrue(tiles.size < allTiles.size)
+        assertTrue(tiles.isNotEmpty())
+        assertTrue(metrics.sidewalkWidth > 0f)
+        listOf(ExitSide.LEFT, ExitSide.RIGHT).forEach { side ->
+            val route = RoadDepartureLayout.create(level, layout)
+                .first { it.exit.side == side }
+            val outlet = clearances.single { bounds ->
+                if (side == ExitSide.LEFT) bounds.left < layout.boardLeft
+                else bounds.right > layout.boardRight
+            }
+            val outletCenterY = (outlet.bottom + outlet.top) / 2f
+            assertEquals(
+                RoadEnvironmentLayout.outerSideExitCenterY(layout, side),
+                outletCenterY,
+                0.01f
+            )
+            assertTrue(
+                route.centerline.any { point ->
+                    point.x in outlet.left..outlet.right &&
+                        abs(point.y - outletCenterY) < 0.01f
+                },
+                "$side vehicle route must pass through the center of its outer outlet."
+            )
+        }
     }
 }

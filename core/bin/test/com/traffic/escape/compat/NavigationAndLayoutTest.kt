@@ -5,9 +5,6 @@ import com.traffic.escape.compat.data.PreferencesLevelProgressStore
 import com.traffic.escape.compat.data.LevelProgressRepository
 import com.traffic.escape.compat.data.LevelProgressStore
 import com.traffic.escape.compat.data.LevelPackCatalog
-import com.traffic.escape.compat.data.LiveEventDefinition
-import com.traffic.escape.compat.data.LiveEventStatus
-import com.traffic.escape.compat.data.LiveEventView
 import com.traffic.escape.compat.screens.LEVELS_PER_PAGE
 import com.traffic.escape.compat.screens.LEVEL_SELECTION_COLUMNS
 import com.traffic.escape.compat.screens.LEVEL_SELECTION_LOCKED_PREVIEW_ASPECT_RATIO
@@ -24,15 +21,18 @@ import com.traffic.escape.compat.screens.SETTINGS_ROW_COUNT
 import com.traffic.escape.compat.screens.settingsAudioSliderBounds
 import com.traffic.escape.compat.screens.settingsPanelBounds
 import com.traffic.escape.compat.screens.settingsRowBounds
+import com.traffic.escape.compat.screens.settingsSubscriptionActionBounds
+import com.traffic.escape.compat.screens.settingsSubscriptionPanelBounds
 import com.traffic.escape.compat.screens.settingsToggleBounds
 import com.traffic.escape.compat.screens.ScreenNavigation
 import com.traffic.escape.compat.screens.ScreenRoute
+import com.traffic.escape.compat.screens.bannerPlacement
+import com.traffic.escape.compat.ads.BannerPlacement
 import com.traffic.escape.compat.screens.aboutScreenLayout
 import com.traffic.escape.compat.screens.AWARDS_PER_PAGE
 import com.traffic.escape.compat.screens.awardsScreenLayout
 import com.traffic.escape.compat.screens.dispatchBackAction
 import com.traffic.escape.compat.screens.homeScreenLayout
-import com.traffic.escape.compat.screens.homeEventNotificationVisible
 import com.traffic.escape.compat.screens.howToPlayInstruction
 import com.traffic.escape.compat.screens.howToPlayScreenLayout
 import com.traffic.escape.compat.screens.levelSelectionScreenLayout
@@ -62,7 +62,21 @@ import com.traffic.escape.compat.ui.victoryCelebrationMessage
 import com.traffic.escape.compat.ui.victoryEntranceProgress
 import com.traffic.escape.compat.ui.formatVictoryTime
 import com.traffic.escape.compat.ui.victoryHeroFloatingBounds
+import com.traffic.escape.compat.ui.victoryCompactTransitionProgress
 import com.traffic.escape.compat.ui.victoryScreenLayout
+import com.traffic.escape.compat.ui.victoryCoinCollectionLayout
+import com.traffic.escape.compat.ui.victoryCoinFlightPoint
+import com.traffic.escape.compat.ui.VICTORY_POPUP_ART_WIDTH
+import com.traffic.escape.compat.ui.VICTORY_POPUP_BOTTOM_CAP_HEIGHT
+import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CONNECTOR_RATIO
+import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CROP_END
+import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CROP_START
+import com.traffic.escape.compat.ui.VICTORY_BALANCE_COUNT_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COIN_TRANSFER_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COLLECTION_ANIMATION_DURATION
+import com.traffic.escape.compat.ui.VICTORY_COLLECTION_INTRO_DURATION
+import com.traffic.escape.compat.ui.victoryCoinCollectionAnimationProgress
+import com.traffic.escape.compat.ui.victoryRewardAnimationStep
 import com.traffic.escape.compat.ui.victoryStarPulse
 import com.traffic.escape.compat.ui.victoryStarRotation
 import com.traffic.escape.compat.ui.victoryStarTwinkle
@@ -75,7 +89,19 @@ import kotlin.test.assertTrue
 
 class NavigationAndLayoutTest {
     @Test
-    fun `victory layout supports portrait screens without action overlap`() {
+    fun `daily challenges and awards routes request their banner placements only`() {
+        assertEquals(
+            BannerPlacement.DAILY_CHALLENGES,
+            ScreenRoute.DAILY_CHALLENGES.bannerPlacement()
+        )
+        assertEquals(BannerPlacement.AWARDS, ScreenRoute.AWARDS.bannerPlacement())
+        assertNull(ScreenRoute.HOME.bannerPlacement())
+        assertNull(ScreenRoute.GAMEPLAY.bannerPlacement())
+        assertNull(ScreenRoute.SETTINGS.bannerPlacement())
+    }
+
+    @Test
+    fun `victory artwork layout preserves the reference composition and action bounds`() {
         listOf(
             320f to 568f,
             360f to 800f,
@@ -86,61 +112,272 @@ class NavigationAndLayoutTest {
         ).forEach { (width, height) ->
             val layout = victoryScreenLayout(width, height)
             listOf(
-                layout.stars,
-                layout.hero,
-                layout.titlePlate,
-                layout.statistics,
-                layout.reward,
-                layout.rewardChoice,
+                layout.popup,
+                layout.levelNumber,
+                layout.carsParked,
+                layout.movesUsed,
+                layout.starRating,
+                layout.rewardAmount,
                 layout.keepCoins,
                 layout.watchAd,
+                layout.collectionPanel,
+                layout.collectButton,
+                layout.walletBalance,
+                layout.home,
                 layout.next,
-                layout.replay,
-                layout.levels,
-                layout.message
+                layout.levels
             ).forEach { item ->
                 assertTrue(item.left >= 0f, "$item escaped the left edge of ${width}x$height")
                 assertTrue(item.bottom >= 0f, "$item escaped the bottom edge of ${width}x$height")
                 assertTrue(item.right <= width, "$item escaped the right edge of ${width}x$height")
                 assertTrue(item.top <= height, "$item escaped the top edge of ${width}x$height")
             }
-            assertTrue(layout.statistics.top <= layout.titlePlate.bottom)
-            assertTrue(layout.titlePlate.top <= layout.stars.bottom)
-            assertTrue(layout.stars.top <= layout.hero.bottom)
-            assertTrue(layout.statistics.bottom >= layout.next.top)
-            assertTrue(layout.statistics.bottom >= layout.reward.top)
-            assertTrue(layout.reward.bottom >= layout.next.top)
-            assertTrue(layout.rewardChoice.bottom >= layout.message.top)
-            assertTrue(layout.rewardChoice.top <= layout.statistics.bottom)
-            assertTrue(layout.keepCoins.left >= layout.rewardChoice.left)
-            assertTrue(layout.watchAd.right <= layout.rewardChoice.right)
-            assertTrue(layout.keepCoins.bottom >= layout.rewardChoice.bottom)
-            assertTrue(layout.watchAd.bottom >= layout.rewardChoice.bottom)
-            assertTrue(layout.keepCoins.top <= layout.rewardChoice.top)
-            assertTrue(layout.watchAd.top <= layout.rewardChoice.top)
-            assertEquals(layout.next.bottom, layout.replay.bottom, 0.01f)
-            assertTrue(layout.next.right < layout.replay.left)
-            assertTrue(layout.replay.right < layout.levels.left)
-            assertTrue(layout.message.top <= layout.replay.bottom)
-            assertEquals(layout.hero.bottom, layout.stars.top, 0.01f)
+            assertEquals(
+                735f / 1195f,
+                layout.popup.width / layout.popup.height,
+                0.001f
+            )
+            listOf(
+                layout.levelNumber,
+                layout.carsParked,
+                layout.movesUsed,
+                layout.starRating,
+                layout.rewardAmount,
+                layout.keepCoins,
+                layout.watchAd,
+                layout.collectionPanel,
+                layout.collectButton,
+                layout.home,
+                layout.next,
+                layout.levels
+            ).forEach { item ->
+                assertTrue(item.left >= layout.popup.left)
+                assertTrue(item.right <= layout.popup.right)
+                assertTrue(item.bottom >= layout.popup.bottom)
+                assertTrue(item.top <= layout.popup.top)
+            }
+            listOf(
+                layout.keepCoins,
+                layout.watchAd,
+                layout.home,
+                layout.next,
+                layout.levels
+            ).forEach { control ->
+                assertTrue(layout.collectionPanel.left <= control.left)
+                assertTrue(layout.collectionPanel.right >= control.right)
+                assertTrue(layout.collectionPanel.bottom <= control.bottom)
+                assertTrue(layout.collectionPanel.top >= control.top)
+            }
+            assertEquals(layout.home.bottom, layout.next.bottom, 0.01f)
+            assertEquals(layout.next.bottom, layout.levels.bottom, 0.01f)
+            assertTrue(layout.home.right < layout.next.left)
+            assertTrue(layout.next.right < layout.levels.left)
+            assertTrue(layout.home.height >= MIN_UI_TOUCH_TARGET)
             assertTrue(layout.next.height >= MIN_UI_TOUCH_TARGET)
-            assertTrue(layout.replay.height >= MIN_UI_TOUCH_TARGET)
             assertTrue(layout.levels.height >= MIN_UI_TOUCH_TARGET)
             assertTrue(layout.keepCoins.height >= MIN_UI_TOUCH_TARGET)
             assertTrue(layout.watchAd.height >= MIN_UI_TOUCH_TARGET)
-            assertTrue(victoryStatsRowHeight(layout.statistics.height, 4) > 0f)
-            if (height > width) {
-                assertTrue(layout.hero.width >= width * 0.58f)
-                assertTrue(layout.next.top <= layout.rewardChoice.bottom)
-                assertTrue(layout.rewardChoice.top <= layout.statistics.bottom)
-            }
+            assertEquals(layout.keepCoins.width, layout.watchAd.width, 0.001f)
+            assertEquals(layout.keepCoins.height, layout.watchAd.height, 0.001f)
+            assertTrue(layout.keepCoins.right < layout.watchAd.left)
+            assertTrue(layout.movesUsed.width >= layout.carsParked.width)
         }
     }
 
     @Test
+    fun `victory compact transition removes reward area and moves navigation below statistics`() {
+        listOf(320f to 568f, 400f to 800f, 800f to 480f, 720f to 1600f).forEach { (width, height) ->
+            val initial = victoryScreenLayout(width, height)
+            val halfway = victoryScreenLayout(width, height, compactProgress = 0.5f)
+            val compact = victoryScreenLayout(width, height, compactProgress = 1f)
+
+            assertTrue(halfway.home.bottom > initial.home.bottom)
+            assertTrue(compact.home.bottom > halfway.home.bottom)
+            assertEquals(initial.home.left, compact.home.left)
+            assertEquals(initial.home.width, compact.home.width)
+            assertTrue(compact.popup.height < initial.popup.height)
+            assertEquals(initial.popup.top, compact.popup.top, 0.01f)
+            val compactArtworkHeight =
+                VICTORY_POPUP_COMPACT_CROP_END +
+                    (VICTORY_POPUP_COMPACT_CROP_START - VICTORY_POPUP_COMPACT_CROP_END) *
+                    VICTORY_POPUP_COMPACT_CONNECTOR_RATIO +
+                    VICTORY_POPUP_BOTTOM_CAP_HEIGHT
+            assertEquals(
+                compactArtworkHeight * (compact.popup.width / VICTORY_POPUP_ART_WIDTH),
+                compact.popup.height,
+                0.01f
+            )
+            assertEquals(initial.levelNumber, compact.levelNumber)
+            assertEquals(initial.carsParked, compact.carsParked)
+            assertEquals(initial.movesUsed, compact.movesUsed)
+            assertEquals(initial.starRating, compact.starRating)
+            assertEquals(initial.rewardAmount, compact.rewardAmount)
+            val layoutUnit = compact.popup.width / VICTORY_POPUP_ART_WIDTH
+            assertEquals(
+                20f * layoutUnit,
+                compact.starRating.bottom - compact.compactReward.top,
+                0.01f
+            )
+            assertEquals(150f * layoutUnit, compact.compactReward.height, 0.01f)
+            assertTrue(compact.rewardAmount.left > compact.compactReward.left)
+            assertTrue(compact.rewardAmount.right < compact.compactReward.right)
+            assertTrue(compact.rewardAmount.top <= compact.compactReward.top)
+            assertTrue(compact.rewardAmount.bottom >= compact.compactReward.bottom)
+            assertTrue(compact.starRating.bottom > compact.compactReward.top)
+            assertTrue(compact.compactReward.bottom > compact.home.top)
+            listOf(compact.home, compact.next, compact.levels).forEach { bounds ->
+                assertTrue(bounds.left >= compact.popup.left)
+                assertTrue(bounds.right <= compact.popup.right)
+                assertTrue(bounds.top <= compact.popup.top)
+            }
+            assertTrue(compact.home.right < compact.next.left)
+            assertTrue(compact.next.right < compact.levels.left)
+            assertEquals(
+                compact.next.left - compact.home.right,
+                compact.levels.left - compact.next.right,
+                0.01f
+            )
+            assertTrue(compact.home.top < compact.starRating.bottom)
+        }
+    }
+
+    @Test
+    fun `coin collection source and wallet stay on screen across device shapes`() {
+        listOf(
+            320f to 568f,
+            360f to 800f,
+            400f to 800f,
+            800f to 480f,
+            720f to 1280f,
+            720f to 1600f
+        ).forEach { (width, height) ->
+            val layout = victoryCoinCollectionLayout(width, height)
+            listOf(
+                layout.background,
+                layout.banner,
+                layout.source,
+                layout.wallet,
+                layout.walletOpening,
+                layout.balancePanel,
+                layout.walletIcon,
+                layout.confirmation
+            ).forEach { bounds ->
+                assertTrue(bounds.left >= 0f)
+                assertTrue(bounds.bottom >= 0f)
+                assertTrue(bounds.right <= width)
+                assertTrue(bounds.top <= height)
+            }
+            assertEquals(977f / 501f, layout.banner.width / layout.banner.height, 0.001f)
+            assertEquals(852f / 386f, layout.wallet.width / layout.wallet.height, 0.001f)
+            assertEquals(
+                975f / 305f,
+                layout.balancePanel.width / layout.balancePanel.height,
+                0.001f
+            )
+            assertEquals(
+                757f / 167f,
+                layout.confirmation.width / layout.confirmation.height,
+                0.001f
+            )
+            assertTrue(layout.source.top < layout.banner.bottom)
+            assertTrue(layout.banner.bottom > layout.walletOpening.top)
+            assertTrue(layout.walletOpening.left >= layout.wallet.left)
+            assertTrue(layout.walletOpening.right <= layout.wallet.right)
+            assertTrue(layout.walletOpening.bottom >= layout.wallet.bottom)
+            assertTrue(layout.walletOpening.top <= layout.wallet.top)
+            assertTrue(layout.walletOpening.bottom > layout.balancePanel.top)
+            assertTrue(layout.confirmation.top < layout.balancePanel.bottom)
+            assertTrue(layout.walletIcon.left >= layout.balancePanel.left)
+            assertTrue(layout.walletIcon.right <= layout.balancePanel.right)
+            assertTrue(layout.walletIcon.bottom >= layout.balancePanel.bottom)
+            assertTrue(layout.walletIcon.top <= layout.balancePanel.top)
+        }
+    }
+
+    @Test
+    fun `victory collection transition fades collection before navigation and panel shrink`() {
+        val afterFade = victoryCompactTransitionProgress(0.2f)
+        val duringNavigation = victoryCompactTransitionProgress(0.6f)
+        val duringPanelShrink = victoryCompactTransitionProgress(0.95f)
+        val complete = victoryCompactTransitionProgress(1.2f)
+
+        assertEquals(1f, victoryCompactTransitionProgress(0f).collectionUiAlpha)
+        assertEquals(0f, afterFade.collectionUiAlpha)
+        assertTrue(afterFade.rewardSectionProgress > 0f)
+        assertEquals(0f, afterFade.navigationProgress)
+        assertTrue(duringNavigation.navigationProgress > 0f)
+        assertEquals(0f, duringNavigation.panelBoundaryProgress)
+        assertEquals(1f, duringPanelShrink.navigationProgress)
+        assertTrue(duringPanelShrink.panelBoundaryProgress > 0f)
+        assertEquals(1f, complete.navigationProgress)
+        assertEquals(1f, complete.panelBoundaryProgress)
+        assertEquals(0f, complete.collectionUiAlpha)
+        assertEquals(
+            1f,
+            victoryCompactTransitionProgress(0f, reducedMotion = true).panelBoundaryProgress
+        )
+    }
+
+    @Test
+    fun `victory reward animation ignores long frames after rewarded ads`() {
+        assertEquals(0f, victoryRewardAnimationStep(-1f))
+        assertEquals(0.05f, victoryRewardAnimationStep(0.05f))
+        assertEquals(0.1f, victoryRewardAnimationStep(12f))
+    }
+
+    @Test
+    fun `victory coin animation sequences intro transfer balance and confirmation hold`() {
+        val introComplete = victoryCoinCollectionAnimationProgress(
+            VICTORY_COLLECTION_INTRO_DURATION
+        )
+        val balanceStart = VICTORY_COLLECTION_INTRO_DURATION +
+            VICTORY_COIN_TRANSFER_DURATION -
+            VICTORY_BALANCE_COUNT_DURATION
+        val balanceHalfway = victoryCoinCollectionAnimationProgress(
+            balanceStart + VICTORY_BALANCE_COUNT_DURATION / 2f
+        )
+        val transferComplete = victoryCoinCollectionAnimationProgress(
+            VICTORY_COLLECTION_INTRO_DURATION + VICTORY_COIN_TRANSFER_DURATION
+        )
+        val sequenceComplete = victoryCoinCollectionAnimationProgress(
+            VICTORY_COLLECTION_ANIMATION_DURATION
+        )
+
+        assertEquals(1f, introComplete.introProgress)
+        assertEquals(0f, introComplete.coinTransferElapsed)
+        assertFalse(introComplete.completionVisible)
+        assertEquals(0.5f, balanceHalfway.balanceProgress, 0.001f)
+        assertEquals(1f, transferComplete.coinTransferProgress)
+        assertEquals(1f, transferComplete.balanceProgress)
+        assertTrue(transferComplete.completionVisible)
+        assertEquals(VICTORY_COIN_TRANSFER_DURATION, sequenceComplete.coinTransferElapsed)
+        assertTrue(sequenceComplete.completionVisible)
+        assertEquals(
+            1f,
+            victoryCoinCollectionAnimationProgress(0f, reducedMotion = true).balanceProgress
+        )
+    }
+
+    @Test
+    fun `victory coins follow a curved perspective path into the wallet`() {
+        val start = victoryCoinFlightPoint(100f, 200f, 400f, 0f, 0f, 0, 720f, 1600f)
+        val middle = victoryCoinFlightPoint(100f, 200f, 400f, 0f, 0.5f, 0, 720f, 1600f)
+        val end = victoryCoinFlightPoint(100f, 200f, 400f, 0f, 1f, 0, 720f, 1600f)
+
+        assertEquals(100f, start.x)
+        assertEquals(200f, start.y)
+        assertEquals(0f, start.depth, 0.001f)
+        assertTrue(middle.x > 250f)
+        assertTrue(middle.y > 100f)
+        assertEquals(1f, middle.depth, 0.001f)
+        assertEquals(400f, end.x, 0.001f)
+        assertEquals(0f, end.y, 0.001f)
+        assertEquals(0f, end.depth, 0.001f)
+    }
+
+    @Test
     fun `victory hero floats without drifting from its center`() {
-        val layout = victoryScreenLayout(360f, 800f)
-        val base = layout.hero
+        val base = UiBounds(24f, 600f, 300f, 200f)
         val animated = victoryHeroFloatingBounds(base, 1.2f)
 
         assertTrue(animated.width > 0f)
@@ -149,13 +386,10 @@ class NavigationAndLayoutTest {
         assertTrue(animated.bottom != base.bottom)
 
         listOf(320f to 568f, 360f to 800f, 720f to 1280f).forEach { (width, height) ->
-            val bounds = victoryScreenLayout(width, height).hero
             listOf(0f, 0.8f, 1.6f, 3.2f).forEach { elapsed ->
-                val floating = victoryHeroFloatingBounds(bounds, elapsed)
-                assertTrue(floating.left >= 0f)
-                assertTrue(floating.right <= width)
-                assertTrue(floating.bottom >= 0f)
-                assertTrue(floating.top <= height)
+                val floating = victoryHeroFloatingBounds(base, elapsed)
+                assertTrue(floating.width > 0f)
+                assertTrue(floating.height > 0f)
             }
         }
     }
@@ -316,23 +550,37 @@ class NavigationAndLayoutTest {
     }
 
     @Test
-    fun `pause portrait layout keeps the existing vertical actions`() {
-        val layout = pauseScreenLayout(360f, 800f)
-
-        assertEquals(4, layout.buttons.size)
-        assertTrue(layout.buttons.all { it.left == layout.buttons.first().left })
-        assertTrue((0 until layout.buttons.lastIndex).all {
-            layout.buttons[it].bottom > layout.buttons[it + 1].top
-        })
-    }
-
-    @Test
-    fun `pause menu keeps its four existing actions on phone and landscape screens`() {
-        listOf(320f to 480f, 360f to 800f, 800f to 480f).forEach { (width, height) ->
+    fun `pause menu keeps its four aligned actions and bottom decoration clear across screen sizes`() {
+        listOf(
+            320f to 480f,
+            320f to 568f,
+            360f to 800f,
+            720f to 1600f,
+            800f to 480f,
+            1280f to 720f
+        ).forEach { (width, height) ->
             val pause = pauseScreenLayout(width, height)
             val actions = pause.buttons
             assertEquals(4, actions.size)
+            assertTrue(pause.panel.left >= 0f && pause.panel.bottom >= 0f)
+            assertTrue(pause.panel.right <= width && pause.panel.top <= height)
+            assertTrue(pause.panel.height in (height * 0.55f)..(height * 0.60f))
+            assertEquals(height * 0.12f, pause.panel.bottom, 0.01f)
+            assertTrue(pause.header.left >= 0f && pause.header.bottom >= 0f)
+            assertTrue(pause.header.right <= width && pause.header.top <= height)
+            assertTrue(pause.header.bottom < pause.panel.top)
             assertTrue(actions.all { it.height >= MIN_UI_TOUCH_TARGET })
+            assertTrue(actions.all { it.left >= pause.panel.left && it.right <= pause.panel.right })
+            assertTrue(actions.all { it.bottom >= pause.panel.bottom && it.top <= pause.panel.top })
+            assertTrue(actions.all { it.width == actions.first().width && it.height == actions.first().height })
+            assertTrue(actions.all { it.left == actions.first().left })
+            val buttonCenters = actions.map { it.bottom + it.height / 2f }
+            val buttonSteps = buttonCenters.zipWithNext { first, second -> first - second }
+            assertTrue(buttonSteps.all { it in (height * 0.098f)..(height * 0.103f) })
+            assertTrue(
+                actions.last().bottom - pause.panel.bottom >= pause.panel.height * 0.20f,
+                "Home action leaves insufficient room for the panel's car decoration at ${width}x$height."
+            )
             actions.indices.forEach { first ->
                 (first + 1 until actions.size).forEach { second ->
                     val a = actions[first]
@@ -347,46 +595,15 @@ class NavigationAndLayoutTest {
     }
 
     @Test
-    fun `pause coin badge stays visible and clear of every action on responsive screens`() {
-        listOf(
-            320f to 480f,
-            360f to 800f,
-            720f to 1600f,
-            800f to 480f,
-            1280f to 720f
-        ).forEach { (width, height) ->
-            val pause = pauseScreenLayout(width, height)
-            val badge = pause.walletBalance
-            val actions = pause.buttons
-
-            assertTrue(badge.left >= 0f && badge.bottom >= 0f)
-            assertTrue(badge.right <= width && badge.top <= height)
-            assertTrue(
-                badge.bottom >= pause.panel.bottom + kotlin.math.max(4f, height * 0.015f),
-                "Pause coin badge is too close to the panel edge at ${width}x$height: " +
-                    "badge=$badge, panel=${pause.panel}."
-            )
-            actions.forEach { action ->
-                assertTrue(
-                    badge.right <= action.left || action.right <= badge.left ||
-                        badge.top <= action.bottom || action.top <= badge.bottom,
-                    "Pause coin badge overlaps an action at ${width}x$height: $badge and $action"
-                )
-            }
-        }
-    }
-
-    @Test
-    fun `tall pause layout leaves footer space below the panel`() {
+    fun `tall pause layout keeps the panel above the footer`() {
         listOf(360f to 800f, 720f to 1600f).forEach { (width, height) ->
             val layout = pauseScreenLayout(width, height)
 
             assertTrue(
-                layout.panel.bottom >= height * 0.12f,
+                layout.panel.bottom >= height * 0.004f,
                 "Pause panel covers the footer area at ${width}x$height."
             )
-            assertTrue(layout.walletBalance.bottom > layout.panel.bottom)
-            assertTrue(layout.walletBalance.top < layout.buttons.last().bottom)
+            assertTrue(layout.buttons.last().bottom > layout.panel.bottom)
         }
     }
 
@@ -804,6 +1021,32 @@ class NavigationAndLayoutTest {
     }
 
     @Test
+    fun `subscription actions fit inside the settings panel on small phones`() {
+        listOf(320f to 400f, 320f to 568f, 360f to 800f, 720f to 1600f)
+            .forEach { (width, height) ->
+                val panel = settingsSubscriptionPanelBounds(width, height)
+                val actions = (0..3).map {
+                    settingsSubscriptionActionBounds(it, width, height)
+                }
+                assertTrue(actions.all {
+                    it.left >= panel.left && it.right <= panel.right &&
+                        it.bottom >= panel.bottom && it.top <= panel.top &&
+                        it.width > 0f && it.height >= MIN_UI_TOUCH_TARGET
+                }, "Subscription controls exceed the panel at ${width}x$height: $actions")
+                actions.indices.forEach { first ->
+                    (first + 1 until actions.size).forEach { second ->
+                        val a = actions[first]
+                        val b = actions[second]
+                        assertTrue(
+                            a.top <= b.bottom || b.top <= a.bottom,
+                            "Subscription actions $first and $second overlap at ${width}x$height."
+                        )
+                    }
+                }
+            }
+    }
+
+    @Test
     fun `home elements fit without overlap in portrait layouts`() {
             listOf(320f to 480f, 320f to 568f, 360f to 800f, 400f to 800f, 720f to 1600f, 800f to 480f)
                 .forEach { (width, height) ->
@@ -812,7 +1055,6 @@ class NavigationAndLayoutTest {
                         layout.brand,
                         layout.walletBalance,
                         layout.awards,
-                        layout.liveEvents,
                         layout.play,
                         layout.levels,
                         layout.tutorial,
@@ -826,21 +1068,19 @@ class NavigationAndLayoutTest {
                     }, "Home elements exceed the viewport at ${width}x$height: $elements")
                     assertTrue(layout.walletBalance.height >= MIN_UI_TOUCH_TARGET)
                     assertTrue(layout.awards.height >= MIN_UI_TOUCH_TARGET)
-                    assertTrue(layout.liveEvents.height >= MIN_UI_TOUCH_TARGET)
                     val horizontalSafeInset = maxOf(24f, width * 0.035f)
                     val topSafeInset = maxOf(18f, height * 0.02f)
                     assertTrue(layout.walletBalance.left >= horizontalSafeInset)
                     assertTrue(layout.awards.right <= width - horizontalSafeInset + 0.01f)
                     assertTrue(layout.walletBalance.top <= height - topSafeInset)
                     assertEquals(layout.walletBalance.bottom, layout.awards.bottom)
-                    assertEquals(layout.walletBalance.bottom, layout.liveEvents.bottom)
-                    assertEquals(layout.walletBalance.height, layout.liveEvents.height)
                     assertEquals(layout.walletBalance.height, layout.awards.height)
                     assertTrue(layout.walletBalance.width > layout.awards.width)
-                    assertTrue(layout.awards.width > layout.liveEvents.width)
-                    assertTrue(layout.walletBalance.right <= layout.liveEvents.left)
-                    assertTrue(layout.liveEvents.left >= layout.walletBalance.right)
-                    assertTrue(layout.liveEvents.right <= layout.awards.left)
+                    assertEquals(
+                        maxOf(5f, width * 0.015f),
+                        layout.awards.left - layout.walletBalance.right,
+                        0.01f
+                    )
                     listOf(
                         layout.walletCoinIcon,
                         layout.walletAmount,
@@ -854,19 +1094,8 @@ class NavigationAndLayoutTest {
                             "Coin HUD content exceeds its pill at ${width}x$height."
                         )
                     }
-                    listOf(
-                        layout.liveEventsCalendar,
-                        layout.liveEventsLabel,
-                        layout.awardsTrophy,
-                        layout.awardsLabel
-                    ).forEach { component ->
-                        val parent = if (
-                            component == layout.liveEventsCalendar || component == layout.liveEventsLabel
-                        ) {
-                            layout.liveEvents
-                        } else {
-                            layout.awards
-                        }
+                    listOf(layout.awardsTrophy, layout.awardsLabel).forEach { component ->
+                        val parent = layout.awards
                         assertTrue(
                             component.left >= parent.left &&
                                 component.right <= parent.right &&
@@ -875,19 +1104,6 @@ class NavigationAndLayoutTest {
                             "HUD icon or label exceeds its button at ${width}x$height."
                         )
                     }
-                    assertTrue(
-                        layout.liveEventsCalendar.right <= layout.liveEventsLabel.left,
-                        "Live-event icon and label overlap at ${width}x$height."
-                    )
-                    assertTrue(
-                        layout.liveEventsCalendar.left >= layout.liveEvents.left &&
-                            layout.liveEventsLabel.right <= layout.liveEvents.right,
-                        "Live-event icon or label is cropped at ${width}x$height."
-                    )
-                    assertTrue(
-                        layout.liveEventsLabel.width >= layout.liveEvents.width * 0.40f,
-                        "Live-event label is too narrow at ${width}x$height."
-                    )
                     assertTrue(
                         layout.awardsTrophy.right <= layout.awardsLabel.left,
                         "Awards icon and label overlap at ${width}x$height."
@@ -914,29 +1130,15 @@ class NavigationAndLayoutTest {
                         "Wallet plus text bounds are not vertically centered at ${width}x$height."
                     )
                     assertEquals(
-                        layout.liveEvents.bottom + layout.liveEvents.height / 2f,
-                        layout.liveEventsLabel.bottom + layout.liveEventsLabel.height / 2f,
-                        0.01f,
-                        "Live-event label is not vertically centered at ${width}x$height."
-                    )
-                    assertEquals(
                         layout.awards.bottom + layout.awards.height / 2f,
                         layout.awardsLabel.bottom + layout.awardsLabel.height / 2f,
                         0.01f,
                         "Awards label is not vertically centered at ${width}x$height."
                     )
-                    assertTrue(
-                        layout.liveEventsNotification.left >= 0f &&
-                            layout.liveEventsNotification.right <= width &&
-                            layout.liveEventsNotification.bottom >= 0f &&
-                            layout.liveEventsNotification.top <= height,
-                        "Live-event notification exceeds the viewport at ${width}x$height."
-                    )
                     assertTrue(layout.brand.top <= layout.walletBalance.bottom)
                     val interactiveElements = listOf(
                         layout.walletBalance,
                         layout.awards,
-                        layout.liveEvents,
                         layout.play,
                         layout.levels,
                         layout.tutorial,
@@ -959,7 +1161,6 @@ class NavigationAndLayoutTest {
                         layout.play,
                         layout.walletBalance,
                         layout.awards,
-                        layout.liveEvents,
                         layout.levels,
                         layout.tutorial,
                         layout.about,
@@ -973,50 +1174,6 @@ class NavigationAndLayoutTest {
                         )
                     }
                 }
-    }
-
-    @Test
-    fun `home event indicator appears for active or claimable events`() {
-        val definition = LiveEventDefinition(
-            id = "test-event",
-            title = "Test",
-            description = "",
-            startUtcMillis = 0L,
-            endUtcMillis = 1L,
-            levelIds = emptyList(),
-            objectives = emptyList(),
-            rewardCoins = 0,
-            enabled = true
-        )
-        fun event(status: LiveEventStatus, canClaimReward: Boolean = false) = LiveEventView(
-            definition = definition,
-            status = status,
-            completedLevelCount = 0,
-            completedLevelIds = emptySet(),
-            objectives = emptyList(),
-            rewardClaimed = !canClaimReward,
-            canClaimReward = canClaimReward,
-            remainingMillis = 0L,
-            clockRollbackDetected = false
-        )
-
-        assertFalse(homeEventNotificationVisible(emptyList()))
-        assertFalse(
-            homeEventNotificationVisible(
-                listOf(
-                    event(LiveEventStatus.UPCOMING),
-                    event(LiveEventStatus.COMPLETED),
-                    event(LiveEventStatus.EXPIRED),
-                    event(LiveEventStatus.UNAVAILABLE)
-                )
-            )
-        )
-        assertTrue(homeEventNotificationVisible(listOf(event(LiveEventStatus.ACTIVE))))
-        assertTrue(
-            homeEventNotificationVisible(
-                listOf(event(LiveEventStatus.COMPLETED, canClaimReward = true))
-            )
-        )
     }
 
     @Test
@@ -1036,6 +1193,9 @@ class NavigationAndLayoutTest {
     fun `awards statistics rows and controls fit portrait and landscape layouts`() {
         listOf(
             320f to 568f,
+            320f to 500f,
+            320f to 460f,
+            320f to 370f,
             360f to 800f,
             720f to 1600f,
             1280f to 720f
@@ -1080,7 +1240,8 @@ class NavigationAndLayoutTest {
                     it.left >= layout.achievementPanel.left &&
                         it.right <= layout.achievementPanel.right &&
                         it.bottom >= layout.achievementPanel.bottom &&
-                        it.top <= layout.achievementPanel.top
+                        it.top <= layout.achievementPanel.top &&
+                        it.height > 0f
                 })
                 assertTrue(layout.achievementRows.zipWithNext().all { (first, second) ->
                     second.top <= first.bottom
@@ -1298,6 +1459,8 @@ class NavigationAndLayoutTest {
             assertTrue(tabs.all { it.left >= panel.left && it.right <= panel.right })
             assertTrue(tabs.all { it.bottom >= panel.bottom && it.top <= panel.top })
             assertTrue(tabs.all { it.width > 0f && it.height >= MIN_UI_TOUCH_TARGET })
+            assertTrue(tabs.all { kotlin.math.abs(it.width - tabs.first().width) < 0.01f })
+            assertTrue(tabs.all { kotlin.math.abs(it.height - tabs.first().height) < 0.01f })
             tabs.forEachIndexed { index, first ->
                 tabs.drop(index + 1).forEach { second ->
                     assertTrue(first.right <= second.left || second.right <= first.left)
