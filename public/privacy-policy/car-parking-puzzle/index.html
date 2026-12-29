@@ -32,7 +32,6 @@
 
     body {
       margin: 0;
-      min-width: 320px;
       background:
         radial-gradient(ellipse at 50% 0, rgba(219, 234, 254, 0.62), transparent 36rem),
         #f4f7fb;
@@ -52,6 +51,10 @@
       color: #174b81;
     }
 
+    a:visited {
+      color: #315b87;
+    }
+
     a:focus-visible {
       outline: 3px solid #93c5fd;
       outline-offset: 3px;
@@ -66,6 +69,7 @@
 
     .site-header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
@@ -129,16 +133,27 @@
     }
 
     .dates {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px 24px;
       margin: 22px 0 0;
       color: #4b5c72;
       font-size: 0.9rem;
     }
 
-    .dates strong {
+    .dates div {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+    }
+
+    .dates dt {
       color: var(--ink);
+      font-weight: 700;
+    }
+
+    .dates dd {
+      margin: 0;
     }
 
     .publish-url {
@@ -213,6 +228,7 @@
     .policy-section p {
       margin: 0 0 12px;
       color: #46566b;
+      line-height: 1.75;
     }
 
     .policy-section p:last-child {
@@ -232,6 +248,7 @@
     footer {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
       gap: 8px 20px;
       margin-top: 24px;
@@ -243,6 +260,12 @@
 
     footer p {
       margin: 0;
+    }
+
+    footer p:last-child {
+      flex-basis: 100%;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
     }
 
     @media (max-width: 640px) {
@@ -264,6 +287,11 @@
         font-size: 1rem;
       }
 
+      .dates {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+
       .contents {
         padding: 20px 22px;
       }
@@ -275,6 +303,11 @@
 
       .policy-section {
         padding: 21px 22px;
+      }
+
+      footer {
+        align-items: flex-start;
+        flex-direction: column;
       }
     }
 
@@ -299,14 +332,19 @@
         This policy explains how information may be processed when you play Car Parking Puzzle,
         including through advertising, consent, and subscription services.
       </p>
-      <div class="dates">
-        <span><strong>Effective date:</strong> December 29, 2026</span>
-        <span><strong>Last updated:</strong> December 29, 2026</span>
-      </div>
+      <dl class="dates">
+        <div>
+          <dt>Effective date:</dt>
+          <dd>December 29, 2026</dd>
+        </div>
+        <div>
+          <dt>Last updated:</dt>
+          <dd>December 29, 2026</dd>
+        </div>
+      </dl>
       <p class="publish-url">
         <strong>Published page URL:</strong>
-        <code>https://YOUR-VERCEL-DOMAIN/privacy-policy/car-parking-puzzle/</code><br>
-        Replace <code>YOUR-VERCEL-DOMAIN</code> with the deployed Vercel domain before sharing this URL.
+        <a href="https://gridshift-game-car-parking-puzzle.vercel.app/privacy-policy/car-parking-puzzle/" target="_blank" rel="noopener noreferrer">https://gridshift-game-car-parking-puzzle.vercel.app/privacy-policy/car-parking-puzzle/</a>
       </p>
     </div>
 
@@ -358,12 +396,13 @@
           state are stored on your device.
         </p>
         <p>
-          If you choose to buy a subscription, Google Play processes the purchase. When purchase
-          verification is enabled for the version you use, the game sends the purchase token,
-          product identifier, app package name, and purchase context to the configured verification
-          service. That service checks the purchase with Google Play and handles entitlement
-          information. The app keeps a local subscription entitlement cache and a hash of the
-          purchase token; it does not save the raw token in that local cache.
+          If you choose to buy a subscription, Google Play processes the purchase. The project
+          includes an optional verification flow; the repository review did not establish that a
+          verification endpoint is deployed or configured in the currently published app. Only
+          builds configured with a valid HTTPS endpoint send purchase tokens to it. Verification
+          requests also include the product identifier, app package name, and request source.
+          Subscription-status refreshes send the purchase token as a bearer token. The app stores a
+          local entitlement cache and a hash of the token, not the raw token.
         </p>
       </section>
 
@@ -379,9 +418,9 @@
         </p>
         <p>
           The Google User Messaging Platform (UMP) obtains and uses consent status to determine
-          whether ad requests may be made. The game also checks network availability to manage
-          online ad and purchase features. The Android app uses local preferences for game state
-          and settings; it does not send that locally saved gameplay state to a game account.
+          whether ad requests may be made. The game checks network availability to manage online
+          ad and purchase features. Gameplay state and settings are saved in local app preferences;
+          no game-account sync is implemented in the reviewed app source.
         </p>
       </section>
 
@@ -414,15 +453,15 @@
         <h2>6. Advertising Consent and User Choices (UMP)</h2>
         <p>
           The game uses Google’s User Messaging Platform to request consent information and show
-          a consent form when Google determines one is required. The game waits for UMP’s result
-          before initializing ad requests, and requests ads only when UMP indicates they may be
-          requested. Consent requirements and available choices vary by location.
+          a consent form when Google determines one is required. It waits for the consent and form
+          callbacks before initializing ads, and initializes or requests ads only when UMP reports
+          that ads may be requested. Consent requirements and available choices vary by location.
         </p>
         <p>
-          When Google requires a privacy-options form, you can reopen it from the game’s
-          <strong>Settings &gt; Privacy</strong> area. Your choices may affect ad personalization
-          and whether ads can be requested. UMP and Google process consent signals under their
-          applicable policies.
+          The game’s <strong>Settings &gt; Privacy</strong> entry opens its privacy information
+          screen. That screen offers the UMP privacy-options form when UMP reports that the form is
+          required. Your choices may affect ad personalization and whether ads can be requested.
+          UMP and Google process consent signals under their applicable policies.
         </p>
       </section>
 
@@ -433,7 +472,7 @@
           <li>save and restore game progress, settings, achievements, and in-game rewards on your device;</li>
           <li>request, display, measure, and protect advertising, subject to consent and availability;</li>
           <li>record and apply advertising consent choices through UMP;</li>
-          <li>process subscription purchases through Google Play and verify subscription entitlements when the verification service is configured; and</li>
+          <li>process subscription purchases through Google Play and verify subscription entitlements in builds configured with a verification endpoint; and</li>
           <li>schedule local reminders or notifications when you enable them and grant any required Android permission.</li>
         </ul>
         <p>
@@ -463,16 +502,18 @@
             <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google’s Privacy Policy</a>.
           </li>
           <li>
-            <strong>Subscription verification service, when configured:</strong> receives the
-            purchase token and purchase context over HTTPS to verify the subscription with the
-            Google Play Developer API and return entitlement status.
+            <strong>Optional subscription verification backend:</strong> the project includes
+            backend code that can receive purchase tokens over HTTPS and check subscription status
+            through the Google Play Developer API. Its presence in the repository does not establish
+            that it is deployed or configured for the published app.
           </li>
         </ul>
         <p>
-          The Android dependency configuration reviewed for this page includes Google Mobile Ads,
-          UMP, and Google Play Billing. No separate analytics or crash-reporting SDK was identified
-          in that configuration. Third-party providers process information under their own terms
-          and privacy policies.
+          The Android app declares Google Mobile Ads, UMP, and Google Play Billing; the backend
+          declares its server and Google Play API dependencies. No separate analytics or
+          crash-reporting integration was identified in the reviewed source or direct dependency
+          declarations. This does not rule out diagnostic or measurement processing by Google,
+          Android, or other SDK components; consult the providers’ policies for their practices.
         </p>
       </section>
 
@@ -485,23 +526,25 @@
           progress and settings.
         </p>
         <p>
-          If the subscription verification service is enabled, its current implementation stores
-          an encrypted purchase token, a keyed token hash, and subscription status and verification
-          timestamps to support purchase checks. The code does not define a fixed retention period;
-          retention depends on the deployed service and its operator’s applicable policies.
-          Google and other providers apply their own retention practices to information they
-          process.
+          If the optional verification backend is deployed and receives a purchase, its code stores
+          an encrypted purchase token, a keyed token hash, product and subscription status, and
+          verification timestamps in a database. The reviewed service code does not automatically
+          expire or delete these records; deletion and database retention depend on the deployed
+          host and service operator. This repository does not establish that a live backend is
+          deployed. Google and other providers apply their own retention practices to information
+          they process.
         </p>
       </section>
 
       <section class="policy-section" id="sharing">
         <h2>10. Data Sharing and Disclosure</h2>
         <p>
-          Information is transmitted to the relevant provider when needed for ad requests and
-          consent management through Google, subscription transactions through Google Play, or
-          subscription verification through the configured verification service and Google Play.
-          For example, a purchase token and purchase context are sent to the verification service
-          only when the game attempts to verify a purchase and that service is configured.
+          Information is transmitted to Google for ad requests and consent management and to Google
+          Play for subscription transactions. In builds configured with the optional HTTPS
+          verification endpoint, the game also sends purchase tokens to that backend: purchase
+          verification sends the token with product and app context, while status refresh sends the
+          token as a bearer credential. The backend uses the Google Play Developer API to verify
+          purchase information.
         </p>
         <p>
           The game does not upload locally saved gameplay progress to a game account. This does
@@ -541,10 +584,10 @@
         <h2>13. Data Security</h2>
         <p>
           The game uses Android’s private application storage for local game information and
-          Android Keystore-backed encryption for its local subscription entitlement cache. The
-          subscription verification client requires HTTPS. No method of electronic storage or
-          transmission is completely secure, and third-party providers maintain their own
-          security practices.
+          Android Keystore-backed encryption for its local subscription entitlement cache. When
+          used, the subscription verification client accepts only an HTTPS endpoint. No method of
+          electronic storage or transmission is completely secure, and third-party providers
+          maintain their own security practices.
         </p>
       </section>
 
@@ -569,7 +612,7 @@
     <footer>
       <p>Dailyseeto · Car Parking Puzzle</p>
       <p><a href="mailto:dailyseeto@gmail.com" target="_blank" rel="noopener noreferrer">dailyseeto@gmail.com</a></p>
-      <p>This static policy page uses no scripts, cookies, or embedded tracking.</p>
+      <p>This static policy page contains no scripts or embedded tracking and sets no cookies.</p>
     </footer>
   </div>
 </body>
