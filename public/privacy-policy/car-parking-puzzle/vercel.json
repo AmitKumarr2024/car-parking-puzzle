@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/privacy-policy/car-parking-puzzle",
+      "destination": "/"
+    },
+    {
+      "source": "/privacy-policy/car-parking-puzzle/",
+      "destination": "/"
+    }
+  ]
+}
