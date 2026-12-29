@@ -13,10 +13,10 @@
 
 The following captures are from the immediately preceding pedestrian build, before the sprite-size increase. That APK (17,985,111 bytes; SHA-256 `30645D677863E22AF291DDC2C5E969231AB6AEF551BF282D2F1DD7D1EB37D731`) was installed and hash-matched on the device.
 
-- [Home menu](home-menu.png)
-- [Gameplay board before sprite enlargement](gameplay-before-sprite-enlargement.png)
-- [West exit in progress](exit-motion.png)
-- [West exit completed; counter advanced to 1/11](exit-cleared.png)
+- Home menu
+- Gameplay board before sprite enlargement
+- West exit in progress
+- West exit completed; counter advanced to 1/11
 - [App-PID crash/ANR search](app-crash-anr-findings.txt) — no matches in the captured run.
 
 The west exit visibly left the parking board and the cleared counter incremented once. This device run did not capture a pedestrian-triggered vehicle yield or the warning dialogue. The automated tests verify the four-side crossing geometry, pedestrian/vehicle overlap detection, and holding an exit drive while the yield predicate is active; they do not replace on-device interaction QA.

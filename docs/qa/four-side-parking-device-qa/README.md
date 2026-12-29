@@ -24,12 +24,12 @@ Built from the current source with the existing Gradle wrapper. Configuration: G
 
 ## Evidence
 
-- Launch and framing: [initial launch](initial-launch.png), [initial gameplay](initial-gameplay.png), [final gameplay](final-gameplay.png)
-- North: [motion](north-motion.png), [cleared](north-cleared.png)
-- South: [motion](south-motion.png), [cleared](south-cleared.png)
-- East: [motion](east-motion.png), [cleared](east-cleared.png)
-- West: [motion](west-motion.png), [cleared](west-cleared.png)
-- Corner route: [southwest-turn recording](southwest-turn.mp4), [motion frames](southwest-turn-corner-frames.png), [1-second frame](southwest-turn-1s.png), [2-second frame](southwest-turn-2s.png), [3-second frame](southwest-turn-3s.png), [4-second frame](southwest-turn-4s.png), [cleared](southwest-turn-cleared.png)
+- Launch and framing: initial launch, initial gameplay, final gameplay
+- North: motion, cleared
+- South: motion, cleared
+- East: motion, cleared
+- West: motion, cleared
+- Corner route: [southwest-turn recording](southwest-turn.mp4), motion frames, 1-second frame, 2-second frame, 3-second frame, 4-second frame, cleared
 - Four-direction repeat pass: [recording](four-direction-turns.mp4)
-- Collision prevention: [before blocked drag](before-collision.png), [after blocked drag](collision-after.png)
+- Collision prevention: before blocked drag, after blocked drag
 - Device state and filtered logs: [device state](device-state.txt), [Logcat summary](device-logcat.txt)
