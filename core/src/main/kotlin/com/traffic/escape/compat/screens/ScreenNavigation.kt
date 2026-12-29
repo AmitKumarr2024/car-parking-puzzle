@@ -15,6 +15,7 @@ enum class ScreenRoute {
     VICTORY,
     PACK_UNLOCK,
     SETTINGS,
+    PRIVACY_POLICY,
     LOADING
 }
 
@@ -47,7 +48,8 @@ class ScreenNavigation(initialRoute: ScreenRoute = ScreenRoute.HOME) {
     val isGameplayPaused: Boolean
         get() = current == ScreenRoute.PAUSE ||
             (current == ScreenRoute.SETTINGS && previous == ScreenRoute.PAUSE) ||
-            (current == ScreenRoute.ABOUT && ScreenRoute.PAUSE in history.dropLast(1))
+            ((current == ScreenRoute.ABOUT || current == ScreenRoute.PRIVACY_POLICY) &&
+                ScreenRoute.PAUSE in history.dropLast(1))
 
     fun navigate(route: ScreenRoute) {
         if (route != current) history += route

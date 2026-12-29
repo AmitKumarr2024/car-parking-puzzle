@@ -42,7 +42,6 @@ private const val CAR_INDICATOR_PATH = "ui/loading/car-blue.png"
 private const val LIGHTBULB_PATH = "ui/loading/lightbulb.png"
 private const val FOLIAGE_PATH = "ui/loading/foliage.png"
 private const val TRAFFIC_CONE_PATH = "ui/loading/traffic-cone.png"
-private const val AMBIENT_GLOW_PATH = "ui/loading/ambient-glow.png"
 
 private data class LoadingRect(val x: Float, val y: Float, val width: Float, val height: Float) {
     val right: Float get() = x + width
@@ -71,7 +70,6 @@ class LevelLoadingScreen(
     private val lightbulb = uiTextures.getValue(LIGHTBULB_PATH)
     private val foliage = uiTextures.getValue(FOLIAGE_PATH)
     private val trafficCone = uiTextures.getValue(TRAFFIC_CONE_PATH)
-    private val ambientGlow = uiTextures.getValue(AMBIENT_GLOW_PATH)
     private val uiScale = uiSettings.settings.uiScale
     private val tint = Color.WHITE.cpy()
     private val gradientColor = Color.WHITE.cpy()
@@ -157,7 +155,7 @@ class LevelLoadingScreen(
 
     private fun portraitLayout(width: Float, height: Float): LoadingLayout {
         val contentHeight = min(height * 0.94f, width * PORTRAIT_COMPOSITION_ASPECT)
-        val verticalOffset = (height - contentHeight) / 2f
+        val verticalOffset = 0f
         val contentWidth = min(width * 0.88f, contentHeight * 0.92f)
         val logoAspect = logo.width.toFloat() / logo.height
         val boardAspect = board.width.toFloat() / board.height
@@ -239,23 +237,12 @@ class LevelLoadingScreen(
             shapes.rect(0f, bandHeight * index, width, bandHeight + 1f)
         }
 
-        val roadHeight = height * if (landscape) 0.10f else 0.11f
-        shapes.color = ROAD_COLOR
-        shapes.rect(0f, 0f, width, roadHeight)
-        shapes.color = ROAD_MARKING_COLOR
-        val parkingBayHeight = roadHeight * 0.60f
-        val bayY = roadHeight * 0.12f
-        repeat(if (landscape) 7 else 5) { index ->
-            val x = width * (0.08f + index * if (landscape) 0.13f else 0.19f)
-            shapes.rect(x, bayY, max(1.5f, width * 0.008f), parkingBayHeight)
-        }
-
-        drawCitySilhouette(width, height, roadHeight)
+        drawCitySilhouette(width, height)
         drawLightRays(width, height, landscape)
         shapes.end()
     }
 
-    private fun drawCitySilhouette(width: Float, height: Float, roadHeight: Float) {
+    private fun drawCitySilhouette(width: Float, height: Float) {
         val buildings = listOf(
             Building(0.02f, 0.15f, 0.075f),
             Building(0.12f, 0.12f, 0.09f),
@@ -302,18 +289,6 @@ class LevelLoadingScreen(
 
     private fun drawDecorations(layout: LoadingLayout, width: Float, height: Float, landscape: Boolean) {
         batch.begin()
-        drawSprite(
-            ambientGlow,
-            fittedRect(
-                ambientGlow,
-                width / 2f,
-                height * 0.10f,
-                width * if (landscape) 0.24f else 0.48f,
-                height * if (landscape) 0.22f else 0.24f
-            ),
-            alpha = 0.13f
-        )
-
         val foliageWidth = min(width * 0.20f, height * 0.14f * foliage.width / foliage.height)
         val foliageHeight = foliageWidth * foliage.height / foliage.width
         if (landscape) {
@@ -662,8 +637,6 @@ class LevelLoadingScreen(
 
         val BACKGROUND_BOTTOM = Color.valueOf("06163F")
         val BACKGROUND_TOP = Color.valueOf("0756A5")
-        val ROAD_COLOR = Color.valueOf("0A2555")
-        val ROAD_MARKING_COLOR = Color(0.66f, 0.82f, 1f, 0.42f)
         val BUILDING_BLUE = Color(0.025f, 0.09f, 0.25f, 0.35f)
         val BUILDING_INDIGO = Color(0.035f, 0.075f, 0.21f, 0.38f)
         val BUILDING_WINDOW = Color(1f, 0.79f, 0.31f, 0.25f)

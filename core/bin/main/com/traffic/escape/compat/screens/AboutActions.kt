@@ -3,7 +3,8 @@ package com.traffic.escape.compat.screens
 enum class AboutAction {
     RATE,
     SHARE,
-    CONTACT
+    CONTACT,
+    GOOGLE_PRIVACY_POLICY
 }
 
 fun interface AboutActionHandler {

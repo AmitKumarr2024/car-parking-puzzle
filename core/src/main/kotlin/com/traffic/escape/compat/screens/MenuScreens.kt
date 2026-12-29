@@ -28,6 +28,9 @@ import com.traffic.escape.compat.data.AchievementUnlock
 import com.traffic.escape.compat.data.PreferencesVictoryRewardProgressStore
 import com.traffic.escape.compat.data.VictoryRewardProgressRepository
 import com.traffic.escape.compat.data.VictoryRewardProgressStage
+import com.traffic.escape.compat.notifications.LocalNotificationGateway
+import com.traffic.escape.compat.notifications.LocalNotificationSettings
+import com.traffic.escape.compat.notifications.NoOpLocalNotificationGateway
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.model.LevelCompletionStats
 import com.traffic.escape.compat.solver.DifficultyCategory
@@ -37,12 +40,11 @@ import com.traffic.escape.compat.settings.ReducedMotionPreference
 import com.traffic.escape.compat.settings.UiSettingsRepository
 import com.traffic.escape.compat.subscription.SubscriptionEntitlement
 import com.traffic.escape.compat.subscription.SubscriptionManager
+import com.traffic.escape.compat.ui.PremiumSubscriptionRenderer
 import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiBackdrop
 import com.traffic.escape.compat.ui.formatCoinBalance
-import com.traffic.escape.compat.ui.UiAboutActionGlyph
-import com.traffic.escape.compat.ui.UiButtonStyle
 import com.traffic.escape.compat.ui.UiButtonSymbol
 import com.traffic.escape.compat.ui.LevelCardState
 import com.traffic.escape.compat.ui.MIN_UI_TOUCH_TARGET
@@ -50,6 +52,15 @@ import com.traffic.escape.compat.ui.UiButtonPressState
 import com.traffic.escape.compat.ui.UiHomeButtonStyle
 import com.traffic.escape.compat.ui.UiHomeGlyph
 import com.traffic.escape.compat.ui.UiSettingGlyph
+import com.traffic.escape.compat.ui.SETTINGS_ICON_BACK_PATH
+import com.traffic.escape.compat.ui.SETTINGS_ICON_ABOUT_PATH
+import com.traffic.escape.compat.ui.SETTINGS_ICON_GEAR_PATH
+import com.traffic.escape.compat.ui.SETTINGS_ICON_NOTIFICATIONS_PATH
+import com.traffic.escape.compat.ui.SETTINGS_ICON_SOUND_PATH
+import com.traffic.escape.compat.ui.SETTINGS_ICON_MUSIC_PATH
+import com.traffic.escape.compat.ui.isSubscriptionOperationBusy
+import com.traffic.escape.compat.ui.premiumSubscriptionLayout
+import com.traffic.escape.compat.ui.selectedSubscriptionBasePlanId
 import com.traffic.escape.compat.ui.VictoryScreenLayout
 import com.traffic.escape.compat.ui.VictoryCompactTransitionProgress
 import com.traffic.escape.compat.ui.VICTORY_COIN_TRANSFER_DURATION
@@ -912,7 +923,7 @@ class LevelSelectionScreen(
         ui.drawFittedSpriteExact(LEVEL_SELECT_SELECTED_HEADER, overlay.header)
         val numberLabel = levelNumber.toString().padStart(2, '0')
         val numberX = overlay.header.left + overlay.header.width * 0.72f
-        val numberY = overlay.header.bottom + overlay.header.height * 0.49f
+        val numberY = overlay.numberBaselineY
         ui.drawText(
             numberLabel,
             numberX + 1f,
@@ -1219,6 +1230,7 @@ internal fun levelSelectionScreenLayout(width: Float, height: Float): LevelSelec
 internal data class SelectedLevelOverlayLayout(
     val panel: UiBounds,
     val header: UiBounds,
+    val numberBaselineY: Float,
     val stars: List<UiBounds>,
     val preview: UiBounds,
     val stats: List<UiBounds>,
@@ -1307,6 +1319,7 @@ internal fun selectedLevelOverlayLayout(width: Float, height: Float): SelectedLe
     return SelectedLevelOverlayLayout(
         panel = panel,
         header = header,
+        numberBaselineY = header.bottom + header.height * 0.74f,
         stars = stars,
         preview = preview,
         stats = stats,
@@ -2008,7 +2021,6 @@ class VictoryScreen(
     private var selectedRewardMultiplier = 1
     private var collectionStartingBalance = coinWallet.balance
     private var coinChoiceStatusMessage: String? = null
-    private val collectionBalanceFormatter = NumberFormat.getIntegerInstance(Locale.US)
     private val compactTransition: VictoryCompactTransitionProgress
         get() = when (rewardState) {
             VictoryRewardUiState.SHUTTER_COLLAPSING ->
@@ -2129,7 +2141,6 @@ class VictoryScreen(
             earnedStars = stars,
             topSourceHeight = current.popupArtworkTopHeight
         )
-        ui.drawVictoryHeroStars(popupVisual, stars)
         drawPopupText(
             current.levelNumber,
             levelNumber.toString().padStart(2, '0'),
@@ -2397,7 +2408,11 @@ class VictoryScreen(
 
     private fun awardedCompletionCoins(): Int = coinWallet.transactions
         .asSequence()
-        .filter { it.referenceId == completionId || it.referenceId == "$completionId-x3" }
+        .filter {
+            it.referenceId == completionId ||
+                it.referenceId == "$completionId-performance" ||
+                it.referenceId == "$completionId-x3"
+        }
         .sumOf { it.delta }
         .coerceAtLeast(0)
 
@@ -2484,7 +2499,7 @@ class VictoryScreen(
                 statusBounds.left + statusBounds.width / 2f,
                 statusBounds.bottom + statusBounds.height * 0.3f,
                 Color.WHITE,
-                0.82f,
+                0.64f,
                 statusBounds.width,
                 statusBounds.height,
                 bold = true
@@ -2552,10 +2567,6 @@ class VictoryScreen(
         check(confirmedRewardAmount == collectedRewardAmount) {
             "The persisted wallet delta does not match the confirmed Victory reward."
         }
-        val animatedRewardAmount =
-            (confirmedRewardAmount * animation.balanceProgress).toInt()
-        val displayedBalance = collectionStartingBalance +
-            animatedRewardAmount
         val holdFadeStart =
             VICTORY_COLLECTION_ANIMATION_DURATION - COLLECTION_FADE_OUT_DURATION
         val outroFade = if (reducedMotion) {
@@ -2565,11 +2576,8 @@ class VictoryScreen(
                 .coerceIn(0f, 1f)
         }
         val fade = animation.introProgress * outroFade
-        ui.begin(
-            background = Color.valueOf("F5EBD5"),
-            backdrop = null
-        )
-        ui.drawVictoryCoinCollectionBackdrop()
+        ui.begin(background = COLLECTION_BACKGROUND, backdrop = null)
+        ui.drawVictoryCoinCollectionBackdrop(collection.frame, rewardStateElapsed, fade)
         val transferEnd = VICTORY_COLLECTION_INTRO_DURATION +
             VICTORY_COIN_TRANSFER_DURATION
         val arrivalPulse = if (reducedMotion) {
@@ -2581,20 +2589,10 @@ class VictoryScreen(
             ((sin(rewardStateElapsed * Math.PI.toFloat() * 4f) + 1f) * 0.5f) *
                 animation.coinTransferProgress
         }
-        ui.drawVictoryCoinCollectionWallet(
-            collection.wallet,
-            arrivalPulse,
-            alpha = fade
-        )
-        ui.drawVictoryCoinCollectionBalancePanel(
-            collection.balancePanel,
-            collectionBalanceFormatter.format(collectionStartingBalance),
-            collectionBalanceFormatter.format(animatedRewardAmount),
-            collectionBalanceFormatter.format(displayedBalance),
-            walletIconBounds = collection.walletIcon,
-            alpha = fade
-        )
-        ui.drawVictoryCoinCollectionBanner(collection.banner, alpha = fade)
+        val walletPulse = (arrivalPulse + (sin(rewardStateElapsed * 3f) + 1f) * 0.04f)
+            .coerceIn(0f, 1f)
+        ui.drawVictoryCoinCollectionCoin(collection.source, rewardStateElapsed, fade)
+        ui.drawVictoryCoinCollectionWallet(collection.wallet, walletPulse, alpha = fade)
         drawCoinFlight(
             collection.source,
             collection.walletOpening,
@@ -2602,14 +2600,11 @@ class VictoryScreen(
             VICTORY_COIN_TRANSFER_DURATION,
             coinCount = 4
         )
-        ui.drawVictoryCoinCollectionLabels(
-            collection.banner,
+        ui.drawVictoryCoinCollectionStatus(collection.statusLabel, alpha = fade)
+        ui.drawVictoryCoinCollectionCounter(
+            collection.counter,
             confirmedRewardAmount,
-            alpha = fade
-        )
-        ui.drawVictoryCoinCollectionConfirmation(
-            collection.confirmation,
-            visible = animation.completionVisible,
+            animation.counterProgress,
             alpha = fade
         )
         ui.finishFrame(delta, reducedMotion)
@@ -2706,13 +2701,7 @@ class VictoryScreen(
             val flip = 0.22f + abs(
                 cos(progress * Math.PI.toFloat() * 2f + index * 0.76f)
             ) * 0.78f
-            ui.drawVictoryCoinParticle(
-                when (index % 4) {
-                    0 -> "reward_ui_separate/02_flying_coin_1.png"
-                    1 -> "reward_ui_separate/03_flying_coin_2.png"
-                    2 -> "reward_ui_separate/04_flying_coin_3.png"
-                    else -> "reward_ui_separate/05_flying_coin_4.png"
-                },
+            ui.drawVictoryCoinCollectionFlyingCoin(
                 coinBounds,
                 alpha,
                 rotationDegrees = side * progress * (250f + index * 24f),
@@ -2745,6 +2734,7 @@ class VictoryScreen(
         private const val NORMAL_VICTORY_REWARD = 100
         private const val COLLECTION_FADE_OUT_DURATION = 0.18f
         private const val WALLET_CONFIRMATION_PULSE_DURATION = 0.42f
+        private val COLLECTION_BACKGROUND = Color.valueOf("030D24")
         private val VICTORY_GOLD = Color.valueOf("F0C75E")
     }
 }
@@ -2918,13 +2908,13 @@ class SettingsScreen(
     private val audioManager: GameAudioManager,
     uiSettings: UiSettingsRepository,
     private val onBack: () -> Unit,
-    private val onAbout: () -> Unit = {},
-    private val ads: DailyRewardAdsGateway = UnavailableDailyRewardAdsGateway,
-    private val subscriptionManager: SubscriptionManager? = null
+    private val subscriptionManager: SubscriptionManager? = null,
+    private val localNotificationGateway: LocalNotificationGateway = NoOpLocalNotificationGateway,
+    private val onPrivacyPolicy: () -> Unit = {}
 ) : UiGameScreen(textures, environmentTextures, uiSettings = uiSettings) {
     private enum class InfoPage {
-        Privacy,
-        Subscription
+        Subscription,
+        Notifications
     }
 
     private var settingsAnimationElapsed = 0f
@@ -2941,6 +2931,13 @@ class SettingsScreen(
         get() = settingsPanelBounds(ui.viewport.worldWidth, ui.viewport.worldHeight)
     private var infoPage: InfoPage? = null
     private var activeSlider: UiBounds? = null
+    private var premiumSubscriptionScrollOffset = 0f
+    private var premiumSubscriptionSelectedPlanId: String? = null
+    private var premiumSubscriptionAnimationElapsed = 0f
+    private var premiumScrollPointerStartY: Float? = null
+    private var premiumScrollStartOffset = 0f
+    private var premiumScrollPointerActive = false
+    private var premiumPointerDidScroll = false
 
     private fun rowBounds(index: Int): UiBounds {
         return settingsRowBounds(index, ui.viewport.worldWidth, ui.viewport.worldHeight)
@@ -2957,13 +2954,16 @@ class SettingsScreen(
     private val particleEffectsToggle: UiBounds get() = toggleBounds(4)
     private val musicVolumeSlider: UiBounds get() = audioVolumeSlider(1)
     private val sfxVolumeSlider: UiBounds get() = audioVolumeSlider(0)
-    private val privacyAboutButtons: List<UiBounds>
-        get() = listOf(rowBounds(6), rowBounds(7))
+    private val privacyEntry: UiBounds
+        get() = rowBounds(6)
     private val subscriptionEntry: UiBounds
         get() = rowBounds(5)
-    private val subscriptionActions: List<UiBounds>
-        get() = (0..3).map(::subscriptionActionBounds)
-
+    private val notificationsEntry: UiBounds
+        get() = rowBounds(7)
+    private val notificationToggles: List<UiBounds>
+        get() = (0 until NOTIFICATION_SETTINGS_TOGGLE_COUNT).map {
+            notificationSettingsToggleBounds(it, ui.viewport.worldWidth, ui.viewport.worldHeight)
+        }
     private fun audioVolumeSlider(index: Int): UiBounds {
         return settingsAudioSliderBounds(index, ui.viewport.worldWidth, ui.viewport.worldHeight)
     }
@@ -2977,16 +2977,17 @@ class SettingsScreen(
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
             if (pointer != 0 || button != 0) return false
             val point = ui.unproject(screenX, screenY)
+            if (infoPage == InfoPage.Subscription) {
+                handlePremiumSubscriptionTouchDown(pointer, point.x, point.y)
+                return true
+            }
             when {
                 buttonContains(backButton, point.x, point.y) ->
                     pressButton(pointer, backButton, point.x, point.y)
-                infoPage == InfoPage.Subscription &&
-                    subscriptionActions.any { buttonContains(it, point.x, point.y) } -> {
-                    val bounds = subscriptionActions.first { buttonContains(it, point.x, point.y) }
-                    val actionIndex = subscriptionActions.indexOf(bounds)
-                    if (actionIndex < 2 || subscriptionManager != null) {
-                        pressButton(pointer, bounds, point.x, point.y)
-                    }
+                infoPage == InfoPage.Notifications &&
+                    notificationToggles.any { buttonContains(it, point.x, point.y) } -> {
+                    val bounds = notificationToggles.first { buttonContains(it, point.x, point.y) }
+                    pressButton(pointer, bounds, point.x, point.y)
                 }
                 infoPage != null -> Unit
                 buttonContains(musicToggle, point.x, point.y) ->
@@ -2999,12 +3000,12 @@ class SettingsScreen(
                     pressButton(pointer, reducedMotionToggle, point.x, point.y)
                 buttonContains(particleEffectsToggle, point.x, point.y) ->
                     pressButton(pointer, particleEffectsToggle, point.x, point.y)
+                buttonContains(notificationsEntry, point.x, point.y) ->
+                    pressButton(pointer, notificationsEntry, point.x, point.y)
                 buttonContains(subscriptionEntry, point.x, point.y) ->
                     pressButton(pointer, subscriptionEntry, point.x, point.y)
-                privacyAboutButtons.any { buttonContains(it, point.x, point.y) } -> {
-                    val bounds = privacyAboutButtons.first { buttonContains(it, point.x, point.y) }
-                    pressButton(pointer, bounds, point.x, point.y)
-                }
+                buttonContains(privacyEntry, point.x, point.y) ->
+                    pressButton(pointer, privacyEntry, point.x, point.y)
                 buttonContains(sliderTouchBounds(musicVolumeSlider), point.x, point.y) -> {
                     activeSlider = musicVolumeSlider
                     setVolume(musicVolumeSlider, point.x) { audioManager.setMusicVolume(it) }
@@ -3019,6 +3020,10 @@ class SettingsScreen(
 
         override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
             if (pointer != 0) return false
+            if (infoPage == InfoPage.Subscription) {
+                handlePremiumSubscriptionTouchDragged(pointer, screenX, screenY)
+                return true
+            }
             val slider = activeSlider ?: return false
             val x = ui.unproject(screenX, screenY).x
             when (slider) {
@@ -3034,6 +3039,10 @@ class SettingsScreen(
             val released = releaseButton(pointer, point.x, point.y)
             activeSlider = null
             if (released != null) uiSettings.vibrateIfEnabled()
+            if (infoPage == InfoPage.Subscription) {
+                handlePremiumSubscriptionTouchUp(released)
+                return true
+            }
             when {
                 released == backButton -> {
                     if (infoPage == null) onBack() else infoPage = null
@@ -3048,22 +3057,21 @@ class SettingsScreen(
                     uiSettings.setReducedMotionEnabled(!uiSettings.settings.reducedMotionEnabled)
                 released == particleEffectsToggle ->
                     uiSettings.setParticleEffectsEnabled(!uiSettings.settings.particleEffectsEnabled)
-                released == subscriptionEntry -> infoPage = InfoPage.Subscription
-                released == subscriptionActions[0] ->
-                    subscriptionManager?.purchase(SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID)
-                released == subscriptionActions[1] ->
-                    subscriptionManager?.purchase(SubscriptionEntitlement.YEARLY_BASE_PLAN_ID)
-                released == subscriptionActions[2] -> subscriptionManager?.restorePurchases()
-                released == subscriptionActions[3] -> subscriptionManager?.openSubscriptionManagement()
-                released == privacyAboutButtons[0] -> {
-                    if (ads.privacyOptionsRequired()) {
-                        ads.showPrivacyOptions {}
-                    } else {
-                        infoPage = InfoPage.Privacy
-                    }
-                }
-                released == privacyAboutButtons[1] -> onAbout()
+                released == notificationToggles[0] ->
+                    updateNotificationSettings { copy(enabled = !enabled) }
+                released == notificationsEntry && infoPage == null -> infoPage = InfoPage.Notifications
+                released == privacyEntry && infoPage == null -> onPrivacyPolicy()
+                released == subscriptionEntry -> openSubscriptionPage()
             }
+            return true
+        }
+
+        override fun scrolled(amountX: Float, amountY: Float): Boolean {
+            if (infoPage != InfoPage.Subscription) return false
+            val layout = currentPremiumSubscriptionLayout()
+            premiumSubscriptionScrollOffset =
+                (layout.scrollOffset + amountY * layout.scale * 48f)
+                    .coerceIn(0f, layout.maxScrollOffset)
             return true
         }
 
@@ -3072,8 +3080,163 @@ class SettingsScreen(
         }
     }
 
+    private fun currentPremiumSubscriptionLayout() = premiumSubscriptionLayout(
+        ui.viewport.worldWidth,
+        ui.viewport.worldHeight,
+        premiumSubscriptionScrollOffset
+    )
+
+    private fun openSubscriptionPage() {
+        premiumSubscriptionScrollOffset = 0f
+        infoPage = InfoPage.Subscription
+        subscriptionManager?.refresh()
+        syncPremiumSubscriptionSelection()
+    }
+
+    private fun syncPremiumSubscriptionSelection() {
+        val state = subscriptionManager?.uiState
+        premiumSubscriptionSelectedPlanId = selectedSubscriptionBasePlanId(
+            premiumSubscriptionSelectedPlanId,
+            state?.offers.orEmpty(),
+            state?.entitlement ?: SubscriptionEntitlement()
+        )
+    }
+
+    private fun handlePremiumSubscriptionTouchDown(pointer: Int, x: Float, y: Float) {
+        val layout = currentPremiumSubscriptionLayout()
+        premiumScrollPointerStartY = y
+        premiumScrollStartOffset = layout.scrollOffset
+        premiumScrollPointerActive = layout.scrollViewport.contains(x, y)
+        premiumPointerDidScroll = false
+        val state = subscriptionManager?.uiState
+        syncPremiumSubscriptionSelection()
+        val offers = state?.offers.orEmpty()
+        val operationBusy = state?.let { isSubscriptionOperationBusy(it.operation) } ?: false
+        val premiumActive = state?.entitlement?.grantsAdFree() == true
+        val selectedOfferAvailable = offers.any {
+            it.basePlanId == premiumSubscriptionSelectedPlanId
+        }
+        val targets = buildList {
+            add(layout.backButton)
+            add(layout.closeButton)
+            if (premiumScrollPointerActive) {
+                if (offers.any { it.basePlanId == SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID }) {
+                    add(layout.monthlyPlan)
+                }
+                if (offers.any { it.basePlanId == SubscriptionEntitlement.YEARLY_BASE_PLAN_ID }) {
+                    add(layout.yearlyPlan)
+                }
+                if (subscriptionManager != null && selectedOfferAvailable &&
+                    !operationBusy && !premiumActive
+                ) {
+                    add(layout.subscribeButton)
+                }
+                if (subscriptionManager != null && !operationBusy) add(layout.restoreButton)
+                if (subscriptionManager != null) add(layout.manageButton)
+            }
+        }
+        val target = targets.firstOrNull {
+            (it == layout.backButton || it == layout.closeButton ||
+                layout.scrollViewport.contains(x, y)) &&
+                buttonContains(it, x, y)
+        }
+        target?.let { pressButton(pointer, it, x, y) }
+    }
+
+    private fun handlePremiumSubscriptionTouchDragged(pointer: Int, screenX: Int, screenY: Int) {
+        if (!premiumScrollPointerActive) return
+        val startY = premiumScrollPointerStartY ?: return
+        val point = ui.unproject(screenX, screenY)
+        val layout = currentPremiumSubscriptionLayout()
+        if (!premiumPointerDidScroll &&
+            kotlin.math.abs(point.y - startY) > 8f * layout.scale
+        ) {
+            premiumPointerDidScroll = true
+            buttonPressState.cancel()
+        }
+        if (premiumPointerDidScroll) {
+            premiumSubscriptionScrollOffset =
+                (premiumScrollStartOffset + point.y - startY)
+                    .coerceIn(0f, layout.maxScrollOffset)
+        }
+    }
+
+    private fun handlePremiumSubscriptionTouchUp(released: UiBounds?) {
+        val layout = currentPremiumSubscriptionLayout()
+        val state = subscriptionManager?.uiState
+        syncPremiumSubscriptionSelection()
+        val offers = state?.offers.orEmpty()
+        if (!premiumPointerDidScroll) {
+            when (released) {
+                layout.backButton, layout.closeButton -> infoPage = null
+                layout.monthlyPlan -> {
+                    if (offers.any { it.basePlanId == SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID }) {
+                        premiumSubscriptionSelectedPlanId =
+                            SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID
+                    }
+                }
+                layout.yearlyPlan -> {
+                    if (offers.any { it.basePlanId == SubscriptionEntitlement.YEARLY_BASE_PLAN_ID }) {
+                        premiumSubscriptionSelectedPlanId =
+                            SubscriptionEntitlement.YEARLY_BASE_PLAN_ID
+                    }
+                }
+                layout.subscribeButton -> {
+                    val busy = state?.let { isSubscriptionOperationBusy(it.operation) } ?: true
+                    val premiumActive = state?.entitlement?.grantsAdFree() == true
+                    val selectedAvailable = offers.any {
+                        it.basePlanId == premiumSubscriptionSelectedPlanId
+                    }
+                    if (subscriptionManager != null && !busy && !premiumActive && selectedAvailable) {
+                        premiumSubscriptionSelectedPlanId?.let(subscriptionManager::purchase)
+                    }
+                }
+                layout.restoreButton -> {
+                    val busy = state?.let { isSubscriptionOperationBusy(it.operation) } ?: true
+                    if (subscriptionManager != null && !busy) {
+                        subscriptionManager.restorePurchases()
+                    }
+                }
+                layout.manageButton -> subscriptionManager?.openSubscriptionManagement()
+            }
+        }
+        premiumScrollPointerStartY = null
+        premiumScrollPointerActive = false
+        premiumPointerDidScroll = false
+    }
+
     private fun setVolume(bounds: UiBounds, x: Float, apply: (Float) -> Unit) {
         apply(((x - bounds.left) / bounds.width).coerceIn(0f, 1f))
+    }
+
+    private fun updateNotificationSettings(update: LocalNotificationSettings.() -> LocalNotificationSettings) {
+        localNotificationGateway.updateSettings(localNotificationGateway.settings.update())
+    }
+
+    private fun drawNotificationSettings() {
+        val current = localNotificationGateway.settings
+        val masterRow = notificationSettingsRowBounds(0, ui.viewport.worldWidth, ui.viewport.worldHeight)
+        val scheduleRow = notificationSettingsRowBounds(1, ui.viewport.worldWidth, ui.viewport.worldHeight)
+        ui.drawSettingsFeatureRow(
+            masterRow,
+            "MASTER NOTIFICATIONS",
+            UiSettingGlyph.NOTIFICATIONS,
+            labelScale = 0.90f
+        )
+        drawAssetSwitch(current.enabled, notificationToggles[0])
+        ui.registerAccessibleSwitch("MASTER NOTIFICATIONS", notificationToggles[0], current.enabled)
+        ui.drawSettingsFeatureRow(
+            scheduleRow,
+            "12:00 PM / 7:00 PM LOCAL TIME",
+            UiSettingGlyph.CLOCK,
+            labelCenterXRatio = 0.61f,
+            labelWidthRatio = 0.72f,
+            labelScale = 0.84f
+        )
+        ui.registerAccessibleText(
+            "Automatic daily reminders at 12:00 PM and 7:00 PM local time. No reminders while the game is open.",
+            scheduleRow
+        )
     }
 
     override fun render(delta: Float) {
@@ -3084,16 +3247,37 @@ class SettingsScreen(
         settingsAnimationElapsed = (settingsAnimationElapsed + animationDelta(delta)) % SETTINGS_LIGHT_CYCLE
         val pulse = 0.5f + 0.5f * sin(settingsAnimationElapsed * TWO_PI / SETTINGS_LIGHT_CYCLE)
         ui.begin(backdrop = UiBackdrop.CITY)
+        if (infoPage == InfoPage.Subscription) {
+            ui.drawDimOverlay(0.72f)
+            drawPremiumSubscriptionPage(delta)
+            ui.finishFrame(delta)
+            return
+        }
         ui.drawDimOverlay(0.10f + pulse * 0.04f)
         drawSettingsPanelSlices()
         if (infoPage == null) {
-            ui.drawFittedSpriteExact(SETTINGS_HEADER_ASSET, settingsHeaderBounds())
+            val header = settingsHeaderBounds()
+            ui.drawFittedSpriteExact(SETTINGS_HEADER_ASSET, header)
             headerPulseTint.a = 0.025f + pulse * 0.06f
-            ui.drawTintedSprite(SETTINGS_HEADER_ASSET, settingsHeaderBounds(), headerPulseTint)
+            ui.drawTintedSprite(SETTINGS_HEADER_ASSET, header, headerPulseTint)
+            val gearSize = header.height * 0.42f
+            val gearCenterY = header.bottom + header.height * 0.76f
+            ui.drawFittedSpriteExact(
+                SETTINGS_ICON_GEAR_PATH,
+                UiBounds(
+                    header.left + (header.width - gearSize) / 2f,
+                    gearCenterY - gearSize / 2f,
+                    gearSize,
+                    gearSize
+                )
+            )
             ui.drawFittedSpriteExact(SETTINGS_PREFERENCES_ASSET, settingsPreferencesBounds())
         } else {
             ui.drawText(
-                if (infoPage == InfoPage.Subscription) "AD-FREE PREMIUM" else "PRIVACY",
+                when (infoPage) {
+                    InfoPage.Notifications -> "NOTIFICATIONS"
+                    else -> "AD-FREE PREMIUM"
+                },
                 ui.viewport.worldWidth / 2f,
                 ui.viewport.worldHeight * 0.86f,
                 GOLD,
@@ -3102,25 +3286,25 @@ class SettingsScreen(
             )
         }
         ui.drawFittedSpriteExact(SETTINGS_BACK_ASSET, backButton, pressed = buttonPressed(backButton))
+        val backIconSize = min(backButton.width * 0.64f, 36f)
+        ui.drawFittedSpriteExact(
+            SETTINGS_ICON_BACK_PATH,
+            UiBounds(
+                backButton.left + (backButton.width - backIconSize) / 2f,
+                backButton.bottom + (backButton.height - backIconSize) / 2f,
+                backIconSize,
+                backIconSize
+            )
+        )
         if (infoPage != null) {
-            if (infoPage == InfoPage.Subscription) {
-                drawSubscriptionPage()
-            } else {
-                drawInfoPage(infoPage!!, panel)
+            if (infoPage == InfoPage.Notifications) {
+                drawNotificationSettings()
+                ui.registerAccessibleText(
+                    "Manage automatic local reminders. Notifications never grant rewards.",
+                    panel
+                )
             }
-            ui.registerAccessibleButton(
-                if (infoPage == InfoPage.Subscription) "Close subscription details" else "Close privacy details",
-                backButton
-            )
-            ui.registerAccessibleText(
-                if (infoPage == InfoPage.Subscription) {
-                    "Optional ad-free subscription. Purchase and restore are handled by Google Play."
-                } else {
-                    "Progress and preferences are stored locally. Optional purchases require internet; " +
-                        "no game account sign-in is required."
-                },
-                if (infoPage == InfoPage.Subscription) subscriptionPanelBounds() else panel
-            )
+            ui.registerAccessibleButton("Back to settings", backButton)
             ui.finishFrame(delta)
             return
         }
@@ -3129,6 +3313,23 @@ class SettingsScreen(
         for (index in 0 until SETTINGS_ROW_COUNT) {
             val bounds = rowBounds(index)
             when (index) {
+                0, 1, 2 -> {
+                    ui.drawSprite(SETTINGS_ROW_ASSETS[index], bounds)
+                    ui.drawSettingsRowLabel(
+                        bounds,
+                        when (index) {
+                            0 -> "SOUND EFFECTS"
+                            1 -> "MUSIC"
+                            else -> "VIBRATION"
+                        },
+                        labelBaselineRatio = if (index < 2) 0.68f else 0.5f
+                    )
+                    when (index) {
+                        0 -> ui.drawSettingsRowAssetIcon(bounds, SETTINGS_ICON_SOUND_PATH)
+                        1 -> ui.drawSettingsRowAssetIcon(bounds, SETTINGS_ICON_MUSIC_PATH)
+                        2 -> ui.drawSettingsRowIcon(bounds, UiSettingGlyph.VIBRATION)
+                    }
+                }
                 3 -> ui.drawSettingsFeatureRow(
                     bounds,
                     "REDUCED MOTION",
@@ -3142,13 +3343,20 @@ class SettingsScreen(
                 5 -> ui.drawSettingsFeatureRow(
                     bounds,
                     "AD-FREE PREMIUM",
-                    UiSettingGlyph.PRIVACY
+                    UiSettingGlyph.PREMIUM,
+                    showActionIndicator = true
                 )
-                6 -> ui.drawSprite(SETTINGS_ROW_ASSETS[3], bounds)
-                7 -> ui.drawSprite(SETTINGS_ROW_ASSETS[4], bounds)
-                else -> ui.drawSprite(
-                    SETTINGS_ROW_ASSETS[if (index <= 2) index else index - 2],
-                    bounds
+                6 -> ui.drawSettingsFeatureRow(
+                    bounds,
+                    "PRIVACY",
+                    UiSettingGlyph.PRIVACY,
+                    showActionIndicator = true
+                )
+                7 -> ui.drawSettingsFeatureRow(
+                    bounds,
+                    "NOTIFICATIONS",
+                    UiSettingGlyph.NOTIFICATIONS,
+                    showActionIndicator = true
                 )
             }
         }
@@ -3183,8 +3391,8 @@ class SettingsScreen(
         ui.registerAccessibleSlider("Music volume", sliderTouchBounds(musicVolumeSlider), settings.musicVolume)
         ui.registerAccessibleSlider("Sound effects volume", sliderTouchBounds(sfxVolumeSlider), settings.sfxVolume)
         ui.registerAccessibleButton("Ad-Free Premium subscription", subscriptionEntry)
-        ui.registerAccessibleButton("Privacy options", privacyAboutButtons[0])
-        ui.registerAccessibleButton("About the game", privacyAboutButtons[1])
+        ui.registerAccessibleButton("Privacy and policy information", privacyEntry)
+        ui.registerAccessibleButton("Notification settings", notificationsEntry)
         ui.finishFrame(delta)
     }
 
@@ -3239,7 +3447,12 @@ class SettingsScreen(
         volumeSlider: UiBounds,
         volume: Float
     ) {
-        ui.drawSettingsSlider(volumeSlider, volume, pressed = activeSlider == volumeSlider)
+        ui.drawSettingsSlider(
+            volumeSlider,
+            volume,
+            pressed = activeSlider == volumeSlider,
+            enabled = enabled
+        )
         drawAssetSwitch(enabled, toggle)
     }
 
@@ -3251,96 +3464,30 @@ class SettingsScreen(
         )
     }
 
-    private fun drawInfoPage(page: InfoPage, contentPanel: UiBounds) {
-        val centerX = contentPanel.left + contentPanel.width / 2f
-        val maxWidth = contentPanel.width * 0.84f
-        val lines = when (page) {
-            InfoPage.Privacy -> listOf(
-                "Progress and preferences are stored",
-                "locally on this device.",
-                "Optional purchases require internet.",
-                "No game account sign-in is required."
-            )
-            InfoPage.Subscription -> emptyList()
-        }
-        val firstY = contentPanel.bottom + contentPanel.height * 0.69f
-        lines.forEachIndexed { index, line ->
-            ui.drawText(
-                line,
-                centerX,
-                firstY - index * contentPanel.height * 0.12f,
-                if (index == 0) GOLD else WHITE,
-                if (index == 0) 0.9f else 0.78f,
-                maxWidth
-            )
-        }
-    }
-
-    private fun drawSubscriptionPage() {
-        val modal = subscriptionPanelBounds()
+    private fun drawPremiumSubscriptionPage(delta: Float) {
+        premiumSubscriptionAnimationElapsed =
+            (premiumSubscriptionAnimationElapsed + animationDelta(delta)) % SETTINGS_LIGHT_CYCLE
+        val layout = currentPremiumSubscriptionLayout()
+        premiumSubscriptionScrollOffset = layout.scrollOffset
         val state = subscriptionManager?.uiState
-        val offers = state?.offers.orEmpty().associateBy { it.basePlanId }
-        val entitlement = state?.entitlement ?: SubscriptionEntitlement()
-        ui.drawDimOverlay(0.66f)
-        ui.drawPanel(modal)
-        ui.drawText(
-            if (entitlement.grantsAdFree()) "AD-FREE PREMIUM ACTIVE" else "AD-FREE PREMIUM",
-            modal.left + modal.width / 2f,
-            modal.bottom + modal.height * 0.88f,
-            GOLD,
-            0.94f,
-            modal.width * 0.86f
+        syncPremiumSubscriptionSelection()
+        val targets = setOf(
+            layout.backButton,
+            layout.closeButton,
+            layout.monthlyPlan,
+            layout.yearlyPlan,
+            layout.subscribeButton,
+            layout.restoreButton,
+            layout.manageButton
         )
-        ui.drawText(
-            state?.message ?: "Optional subscription. Manage or cancel through Google Play.",
-            modal.left + modal.width / 2f,
-            modal.bottom + modal.height * 0.77f,
-            WHITE,
-            0.62f,
-            modal.width * 0.84f
-        )
-        val monthlyPrice = offers[SubscriptionEntitlement.MONTHLY_BASE_PLAN_ID]
-            ?.localizedPrice
-            ?.let { "$it / month" }
-        val yearlyPrice = offers[SubscriptionEntitlement.YEARLY_BASE_PLAN_ID]
-            ?.localizedPrice
-            ?.let { "$it / year" }
-        ui.drawSettingsAction(
-            subscriptionActions[0],
-            "MONTHLY${monthlyPrice?.let { " - $it" } ?: ""}"
-        )
-        ui.drawSettingsAction(
-            subscriptionActions[1],
-            "YEARLY${yearlyPrice?.let { " - $it" } ?: ""}"
-        )
-        ui.drawSettingsAction(subscriptionActions[2], "RESTORE PURCHASES")
-        ui.drawSettingsAction(subscriptionActions[3], "MANAGE SUBSCRIPTION")
-        ui.drawText(
-            "Auto-renews unless cancelled. Cancel in Google Play.",
-            modal.left + modal.width / 2f,
-            modal.bottom + modal.height * 0.07f,
-            WHITE,
-            0.48f,
-            modal.width * 0.84f
-        )
-        ui.registerAccessibleButton("Monthly subscription", subscriptionActions[0])
-        ui.registerAccessibleButton("Yearly subscription", subscriptionActions[1])
-        ui.registerAccessibleButton("Restore purchases", subscriptionActions[2])
-        ui.registerAccessibleButton("Manage subscription", subscriptionActions[3])
-    }
-
-    private fun subscriptionPanelBounds(): UiBounds {
-        return settingsSubscriptionPanelBounds(
-            ui.viewport.worldWidth,
-            ui.viewport.worldHeight
-        )
-    }
-
-    private fun subscriptionActionBounds(index: Int): UiBounds {
-        return settingsSubscriptionActionBounds(
-            index,
-            ui.viewport.worldWidth,
-            ui.viewport.worldHeight
+        PremiumSubscriptionRenderer.draw(
+            ui = ui,
+            layout = layout,
+            state = state,
+            selectedBasePlanId = premiumSubscriptionSelectedPlanId,
+            managerAvailable = subscriptionManager != null,
+            animationElapsed = premiumSubscriptionAnimationElapsed,
+            pressedBounds = targets.filterTo(mutableSetOf()) { buttonPressed(it) }
         )
     }
 
@@ -3355,21 +3502,21 @@ class SettingsScreen(
         const val SETTINGS_PANEL_MIDDLE_ASSET = "ui/settings/settings-screen-panel-middle.png"
         const val SETTINGS_PANEL_FOOTER_ASSET = "ui/settings/settings-screen-panel-footer.png"
         const val SETTINGS_HEADER_ASSET = "ui/settings/settings-screen-header.png"
-        const val SETTINGS_BACK_ASSET = "ui/settings/settings-screen-back-button.png"
+        const val SETTINGS_BACK_ASSET = "ui/settings/settings-screen-back-button-clean.png"
         const val SETTINGS_PREFERENCES_ASSET = "ui/settings/settings-screen-preferences.png"
         const val SETTINGS_SWITCH_ON_ASSET = "ui/settings/settings-screen-switch-on.png"
         const val SETTINGS_SWITCH_OFF_ASSET = "ui/settings/settings-screen-switch-off.png"
         val SETTINGS_ROW_ASSETS = listOf(
             "ui/settings/settings-screen-sound-row.png",
             "ui/settings/settings-screen-music-row.png",
-            "ui/settings/settings-screen-vibration-row.png",
-            "ui/settings/settings-screen-privacy-row.png",
-            "ui/settings/settings-screen-about-row.png"
+            "ui/settings/settings-screen-vibration-row.png"
         )
     }
 }
 
 internal const val SETTINGS_ROW_COUNT = 8
+internal const val NOTIFICATION_SETTINGS_ROW_COUNT = 2
+internal const val NOTIFICATION_SETTINGS_TOGGLE_COUNT = 1
 
 internal fun settingsPanelBounds(width: Float, height: Float): UiBounds {
     require(width > 0f && height > 0f)
@@ -3385,11 +3532,7 @@ internal fun settingsRowBounds(index: Int, width: Float, height: Float): UiBound
 
     val panel = settingsPanelBounds(width, height)
     val expandedLayout = height >= 700f
-    val maximumGap = if (expandedLayout) {
-        15.5f
-    } else {
-        max(4f, min(16f, panel.height * 0.02f))
-    }
+    val maximumGap = if (expandedLayout) 3f else max(2f, min(3f, panel.height * 0.008f))
     val regular = max(
         if (expandedLayout) 48f else MIN_UI_TOUCH_TARGET,
         min(
@@ -3411,7 +3554,7 @@ internal fun settingsRowBounds(index: Int, width: Float, height: Float): UiBound
     )
     val contentHeight = heights.sum() + gap * (SETTINGS_ROW_COUNT - 1)
     val firstTop = max(
-        height * if (expandedLayout) 0.80f else 0.81f,
+        height * if (expandedLayout) 0.804f else 0.81f,
         panel.bottom + contentHeight
     ).coerceAtMost(panel.top)
     val offset = (0 until index).fold(0f) { total, row -> total + heights[row] + gap }
@@ -3422,6 +3565,31 @@ internal fun settingsRowBounds(index: Int, width: Float, height: Float): UiBound
         bottom,
         panel.width - 24f,
         top - bottom
+    )
+}
+
+internal fun notificationSettingsRowBounds(index: Int, width: Float, height: Float): UiBounds {
+    require(index in 0 until NOTIFICATION_SETTINGS_ROW_COUNT)
+    require(width > 0f && height > 0f)
+
+    val firstRow = settingsRowBounds(0, width, height)
+    val secondRow = settingsRowBounds(1, width, height)
+    val rowHeight = settingsRowBounds(2, width, height).height
+    val gap = (firstRow.bottom - secondRow.top).coerceAtLeast(0f)
+    val top = firstRow.top - index * (rowHeight + gap)
+    return UiBounds(firstRow.left, top - rowHeight, firstRow.width, rowHeight)
+}
+
+internal fun notificationSettingsToggleBounds(index: Int, width: Float, height: Float): UiBounds {
+    require(index in 0 until NOTIFICATION_SETTINGS_TOGGLE_COUNT)
+    val row = notificationSettingsRowBounds(index, width, height)
+    val toggleWidth = row.width * 0.22f
+    val toggleHeight = max(MIN_UI_TOUCH_TARGET, row.height * 0.68f)
+    return UiBounds(
+        row.left + row.width * 0.76f,
+        row.bottom + (row.height - toggleHeight) / 2f,
+        toggleWidth,
+        toggleHeight
     )
 }
 
@@ -3477,128 +3645,83 @@ internal fun settingsAudioSliderBounds(index: Int, width: Float, height: Float):
 
 internal data class AboutScreenLayout(
     val panel: UiBounds,
-    val header: UiBounds,
     val backButton: UiBounds,
-    val checkers: List<UiBounds>,
     val gameIcon: UiBounds,
-    val gameTitle: UiBounds,
-    val laurels: List<UiBounds>,
-    val versionTag: UiBounds,
-    val poweredBy: UiBounds,
-    val dividers: List<UiBounds>,
-    val descriptionPanel: UiBounds,
-    val descriptionText: UiBounds,
-    val actions: List<UiBounds>,
-    val footer: UiBounds
+    val gameTitleRibbon: UiBounds,
+    val gameNameY: Float,
+    val taglineY: Float,
+    val content: UiBounds,
+    val footerDecoration: UiBounds,
+    val scrollTrack: UiBounds,
+    val textScale: Float,
+    val lineHeight: Float,
+    val scale: Float
 )
 
 internal fun aboutScreenLayout(width: Float, height: Float): AboutScreenLayout {
     require(width > 0f && height > 0f)
-
-    fun centered(boxWidth: Float, boxHeight: Float, centerX: Float, centerY: Float) =
-        UiBounds(centerX - boxWidth / 2f, centerY - boxHeight / 2f, boxWidth, boxHeight)
-
-    fun descriptionText(description: UiBounds): UiBounds {
-        val textWidth = min(description.width * 0.9f, description.height * (336f / 66f) * 0.9f)
-        val textHeight = textWidth / (336f / 66f)
-        return centered(
-            textWidth,
-            textHeight,
-            description.left + description.width / 2f,
-            description.bottom + description.height / 2f
-        )
-    }
-
-    val panel = UiBounds(width * 0.07f, height * 0.035f, width * 0.86f, height * 0.92f)
-    val headerWidth = min(width * 0.46f, panel.width * 0.55f)
-    val headerHeight = headerWidth / (205f / 84f)
-    val iconSize = min(width * 0.38f, height * 0.18f)
-    val titleWidth = panel.width * 0.72f
-    val titleHeight = titleWidth / (382f / 48f)
-    val title = centered(titleWidth, titleHeight, width / 2f, height * 0.66f)
-    val laurelWidth = min(panel.width * 0.06f, height * 0.05f)
-    val laurelGap = width * 0.012f
-    val versionWidth = min(width * 0.30f, panel.width * 0.38f)
-    val poweredWidth = panel.width * 0.68f
-    val poweredHeight = min(height * 0.045f, panel.height * 0.06f)
-    val descriptionWidth = panel.width * 0.88f
-    val descriptionHeight = min(height * 0.16f, panel.height * 0.18f)
-    val description = UiBounds(
-        (width - descriptionWidth) / 2f,
-        height * 0.43f - descriptionHeight / 2f,
-        descriptionWidth,
-        descriptionHeight
+    val scale = min(width / 410f, height / 860f).coerceIn(0.7f, 1.3f)
+    val backSize = max(MIN_UI_TOUCH_TARGET, min(52f * scale, width * 0.14f))
+    val panelWidth = min(width * 0.94f, 620f)
+    val panelBottom = height * 0.035f
+    val panelTop = min(height * 0.91f, height - backSize - 12f * scale)
+    val panel = UiBounds((width - panelWidth) / 2f, panelBottom, panelWidth, panelTop - panelBottom)
+    val logoSize = min(min(width * 0.19f, height * 0.13f), 82f * scale)
+        .coerceAtLeast(42f * scale)
+    val gameIcon = UiBounds(width / 2f - logoSize / 2f, height * 0.86f, logoSize, logoSize)
+    val titleWidth = min(panel.width * 0.84f, 382f * scale)
+    val titleHeight = titleWidth * (48f / 382f)
+    val titleRibbon = UiBounds(
+        (width - titleWidth) / 2f,
+        height * 0.765f,
+        titleWidth,
+        titleHeight
     )
-    val actionWidth = panel.width * 0.84f
-    val actionHeight = max(MIN_UI_TOUCH_TARGET, min(height * 0.065f, panel.height * 0.085f))
-    val actionGap = max(8f, min(height * 0.015f, panel.height * 0.025f))
-    val actionBottom = height * 0.06f
-    val footerWidth = min(panel.width * 0.64f, width * 0.64f)
-    val backSize = min(width * 0.115f, 54f).coerceAtLeast(MIN_UI_TOUCH_TARGET)
-    val checkerWidth = min(width * 0.20f, panel.width * 0.30f)
-    val poweredBy = centered(poweredWidth, poweredHeight, width / 2f, height * 0.55f)
+    val taglineY = height * 0.715f
+    val footerWidth = min(panel.width * 0.84f, 312f * scale)
+    val footerHeight = footerWidth / (312f / 50f)
+    val footerDecoration = UiBounds(
+        (width - footerWidth) / 2f,
+        panel.bottom + 6f * scale,
+        footerWidth,
+        footerHeight
+    )
+    val contentBottom = footerDecoration.top + max(14f * scale, height * 0.025f)
+    val contentTop = min(
+        panel.top - min(210f * scale, panel.height * 0.25f),
+        taglineY - max(24f * scale, height * 0.035f)
+    )
+    val contentInset = min(28f * scale, panel.width * 0.075f)
+    val scrollTrackWidth = max(3f, 4f * scale)
+    val scrollTrack = UiBounds(
+        panel.right - 19f * scale - scrollTrackWidth,
+        contentBottom,
+        scrollTrackWidth,
+        (contentTop - contentBottom).coerceAtLeast(70f)
+    )
     return AboutScreenLayout(
         panel = panel,
-        header = centered(headerWidth, headerHeight, width / 2f, height * 0.92f),
         backButton = UiBounds(
             width * 0.045f,
-            height - backSize - 12f,
+            height - backSize - 12f * scale,
             backSize,
             backSize
         ),
-        checkers = listOf(
-            centered(
-                checkerWidth,
-                checkerWidth / (88f / 29f),
-                panel.left + panel.width * 0.11f,
-                height * 0.90f
-            ),
-            centered(
-                checkerWidth,
-                checkerWidth / (88f / 29f),
-                panel.right - panel.width * 0.11f,
-                height * 0.90f
-            )
+        gameIcon = gameIcon,
+        gameTitleRibbon = titleRibbon,
+        gameNameY = titleRibbon.bottom + titleRibbon.height * 0.23f,
+        taglineY = taglineY,
+        content = UiBounds(
+            panel.left + contentInset,
+            contentBottom,
+            scrollTrack.left - 10f * scale - (panel.left + contentInset),
+            (contentTop - contentBottom).coerceAtLeast(70f)
         ),
-        gameIcon = centered(iconSize, iconSize, width / 2f, height * 0.78f),
-        gameTitle = title,
-        laurels = listOf(
-            centered(laurelWidth, laurelWidth, title.left - laurelWidth / 2f - laurelGap, height * 0.67f),
-            centered(laurelWidth, laurelWidth, title.right + laurelWidth / 2f + laurelGap, height * 0.67f)
-        ),
-        versionTag = centered(versionWidth, versionWidth / (115f / 40f), width / 2f, height * 0.605f),
-        poweredBy = poweredBy,
-        dividers = listOf(
-            centered(
-                min(width * 0.10f, panel.width * 0.12f),
-                min(width * 0.10f, panel.width * 0.12f) / (77f / 18f),
-                panel.left + panel.width * 0.06f,
-                poweredBy.bottom + poweredBy.height / 2f
-            ),
-            centered(
-                min(width * 0.10f, panel.width * 0.12f),
-                min(width * 0.10f, panel.width * 0.12f) / (77f / 18f),
-                panel.right - panel.width * 0.06f,
-                poweredBy.bottom + poweredBy.height / 2f
-            )
-        ),
-        descriptionPanel = description,
-        descriptionText = descriptionText(description),
-        actions = (0..2).map { index ->
-            val rowFromBottom = 2 - index
-            UiBounds(
-                panel.left + panel.width * 0.08f,
-                actionBottom + rowFromBottom * (actionHeight + actionGap),
-                actionWidth,
-                actionHeight
-            )
-        },
-        footer = centered(
-            footerWidth,
-            footerWidth / (312f / 50f),
-            width / 2f,
-            height * 0.03f
-        )
+        footerDecoration = footerDecoration,
+        scrollTrack = scrollTrack,
+        textScale = 0.84f * scale.coerceIn(0.9f, 1.1f),
+        lineHeight = max(16f, min(height * 0.026f, 25f)),
+        scale = scale
     )
 }
 
@@ -3608,183 +3731,556 @@ class AboutScreen(
     uiSettings: UiSettingsRepository,
     private val actionHandler: AboutActionHandler,
     private val onBack: () -> Unit,
-    private val versionName: String = "1.0.0",
-    private val developerCredit: String = "dailyseeto.com"
+    private val supportEmail: String = "[DEVELOPER_SUPPORT_EMAIL]"
 ) : UiGameScreen(textures, environmentTextures, uiSettings = uiSettings) {
+    private var contentItems: List<AboutContentItem> = emptyList()
+    private var contentLayoutKey: List<Float> = emptyList()
+    private var scrollOffset = 0f
+    private var gesturePointer = -1
+    private var gestureStartY = 0f
+    private var gestureStartScroll = 0f
+    private var gestureMoved = false
+    private var pressedAction: AboutContentAction? = null
     private var feedback: String? = null
-    private var animationElapsed = 0f
-    private val headerPulseTint = Color.WHITE.cpy()
+    private var glowElapsed = 0f
+    private val panelGlowTint = ABOUT_PANEL_GLOW.cpy()
+    private val actionBounds = mutableMapOf<AboutContentAction, UiBounds>()
 
     private val layout: AboutScreenLayout
         get() = aboutScreenLayout(ui.viewport.worldWidth, ui.viewport.worldHeight)
 
-    private val panel: UiBounds
-        get() = layout.panel
-
-    private val backButton: UiBounds
-        get() = layout.backButton
-
-    private val actionButtons: List<UiBounds>
-        get() = layout.actions
-
-    private val actionDefinitions = listOf(
-        Triple(AboutAction.RATE, "RATE US", UiAboutActionGlyph.RATING),
-        Triple(AboutAction.SHARE, "SHARE GAME", UiAboutActionGlyph.SHARE),
-        Triple(AboutAction.CONTACT, "CONTACT US", UiAboutActionGlyph.CONTACT)
-    )
-
     override val input: InputProcessor = object : InputAdapter() {
         override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
             if (pointer != 0 || button != 0) return false
+            refreshContentItems()
             val point = ui.unproject(screenX, screenY)
-            (listOf(backButton) + actionButtons)
-                .firstOrNull { buttonContains(it, point.x, point.y) }
-                ?.let { pressButton(pointer, it, point.x, point.y) }
-            return true
+            val current = layout
+            return when {
+                buttonContains(current.backButton, point.x, point.y) ->
+                    pressButton(pointer, current.backButton, point.x, point.y)
+                current.content.contains(point.x, point.y) -> {
+                    gesturePointer = pointer
+                    gestureStartY = point.y
+                    gestureStartScroll = scrollOffset
+                    gestureMoved = false
+                    pressedAction = actionBounds.entries
+                        .firstOrNull { (_, bounds) -> buttonContains(bounds, point.x, point.y) }
+                        ?.key
+                    true
+                }
+                else -> false
+            }
         }
 
         override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
-            if (pointer != 0) return false
+            if (pointer != gesturePointer || pointer != 0) return false
             val point = ui.unproject(screenX, screenY)
-            return buttonPressState.drag(pointer, point.x, point.y)
+            if (kotlin.math.abs(point.y - gestureStartY) > SCROLL_START_THRESHOLD) {
+                gestureMoved = true
+            }
+            if (gestureMoved) {
+                scrollOffset = clampScroll(
+                    gestureStartScroll + point.y - gestureStartY,
+                    maximumScrollOffset()
+                )
+                pressedAction = null
+            }
+            return true
         }
 
         override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
             if (pointer != 0 || button != 0) return false
             val point = ui.unproject(screenX, screenY)
+            val current = layout
             val released = releaseButton(pointer, point.x, point.y)
             if (released != null) uiSettings.vibrateIfEnabled()
             when {
-                released == backButton -> onBack()
-                released != null && released in actionButtons -> launchAction(actionButtons.indexOf(released))
+                released == current.backButton -> onBack()
+                gesturePointer == pointer &&
+                    !gestureMoved &&
+                    pressedAction?.let { actionBounds[it]?.let { bounds ->
+                        buttonContains(bounds, point.x, point.y)
+                    } } == true -> {
+                    uiSettings.vibrateIfEnabled()
+                    activate(checkNotNull(pressedAction))
+                }
             }
+            gesturePointer = -1
+            gestureMoved = false
+            pressedAction = null
+            return true
+        }
+
+        override fun scrolled(amountX: Float, amountY: Float): Boolean {
+            refreshContentItems()
+            scrollOffset = clampScroll(
+                scrollOffset + amountY * layout.lineHeight * SCROLL_WHEEL_LINES,
+                maximumScrollOffset()
+            )
             return true
         }
 
         override fun keyDown(keycode: Int): Boolean = backKey(keycode, onBack)
     }
 
-    private fun launchAction(index: Int) {
-        val (action) = actionDefinitions[index]
+    private fun activate(action: AboutContentAction) {
         feedback = null
-        actionHandler.launch(action) {
-            val message = when (action) {
+        val externalAction = when (action) {
+            AboutContentAction.CONTACT -> AboutAction.CONTACT
+            AboutContentAction.RATE -> AboutAction.RATE
+            AboutContentAction.SHARE -> AboutAction.SHARE
+        }
+        actionHandler.launch(externalAction) {
+            val message = when (externalAction) {
                 AboutAction.RATE -> "Google Play and browser are unavailable."
                 AboutAction.SHARE -> "No app is available to share."
-                AboutAction.CONTACT -> "Contact method is unavailable."
+                AboutAction.CONTACT -> "No email app is available."
+                AboutAction.GOOGLE_PRIVACY_POLICY -> "The link could not be opened."
             }
             Gdx.app.postRunnable { feedback = message }
         }
     }
 
     override fun render(delta: Float) {
-        animationElapsed = (animationElapsed + animationDelta(delta)) % ABOUT_LIGHT_CYCLE
-        val pulse = 0.5f + 0.5f * sin(animationElapsed * ABOUT_TWO_PI / ABOUT_LIGHT_CYCLE)
+        refreshContentItems()
         val screen = layout
+        val maximumScroll = maximumScrollOffset()
+        scrollOffset = clampScroll(scrollOffset, maximumScroll)
+        actionBounds.clear()
+
         ui.begin(backdrop = UiBackdrop.CITY)
-        check(ui.drawCoverSpriteIfLoaded(ABOUT_BACKGROUND_ASSET)) {
-            "Missing About screen background."
-        }
-        ui.drawDimOverlay(0.025f + pulse * 0.025f)
-        ui.drawSprite(ABOUT_PANEL_ASSET, screen.panel)
-        screen.checkers.forEachIndexed { index, bounds ->
-            ui.drawFittedSpriteExact(CHECKER_ASSETS[index], bounds)
-        }
-        ui.drawFittedSpriteExact(ABOUT_HEADER_ASSET, screen.header)
-        headerPulseTint.a = 0.025f + pulse * 0.065f
-        ui.drawTintedSprite(ABOUT_HEADER_ASSET, screen.header, headerPulseTint)
-        ui.drawFittedSpriteExact(ABOUT_BACK_ASSET, screen.backButton, pressed = buttonPressed(backButton))
-        ui.drawSprite(ABOUT_GAME_ICON_ASSET, screen.gameIcon)
-        ui.drawFittedSpriteExact(ABOUT_GAME_TITLE_ASSET, screen.gameTitle)
-        screen.laurels.forEachIndexed { index, bounds ->
-            ui.drawFittedSpriteExact(LAUREL_ASSETS[index], bounds)
-        }
-        ui.drawPillButton(
-            screen.versionTag,
-            "v${versionName.trim().removePrefix("v")}",
-            UiButtonStyle.BLUE,
-            glossy = true
-        )
-        ui.drawText(
-            "Powered by ${developerCredit.trim()}",
-            screen.poweredBy.left + screen.poweredBy.width / 2f,
-            screen.poweredBy.bottom + screen.poweredBy.height * 0.30f,
-            Color.WHITE,
-            0.78f,
-            screen.poweredBy.width,
-            screen.poweredBy.height * 0.88f
-        )
-        ui.registerAccessibleText(
-            "Game version ${versionName.trim().removePrefix("v")}.",
-            screen.versionTag
-        )
-        ui.registerAccessibleText("Powered by ${developerCredit.trim()}.", screen.poweredBy)
-        screen.dividers.forEachIndexed { index, bounds ->
-            ui.drawFittedSpriteExact(DIVIDER_ASSETS[index], bounds)
-        }
-        ui.drawSprite(ABOUT_DESCRIPTION_PANEL_ASSET, screen.descriptionPanel)
-        ui.drawFittedSpriteExact(ABOUT_DESCRIPTION_TEXT_ASSET, screen.descriptionText)
-        ui.drawFittedSpriteExact(ABOUT_FOOTER_ASSET, screen.footer)
-        val actions = actionButtons
-        actions.forEachIndexed { index, bounds ->
-            ui.drawFittedSpriteExact(
-                ACTION_ASSETS[index],
-                bounds,
-                pressed = buttonPressed(bounds)
+        ui.drawDimOverlay(0.06f)
+        drawAboutPanel(screen, delta)
+        drawAboutBackButtonBacking(screen)
+        ui.drawFittedSpriteExact(ABOUT_BACK_ASSET, screen.backButton, pressed = buttonPressed(screen.backButton))
+        val backIconSize = screen.backButton.width * 0.6f
+        ui.drawFittedSpriteExact(
+            SETTINGS_ICON_BACK_PATH,
+            UiBounds(
+                screen.backButton.left + (screen.backButton.width - backIconSize) / 2f,
+                screen.backButton.bottom + (screen.backButton.height - backIconSize) / 2f,
+                backIconSize,
+                backIconSize
             )
-        }
-        ui.registerAccessibleButton("Back to Home", screen.backButton)
-        actions.forEachIndexed { index, bounds ->
-            val label = when (actionDefinitions[index].first) {
-                AboutAction.RATE -> "Rate the game"
-                AboutAction.SHARE -> "Share the game"
-                AboutAction.CONTACT -> "Contact the developers"
+        )
+        drawAboutBranding(screen)
+
+        ui.drawClipped(screen.content) {
+            var top = screen.content.top - CONTENT_TOP_INSET * screen.scale + scrollOffset
+            contentItems.forEach { item ->
+                val bottom = top - item.height
+                if (bottom < screen.content.top && top > screen.content.bottom) {
+                    when (item.kind) {
+                        AboutContentItemKind.HEADING ->
+                            drawAboutSectionHeader(screen, item, bottom)
+                        AboutContentItemKind.PARAGRAPH ->
+                            drawAboutParagraph(screen, item, bottom)
+                        AboutContentItemKind.ACTION -> {
+                            val bounds = UiBounds(
+                                screen.content.left,
+                                bottom,
+                                screen.content.width - SCROLLBAR_MARGIN * screen.scale,
+                                item.height
+                            )
+                            val action = checkNotNull(item.action)
+                            actionBounds[action] = bounds
+                            drawAboutActionButton(screen, item, bounds, pressedAction == action)
+                            ui.registerAccessibleButton(item.text, bounds)
+                        }
+                    }
+                }
+                top = bottom - item.gapAfter
             }
-            ui.registerAccessibleButton(label, bounds)
         }
+        if (maximumScroll > 0f) drawScrollIndicator(screen, maximumScroll)
+        drawAboutFooter(screen)
         feedback?.let {
             ui.drawText(
                 it,
-                ui.viewport.worldWidth / 2f,
-                screen.descriptionPanel.bottom + screen.descriptionPanel.height * 0.15f,
-                FEEDBACK_GOLD,
-                0.62f,
-                panel.width * 0.84f,
-                maxHeight = 28f
+                screen.panel.left + screen.panel.width / 2f,
+                screen.footerDecoration.top +
+                    (screen.content.bottom - screen.footerDecoration.top) / 2f,
+                ABOUT_GOLD,
+                0.62f * screen.scale,
+                screen.panel.width * 0.84f,
+                (screen.content.bottom - screen.footerDecoration.top)
+                    .coerceAtLeast(12f * screen.scale),
+                bold = true
             )
         }
+        ui.registerAccessibleButton("Back to previous screen", screen.backButton)
+        ui.registerAccessibleText(accessibilityAboutText(), screen.content)
         ui.finishFrame(delta)
     }
 
+    private fun drawAboutPanel(current: AboutScreenLayout, delta: Float) {
+        val reducedMotion = uiSettings.isReducedMotionEnabled()
+        if (!reducedMotion) {
+            glowElapsed = (glowElapsed + delta.coerceIn(0f, 0.05f)) % PANEL_GLOW_PERIOD
+        }
+        panelGlowTint.a = if (reducedMotion) {
+            PANEL_GLOW_MIN_ALPHA
+        } else {
+            PANEL_GLOW_MIN_ALPHA +
+                PANEL_GLOW_PULSE_ALPHA *
+                    (0.5f + 0.5f * sin(glowElapsed * PANEL_GLOW_TWO_PI / PANEL_GLOW_PERIOD))
+        }
+        val glowInset = 4f * current.scale
+        val shadow = UiBounds(
+            current.panel.left - glowInset,
+            current.panel.bottom - glowInset,
+            current.panel.width + glowInset * 2f,
+            current.panel.height + glowInset * 2f
+        )
+        val radius = min(shadow.height * 0.045f, 34f * current.scale)
+        ui.drawSolidRoundedRect(
+            UiBounds(shadow.left, shadow.bottom - 4f * current.scale, shadow.width, shadow.height),
+            ABOUT_PANEL_SHADOW,
+            radius
+        )
+        ui.drawSolidRoundedRect(shadow, panelGlowTint, radius)
+        ui.drawSprite(ABOUT_PANEL_ASSET, current.panel)
+    }
+
+    private fun drawAboutBranding(current: AboutScreenLayout) {
+        val scale = current.scale
+        val icon = current.gameIcon
+        val laurelWidth = icon.width * 0.42f
+        val laurelHeight = icon.height * 0.68f
+        ui.drawFittedSpriteExact(
+            ABOUT_LAUREL_LEFT_ASSET,
+            UiBounds(icon.left - laurelWidth * 0.62f, icon.bottom - laurelHeight * 0.05f,
+                laurelWidth, laurelHeight)
+        )
+        ui.drawFittedSpriteExact(
+            ABOUT_LAUREL_RIGHT_ASSET,
+            UiBounds(icon.right - laurelWidth * 0.38f, icon.bottom - laurelHeight * 0.05f,
+                laurelWidth, laurelHeight)
+        )
+        val frameInset = 4f * scale
+        val frame = UiBounds(
+            icon.left - frameInset,
+            icon.bottom - frameInset,
+            icon.width + frameInset * 2f,
+            icon.height + frameInset * 2f
+        )
+        ui.drawSolidRoundedRect(
+            UiBounds(frame.left, frame.bottom - 3f * scale, frame.width, frame.height),
+            ABOUT_LOGO_SHADOW,
+            frame.height * 0.22f
+        )
+        ui.drawSolidRoundedRect(frame, ABOUT_GOLD, frame.height * 0.22f)
+        ui.drawSolidRoundedRect(
+            UiBounds(frame.left + 2f * scale, frame.bottom + 2f * scale,
+                frame.width - 4f * scale, frame.height - 4f * scale),
+            ABOUT_CYAN_GLOW,
+            frame.height * 0.2f
+        )
+        ui.drawFittedSpriteExact(ABOUT_GAME_ICON_ASSET, icon)
+
+        ui.drawFittedSpriteExact(ABOUT_GAME_TITLE_ASSET, current.gameTitleRibbon)
+        ui.drawText(
+            AboutScreenContent.TAGLINE,
+            ui.viewport.worldWidth / 2f,
+            current.taglineY,
+            Color.WHITE,
+            0.82f * scale,
+            ui.viewport.worldWidth * 0.84f,
+            26f * scale,
+            bold = true,
+            boldOffsetPixels = 0.45f
+        )
+        ui.drawSolidRoundedRect(
+            UiBounds(
+                ui.viewport.worldWidth * 0.24f,
+                current.taglineY - 12f * scale,
+                ui.viewport.worldWidth * 0.52f,
+                max(1.2f, 1.6f * scale)
+            ),
+            ABOUT_CYAN_GLOW,
+            scale
+        )
+    }
+
+    private fun drawAboutFooter(current: AboutScreenLayout) {
+        ui.drawSolidRoundedRect(
+            UiBounds(
+                current.panel.left + current.panel.width * 0.12f,
+                current.footerDecoration.top + current.scale * 3f,
+                current.panel.width * 0.76f,
+                max(1.5f, current.scale * 2f)
+            ),
+            ABOUT_CYAN_GLOW,
+            current.scale
+        )
+        ui.drawFittedSpriteExact(ABOUT_FOOTER_ASSET, current.footerDecoration)
+    }
+
+    private fun drawAboutBackButtonBacking(current: AboutScreenLayout) {
+        val bounds = current.backButton
+        val scale = current.scale
+        val radius = bounds.width * 0.25f
+        ui.drawSolidRoundedRect(
+            UiBounds(
+                bounds.left - 3f * scale,
+                bounds.bottom - 3f * scale,
+                bounds.width + 6f * scale,
+                bounds.height + 6f * scale
+            ),
+            ABOUT_BUTTON_GLOW,
+            radius
+        )
+        ui.drawSolidRoundedRect(bounds, ABOUT_HEADER_BORDER, radius)
+        ui.drawSolidRoundedRect(
+            UiBounds(
+                bounds.left + 2f * scale,
+                bounds.bottom + 2f * scale,
+                bounds.width - 4f * scale,
+                bounds.height - 4f * scale
+            ),
+            ABOUT_HEADER_FACE,
+            radius - 2f * scale
+        )
+    }
+
+    private fun drawAboutSectionHeader(
+        current: AboutScreenLayout,
+        item: AboutContentItem,
+        bottom: Float
+    ) {
+        val scale = current.scale
+        val bounds = UiBounds(
+            current.content.left,
+            bottom,
+            current.content.width - SCROLLBAR_MARGIN * scale,
+            item.height
+        )
+        val radius = min(bounds.height * 0.22f, 10f * scale)
+        ui.drawSolidRoundedRect(
+            UiBounds(
+                bounds.left - 2f * scale,
+                bounds.bottom - 2f * scale,
+                bounds.width + 4f * scale,
+                bounds.height + 4f * scale
+            ),
+            ABOUT_BUTTON_GLOW,
+            radius + 2f * scale
+        )
+        ui.drawSolidRoundedRect(
+            UiBounds(bounds.left, bounds.bottom - 2f * scale, bounds.width, bounds.height),
+            ABOUT_HEADER_SHADOW,
+            radius
+        )
+        ui.drawSolidRoundedRect(bounds, ABOUT_HEADER_BORDER, radius)
+        ui.drawSolidRoundedRect(
+            UiBounds(bounds.left + 2f * scale, bounds.bottom + 2f * scale,
+                bounds.width - 4f * scale, bounds.height - 4f * scale),
+            ABOUT_HEADER_FACE,
+            max(1f, radius - 2f * scale)
+        )
+        ui.drawSolidRoundedRect(
+            UiBounds(bounds.left + bounds.width * 0.1f, bounds.top - bounds.height * 0.17f,
+                bounds.width * 0.8f, max(1f, bounds.height * 0.06f)),
+            ABOUT_HEADER_HIGHLIGHT,
+            bounds.height * 0.03f
+        )
+        val iconContainerSize = min(bounds.height * 0.84f, 38f * scale)
+        val iconSize = (24f * scale).coerceIn(20f, 26f)
+        val iconContainer = UiBounds(
+            bounds.left + 5f * scale,
+            bounds.bottom + (bounds.height - iconContainerSize) / 2f,
+            iconContainerSize,
+            iconContainerSize
+        )
+        ui.drawSolidRoundedRect(iconContainer, ABOUT_ICON_BORDER, iconContainerSize / 2f)
+        ui.drawSolidRoundedRect(
+            UiBounds(iconContainer.left + 2f * scale, iconContainer.bottom + 2f * scale,
+                iconContainer.width - 4f * scale, iconContainer.height - 4f * scale),
+            ABOUT_ICON_FACE,
+            iconContainerSize / 2f
+        )
+        ui.drawFittedSpriteExact(
+            aboutSectionIconPath(item.text),
+            UiBounds(
+                iconContainer.left + (iconContainerSize - iconSize) / 2f,
+                iconContainer.bottom + (iconContainerSize - iconSize) / 2f,
+                iconSize,
+                iconSize
+            )
+        )
+        val textLeft = iconContainer.right + 8f * scale
+        val textWidth = bounds.right - textLeft - 8f * scale
+        ui.drawTextCenteredInBounds(
+            item.text,
+            UiBounds(
+                textLeft,
+                bounds.bottom + bounds.height * 0.15f,
+                textWidth,
+                bounds.height * 0.7f
+            ),
+            color = ABOUT_GOLD,
+            fontScale = 0.96f * scale,
+            maxWidth = textWidth,
+            maxHeight = bounds.height * 0.7f,
+            bold = true,
+            leftAligned = true,
+        )
+    }
+
+    private fun drawAboutParagraph(current: AboutScreenLayout, item: AboutContentItem, bottom: Float) {
+        val scale = current.scale
+        val leftInset = if (item.isBullet) 29f * scale else 8f * scale
+        val left = current.content.left + leftInset
+        val width = current.content.right - SCROLLBAR_MARGIN * scale - left
+        if (item.showBulletMarker) {
+            val markerSize = (18f * scale).coerceIn(16f, 22f)
+            ui.drawTintedSprite(
+                ABOUT_CHECKMARK_ASSET,
+                UiBounds(
+                    current.content.left + 5f * scale,
+                    bottom + (item.height - markerSize) / 2f,
+                    markerSize,
+                    markerSize
+                ),
+                ABOUT_CHECK_TINT
+            )
+        }
+        ui.drawTextCenteredInBounds(
+            item.text,
+            UiBounds(left, bottom, width, item.height),
+            color = ABOUT_TEXT,
+            fontScale = current.textScale,
+            maxWidth = width,
+            maxHeight = item.height,
+            leftAligned = true
+        )
+    }
+
+    private fun drawAboutActionButton(
+        current: AboutScreenLayout,
+        item: AboutContentItem,
+        bounds: UiBounds,
+        pressed: Boolean
+    ) {
+        val inset = 2f * current.scale
+        val buttonBounds = UiBounds(
+            bounds.left + inset,
+            bounds.bottom + inset,
+            bounds.width - inset * 2f,
+            bounds.height - inset * 2f
+        )
+        when (checkNotNull(item.action)) {
+            AboutContentAction.CONTACT ->
+                ui.drawFittedSpriteExact(ABOUT_CONTACT_ACTION_ASSET, buttonBounds, pressed)
+            AboutContentAction.RATE ->
+                ui.drawFittedSpriteExact(ABOUT_RATE_ACTION_ASSET, buttonBounds, pressed)
+            AboutContentAction.SHARE ->
+                ui.drawFittedSpriteExact(ABOUT_SHARE_ACTION_ASSET, buttonBounds, pressed)
+        }
+    }
+
+    private fun aboutSectionIconPath(heading: String): String = when (heading) {
+        "About the Game" -> SETTINGS_ICON_ABOUT_PATH
+        "Key Features" -> ABOUT_STAR_ASSET
+        else -> ABOUT_CHECKMARK_ASSET
+    }
+
+    private fun refreshContentItems() {
+        val current = layout
+        val key = listOf(
+            current.content.width,
+            current.lineHeight,
+            current.textScale * uiSettings.settings.uiScale
+        )
+        if (key == contentLayoutKey) return
+        contentLayoutKey = key
+        contentItems = buildAboutContentItems(
+            AboutScreenContent.sections(supportEmail),
+            current.content.width - SCROLLBAR_MARGIN * current.scale,
+            current.textScale * uiSettings.settings.uiScale,
+            current.lineHeight
+        )
+        scrollOffset = clampScroll(scrollOffset, maximumScrollOffset())
+    }
+
+    private fun maximumScrollOffset(): Float {
+        val totalContentHeight = contentItems.sumOf { (it.height + it.gapAfter).toDouble() }.toFloat()
+        return (
+            totalContentHeight + CONTENT_TOP_INSET * layout.scale - layout.content.height
+        ).coerceAtLeast(0f)
+    }
+
+    private fun drawScrollIndicator(current: AboutScreenLayout, maximumScroll: Float) {
+        val track = current.scrollTrack
+        val thumbHeight = (track.height * track.height /
+            (maximumScroll + track.height + CONTENT_TOP_INSET * current.scale))
+            .coerceIn(26f, track.height)
+        val travel = track.height - thumbHeight
+        val thumbBottom = track.top - thumbHeight -
+            travel * (scrollOffset / maximumScroll).coerceIn(0f, 1f)
+        ui.drawSolidRoundedRect(track, ABOUT_SCROLL_TRACK, track.width)
+        ui.drawSolidRoundedRect(
+            UiBounds(track.left, thumbBottom, track.width, thumbHeight),
+            ABOUT_SCROLL_THUMB,
+            track.width
+        )
+    }
+
+    private fun accessibilityAboutText(): String = buildString {
+        append("${AboutScreenContent.GAME_NAME}. ${AboutScreenContent.TAGLINE}. ")
+        AboutScreenContent.sections(supportEmail).forEach { section ->
+            append(section.heading)
+            if (section.heading.isNotEmpty()) append(". ")
+            section.paragraphs.forEach { paragraph ->
+                append(paragraph)
+                append(' ')
+            }
+            section.actions.forEach { action ->
+                append(action.label)
+                append(". ")
+            }
+        }
+    }
+
+    private fun clampScroll(value: Float, maximum: Float): Float =
+        value.coerceIn(0f, maximum)
+
     private companion object {
-        const val ABOUT_LIGHT_CYCLE = 6.5f
-        const val ABOUT_TWO_PI = 6.2831855f
-        const val ABOUT_BACKGROUND_ASSET = "ui/about/about-background.png"
+        const val CONTENT_TOP_INSET = 12f
+        const val SCROLL_START_THRESHOLD = 8f
+        const val SCROLL_WHEEL_LINES = 3f
+        const val SCROLLBAR_MARGIN = 10f
+        const val PANEL_GLOW_PERIOD = 4.8f
+        const val PANEL_GLOW_MIN_ALPHA = 0.045f
+        const val PANEL_GLOW_PULSE_ALPHA = 0.025f
+        const val PANEL_GLOW_TWO_PI = 6.2831855f
+        const val ABOUT_BACK_ASSET = "ui/settings/settings-screen-back-button-clean.png"
         const val ABOUT_PANEL_ASSET = "ui/about/about-panel.png"
-        const val ABOUT_HEADER_ASSET = "ui/about/about-header.png"
-        const val ABOUT_BACK_ASSET = "ui/about/about-back-button.png"
-        const val ABOUT_GAME_ICON_ASSET = "ui/brand/game-icon.png"
-        const val ABOUT_GAME_TITLE_ASSET = "ui/about/about-game-title.png"
-        const val ABOUT_DESCRIPTION_PANEL_ASSET = "ui/about/about-description-panel.png"
-        const val ABOUT_DESCRIPTION_TEXT_ASSET = "ui/about/about-description-text.png"
         const val ABOUT_FOOTER_ASSET = "ui/about/about-footer-decoration.png"
-        val FEEDBACK_GOLD = Color.valueOf("FFE38A")
-        val CHECKER_ASSETS = listOf(
-            "ui/about/about-checker-left.png",
-            "ui/about/about-checker-right.png"
-        )
-        val LAUREL_ASSETS = listOf(
-            "ui/about/about-laurel-left.png",
-            "ui/about/about-laurel-right.png"
-        )
-        val DIVIDER_ASSETS = listOf(
-            "ui/about/about-divider-left.png",
-            "ui/about/about-divider-right.png"
-        )
-        val ACTION_ASSETS = listOf(
-            "ui/about/about-rate-button.png",
-            "ui/about/about-share-button.png",
-            "ui/about/about-contact-button.png"
-        )
+        const val ABOUT_LAUREL_LEFT_ASSET = "ui/about/about-laurel-left.png"
+        const val ABOUT_LAUREL_RIGHT_ASSET = "ui/about/about-laurel-right.png"
+        const val ABOUT_GAME_TITLE_ASSET = "ui/about/about-game-title.png"
+        const val ABOUT_GAME_ICON_ASSET = "ui/brand/game-icon.png"
+        const val ABOUT_CONTACT_ACTION_ASSET = "ui/about/about-contact-button.png"
+        const val ABOUT_RATE_ACTION_ASSET = "ui/about/about-rate-button.png"
+        const val ABOUT_SHARE_ACTION_ASSET = "ui/about/about-share-button.png"
+        const val ABOUT_STAR_ASSET = "ui/icons/star-gold.png"
+        const val ABOUT_CHECKMARK_ASSET = "ui/startup/checkmark.png"
+        val ABOUT_GOLD = Color.valueOf("FFD34D")
+        val ABOUT_TEXT = Color.valueOf("F4F7FF")
+        val ABOUT_SCROLL_TRACK = Color.valueOf("1468A8")
+        val ABOUT_SCROLL_THUMB = Color.valueOf("FFD34D")
+        val ABOUT_PANEL_SHADOW = Color(0.005f, 0.025f, 0.08f, 0.82f)
+        val ABOUT_PANEL_GLOW = Color(0.02f, 0.72f, 1f, PANEL_GLOW_MIN_ALPHA)
+        val ABOUT_CYAN_GLOW = Color(0.05f, 0.78f, 1f, 0.88f)
+        val ABOUT_BUTTON_GLOW = Color(0.05f, 0.78f, 1f, 0.18f)
+        val ABOUT_LOGO_SHADOW = Color(0.005f, 0.03f, 0.1f, 0.8f)
+        val ABOUT_HEADER_SHADOW = Color(0.005f, 0.025f, 0.08f, 0.68f)
+        val ABOUT_HEADER_BORDER = Color.valueOf("1CAEFF")
+        val ABOUT_HEADER_FACE = Color.valueOf("063C78")
+        val ABOUT_HEADER_HIGHLIGHT = Color(0.62f, 0.9f, 1f, 0.22f)
+        val ABOUT_ICON_BORDER = Color.valueOf("4CCFFF")
+        val ABOUT_ICON_FACE = Color.valueOf("0B3972")
+        val ABOUT_CHECK_TINT = Color.valueOf("FFD34D")
     }
 }

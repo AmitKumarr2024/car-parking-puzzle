@@ -17,6 +17,10 @@ import com.traffic.escape.compat.screens.levelSelectionGridLayout
 import com.traffic.escape.compat.screens.levelSelectionPageAfter
 import com.traffic.escape.compat.screens.levelSelectionPageCount
 import com.traffic.escape.compat.screens.levelSelectionPageStart
+import com.traffic.escape.compat.screens.NOTIFICATION_SETTINGS_ROW_COUNT
+import com.traffic.escape.compat.screens.NOTIFICATION_SETTINGS_TOGGLE_COUNT
+import com.traffic.escape.compat.screens.notificationSettingsRowBounds
+import com.traffic.escape.compat.screens.notificationSettingsToggleBounds
 import com.traffic.escape.compat.screens.SETTINGS_ROW_COUNT
 import com.traffic.escape.compat.screens.settingsAudioSliderBounds
 import com.traffic.escape.compat.screens.settingsPanelBounds
@@ -30,6 +34,7 @@ import com.traffic.escape.compat.screens.bannerPlacement
 import com.traffic.escape.compat.ads.BannerPlacement
 import com.traffic.escape.compat.screens.aboutScreenLayout
 import com.traffic.escape.compat.screens.AWARDS_PER_PAGE
+import com.traffic.escape.compat.screens.awardsProgressLayout
 import com.traffic.escape.compat.screens.awardsScreenLayout
 import com.traffic.escape.compat.screens.dispatchBackAction
 import com.traffic.escape.compat.screens.homeScreenLayout
@@ -71,11 +76,15 @@ import com.traffic.escape.compat.ui.VICTORY_POPUP_BOTTOM_CAP_HEIGHT
 import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CONNECTOR_RATIO
 import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CROP_END
 import com.traffic.escape.compat.ui.VICTORY_POPUP_COMPACT_CROP_START
-import com.traffic.escape.compat.ui.VICTORY_BALANCE_COUNT_DURATION
 import com.traffic.escape.compat.ui.VICTORY_COIN_TRANSFER_DURATION
 import com.traffic.escape.compat.ui.VICTORY_COLLECTION_ANIMATION_DURATION
 import com.traffic.escape.compat.ui.VICTORY_COLLECTION_INTRO_DURATION
 import com.traffic.escape.compat.ui.victoryCoinCollectionAnimationProgress
+import com.traffic.escape.compat.ui.victoryCoinCounterDisplayBounds
+import com.traffic.escape.compat.ui.victoryCoinCounterDigitCount
+import com.traffic.escape.compat.ui.victoryCoinCounterFrame
+import com.traffic.escape.compat.ui.victoryCoinCounterDigitTextBounds
+import com.traffic.escape.compat.ui.victoryPopupArtworkSlices
 import com.traffic.escape.compat.ui.victoryRewardAnimationStep
 import com.traffic.escape.compat.ui.victoryStarPulse
 import com.traffic.escape.compat.ui.victoryStarRotation
@@ -242,6 +251,22 @@ class NavigationAndLayoutTest {
     }
 
     @Test
+    fun `victory popup preserves the full lower frame cap while compacting`() {
+        val expanded = victoryPopupArtworkSlices(VICTORY_POPUP_COMPACT_CROP_START, scale = 1.25f)
+        val compact = victoryPopupArtworkSlices(VICTORY_POPUP_COMPACT_CROP_END, scale = 1.25f)
+
+        assertEquals(0, expanded.connectorSourceHeight)
+        assertEquals(
+            VICTORY_POPUP_BOTTOM_CAP_HEIGHT * 1.25f,
+            expanded.bottomCapScreenHeight,
+            0.001f
+        )
+        assertEquals(170, compact.connectorSourceHeight)
+        assertEquals(13.6f * 1.25f, compact.connectorScreenHeight, 0.001f)
+        assertEquals(expanded.bottomCapScreenHeight, compact.bottomCapScreenHeight, 0.001f)
+    }
+
+    @Test
     fun `coin collection source and wallet stay on screen across device shapes`() {
         listOf(
             320f to 568f,
@@ -254,43 +279,33 @@ class NavigationAndLayoutTest {
             val layout = victoryCoinCollectionLayout(width, height)
             listOf(
                 layout.background,
-                layout.banner,
+                layout.frame,
                 layout.source,
                 layout.wallet,
                 layout.walletOpening,
-                layout.balancePanel,
-                layout.walletIcon,
-                layout.confirmation
+                layout.statusLabel,
+                layout.counter
             ).forEach { bounds ->
                 assertTrue(bounds.left >= 0f)
                 assertTrue(bounds.bottom >= 0f)
                 assertTrue(bounds.right <= width)
                 assertTrue(bounds.top <= height)
             }
-            assertEquals(977f / 501f, layout.banner.width / layout.banner.height, 0.001f)
-            assertEquals(852f / 386f, layout.wallet.width / layout.wallet.height, 0.001f)
-            assertEquals(
-                975f / 305f,
-                layout.balancePanel.width / layout.balancePanel.height,
-                0.001f
-            )
-            assertEquals(
-                757f / 167f,
-                layout.confirmation.width / layout.confirmation.height,
-                0.001f
-            )
-            assertTrue(layout.source.top < layout.banner.bottom)
-            assertTrue(layout.banner.bottom > layout.walletOpening.top)
+            assertTrue(layout.frame.left > 0f)
+            assertTrue(layout.frame.bottom > 0f)
+            assertTrue(layout.frame.right < width)
+            assertTrue(layout.frame.top < height)
+            assertTrue(layout.wallet.top < layout.source.bottom)
             assertTrue(layout.walletOpening.left >= layout.wallet.left)
             assertTrue(layout.walletOpening.right <= layout.wallet.right)
             assertTrue(layout.walletOpening.bottom >= layout.wallet.bottom)
             assertTrue(layout.walletOpening.top <= layout.wallet.top)
-            assertTrue(layout.walletOpening.bottom > layout.balancePanel.top)
-            assertTrue(layout.confirmation.top < layout.balancePanel.bottom)
-            assertTrue(layout.walletIcon.left >= layout.balancePanel.left)
-            assertTrue(layout.walletIcon.right <= layout.balancePanel.right)
-            assertTrue(layout.walletIcon.bottom >= layout.balancePanel.bottom)
-            assertTrue(layout.walletIcon.top <= layout.balancePanel.top)
+            assertTrue(layout.statusLabel.top < layout.wallet.bottom)
+            assertTrue(
+                layout.statusLabel.bottom >= layout.counter.top + minOf(width, height) * 0.02f
+            )
+            assertTrue(layout.counter.bottom >= layout.frame.bottom)
+            assertTrue(layout.counter.right <= layout.frame.right)
         }
     }
 
@@ -326,15 +341,15 @@ class NavigationAndLayoutTest {
     }
 
     @Test
-    fun `victory coin animation sequences intro transfer balance and confirmation hold`() {
+    fun `victory coin animation sequences intro transfer rolling counter and hold`() {
         val introComplete = victoryCoinCollectionAnimationProgress(
             VICTORY_COLLECTION_INTRO_DURATION
         )
-        val balanceStart = VICTORY_COLLECTION_INTRO_DURATION +
-            VICTORY_COIN_TRANSFER_DURATION -
-            VICTORY_BALANCE_COUNT_DURATION
-        val balanceHalfway = victoryCoinCollectionAnimationProgress(
-            balanceStart + VICTORY_BALANCE_COUNT_DURATION / 2f
+        val counterHalfway = victoryCoinCollectionAnimationProgress(
+            VICTORY_COLLECTION_INTRO_DURATION + VICTORY_COIN_TRANSFER_DURATION / 2f
+        )
+        val counterThreeQuarter = victoryCoinCollectionAnimationProgress(
+            VICTORY_COLLECTION_INTRO_DURATION + VICTORY_COIN_TRANSFER_DURATION * 0.75f
         )
         val transferComplete = victoryCoinCollectionAnimationProgress(
             VICTORY_COLLECTION_INTRO_DURATION + VICTORY_COIN_TRANSFER_DURATION
@@ -346,16 +361,79 @@ class NavigationAndLayoutTest {
         assertEquals(1f, introComplete.introProgress)
         assertEquals(0f, introComplete.coinTransferElapsed)
         assertFalse(introComplete.completionVisible)
-        assertEquals(0.5f, balanceHalfway.balanceProgress, 0.001f)
+        assertTrue(counterHalfway.counterProgress in 0.5f..1f)
+        assertTrue(counterThreeQuarter.counterProgress > counterHalfway.counterProgress)
+        assertTrue(
+            counterThreeQuarter.counterProgress - counterHalfway.counterProgress <
+                counterHalfway.counterProgress
+        )
         assertEquals(1f, transferComplete.coinTransferProgress)
-        assertEquals(1f, transferComplete.balanceProgress)
+        assertEquals(1f, transferComplete.counterProgress)
         assertTrue(transferComplete.completionVisible)
         assertEquals(VICTORY_COIN_TRANSFER_DURATION, sequenceComplete.coinTransferElapsed)
         assertTrue(sequenceComplete.completionVisible)
         assertEquals(
             1f,
-            victoryCoinCollectionAnimationProgress(0f, reducedMotion = true).balanceProgress
+            victoryCoinCollectionAnimationProgress(0f, reducedMotion = true).counterProgress
         )
+    }
+
+    @Test
+    fun `rolling coin counter supports small and large rewards and settles exactly`() {
+        assertEquals(5, victoryCoinCounterDigitCount(0))
+        assertEquals(5, victoryCoinCounterDigitCount(9))
+        assertEquals(5, victoryCoinCounterDigitCount(487))
+        assertEquals(7, victoryCoinCounterDigitCount(1_234_567))
+        assertEquals(10, victoryCoinCounterDigitCount(Int.MAX_VALUE))
+
+        val initial = victoryCoinCounterFrame(487, 0f)
+        assertEquals(0, initial.currentAmount)
+        assertEquals(1, initial.nextAmount)
+        assertEquals(5, initial.digitCount)
+
+        val rolling = victoryCoinCounterFrame(487, 0.5f)
+        assertEquals(243, rolling.currentAmount)
+        assertEquals(244, rolling.nextAmount)
+        assertEquals(0.5f, rolling.digitProgress, 0.001f)
+
+        val settled = victoryCoinCounterFrame(487, 1f)
+        assertEquals(487, settled.currentAmount)
+        assertEquals(487, settled.nextAmount)
+        assertEquals(0f, settled.digitProgress)
+
+        val large = victoryCoinCounterFrame(Int.MAX_VALUE, 1f)
+        assertEquals(Int.MAX_VALUE, large.currentAmount)
+        assertEquals(10, large.digitCount)
+    }
+
+    @Test
+    fun `rolling counter widens for larger numbers while keeping symmetric side padding`() {
+        val base = victoryCoinCollectionLayout(720f, 1600f).counter
+        val fiveDigits = victoryCoinCounterDisplayBounds(base, 5, 720f)
+        val sevenDigits = victoryCoinCounterDisplayBounds(base, 7, 720f)
+        val tenDigits = victoryCoinCounterDisplayBounds(base, 10, 720f)
+
+        assertEquals(base.width, fiveDigits.width)
+        assertTrue(sevenDigits.width > fiveDigits.width)
+        assertEquals(720f * 0.92f, tenDigits.width, 0.001f)
+        assertEquals(720f / 2f, tenDigits.left + tenDigits.width / 2f, 0.001f)
+        assertTrue(tenDigits.left + 0.001f >= 720f * 0.04f)
+    }
+
+    @Test
+    fun `rolling counter digit text stays inside its window with vertical breathing room`() {
+        listOf(
+            UiBounds(10f, 20f, 50f, 40f),
+            UiBounds(0f, 0f, 12f, 18f)
+        ).forEach { cell ->
+            val text = victoryCoinCounterDigitTextBounds(cell)
+
+            assertTrue(text.left >= cell.left)
+            assertTrue(text.right <= cell.right)
+            assertTrue(text.bottom > cell.bottom)
+            assertTrue(text.top < cell.top)
+            assertTrue(text.height < cell.height)
+        }
     }
 
     @Test
@@ -533,19 +611,38 @@ class NavigationAndLayoutTest {
     }
 
     @Test
-    fun `about layout keeps portrait controls and content inside the screen`() {
-        listOf(360f to 800f, 320f to 568f).forEach { (width, height) ->
+    fun `about layout keeps branding content and footer aligned across aspect ratios`() {
+        listOf(
+            320f to 400f,
+            320f to 568f,
+            360f to 800f,
+            412f to 915f,
+            720f to 1600f,
+            800f to 480f,
+            1280f to 720f
+        ).forEach { (width, height) ->
             val layout = aboutScreenLayout(width, height)
 
             assertAboutLayoutFits(layout, width, height)
-            assertTrue(layout.gameIcon.bottom > layout.gameTitle.top)
-            assertTrue(layout.gameTitle.bottom > layout.versionTag.top)
-            assertTrue(layout.versionTag.bottom > layout.poweredBy.top)
-            assertTrue(layout.poweredBy.bottom > layout.descriptionPanel.top)
-            assertTrue(layout.descriptionPanel.bottom > layout.actions.first().top)
-            assertTrue(layout.actions[0].bottom > layout.actions[1].top)
-            assertTrue(layout.actions[1].bottom > layout.actions[2].top)
-            assertTrue(layout.actions.all { it.left >= layout.panel.left && it.right <= layout.panel.right })
+            assertTrue(layout.gameIcon.left >= 0f && layout.gameIcon.right <= width)
+            assertTrue(layout.gameIcon.bottom >= 0f && layout.gameIcon.top <= height)
+            assertTrue(layout.gameIcon.bottom > layout.gameNameY)
+            assertTrue(layout.gameNameY > layout.taglineY)
+            assertTrue(layout.gameTitleRibbon.left >= 0f)
+            assertTrue(layout.gameTitleRibbon.right <= width)
+            assertTrue(layout.gameTitleRibbon.bottom > layout.taglineY)
+            assertTrue(layout.taglineY > layout.content.top)
+            assertTrue(layout.content.left >= layout.panel.left)
+            assertTrue(layout.content.right <= layout.panel.right)
+            assertTrue(layout.content.bottom > layout.panel.bottom)
+            assertTrue(layout.content.top < layout.panel.top)
+            assertTrue(layout.footerDecoration.left >= layout.panel.left)
+            assertTrue(layout.footerDecoration.right <= layout.panel.right)
+            assertTrue(layout.footerDecoration.bottom >= layout.panel.bottom)
+            assertTrue(layout.footerDecoration.top < layout.content.bottom)
+            assertTrue(layout.scrollTrack.left > layout.content.right)
+            assertTrue(layout.scrollTrack.top <= layout.content.top)
+            assertTrue(layout.scrollTrack.bottom >= layout.content.bottom)
         }
     }
 
@@ -998,6 +1095,12 @@ class NavigationAndLayoutTest {
                     it.left >= panel.left && it.right <= panel.right &&
                         it.bottom >= panel.bottom && it.top <= panel.top
                 }, "Settings rows exceed the panel at ${width}x$height: $rows")
+                assertTrue(
+                    rows.zipWithNext().all { (upper, lower) ->
+                        upper.bottom - lower.top in 0f..3.1f
+                    },
+                    "Settings card gaps are too large at ${width}x$height."
+                )
                 rows.indices.forEach { first ->
                     (first + 1 until rows.size).forEach { second ->
                         val a = rows[first]
@@ -1018,6 +1121,50 @@ class NavigationAndLayoutTest {
                         toggles[it].width >= 44f && toggles[it].height >= 44f
                 }, "Settings toggles do not fit their rows at ${width}x$height.")
             }
+    }
+
+    @Test
+    fun `notification settings rows and controls align across screen sizes`() {
+        listOf(
+            320f to 400f,
+            320f to 568f,
+            360f to 800f,
+            400f to 800f,
+            720f to 1600f,
+            800f to 400f
+        ).forEach { (width, height) ->
+            val panel = settingsPanelBounds(width, height)
+            val rows = (0 until NOTIFICATION_SETTINGS_ROW_COUNT).map {
+                notificationSettingsRowBounds(it, width, height)
+            }
+            val toggles = (0 until NOTIFICATION_SETTINGS_TOGGLE_COUNT).map {
+                notificationSettingsToggleBounds(it, width, height)
+            }
+
+            assertTrue(rows.all {
+                it.left >= panel.left && it.right <= panel.right &&
+                    it.bottom >= panel.bottom && it.top <= panel.top
+            }, "Notification rows exceed the panel at ${width}x$height: $rows")
+            assertTrue(rows.all { it.height == rows.first().height },
+                "Notification rows have inconsistent heights at ${width}x$height.")
+            rows.zipWithNext().forEach { (upper, lower) ->
+                assertTrue(upper.bottom >= lower.top,
+                    "Notification rows overlap at ${width}x$height.")
+                assertEquals(
+                    rows.first().bottom - rows[1].top,
+                    upper.bottom - lower.top,
+                    0.01f,
+                    "Notification row spacing is inconsistent at ${width}x$height."
+                )
+            }
+            assertTrue(toggles.indices.all {
+                val row = rows[it]
+                val toggle = toggles[it]
+                toggle.left >= row.left && toggle.right <= row.right &&
+                    toggle.bottom >= row.bottom && toggle.top <= row.top &&
+                    toggle.width >= MIN_UI_TOUCH_TARGET && toggle.height >= MIN_UI_TOUCH_TARGET
+            }, "Notification switches do not fit their rows at ${width}x$height.")
+        }
     }
 
     @Test
@@ -1243,6 +1390,27 @@ class NavigationAndLayoutTest {
                         it.top <= layout.achievementPanel.top &&
                         it.height > 0f
                 })
+                layout.achievementRows.forEach { row ->
+                    val status = awardsProgressLayout(row)
+                    val lockCenter = status.lockIcon.left + status.lockIcon.width / 2f
+                    val labelCenter = status.progressLabel.left + status.progressLabel.width / 2f
+                    val barCenter = status.progressBar.left + status.progressBar.width / 2f
+
+                    assertEquals(lockCenter, labelCenter, 0.01f)
+                    assertEquals(labelCenter, barCenter, 0.01f)
+                    assertTrue(status.lockIcon.bottom >= row.bottom)
+                    assertTrue(status.lockIcon.top <= row.top)
+                    assertTrue(status.progressLabel.bottom >= row.bottom)
+                    assertTrue(status.progressLabel.top <= status.lockIcon.bottom)
+                    assertTrue(status.progressBar.bottom >= row.bottom)
+                    assertTrue(status.progressBar.top <= status.progressLabel.bottom)
+                }
+                listOf(layout.previous, layout.back, layout.next).forEach {
+                    assertTrue(it.left >= layout.achievementPanel.left)
+                    assertTrue(it.right <= layout.achievementPanel.right)
+                    assertTrue(it.bottom >= layout.achievementPanel.bottom)
+                    assertTrue(it.top <= layout.achievementPanel.top)
+                }
                 assertTrue(layout.achievementRows.zipWithNext().all { (first, second) ->
                     second.top <= first.bottom
                 })
@@ -1261,14 +1429,13 @@ class NavigationAndLayoutTest {
         val requiredPaths = listOf(
             "ui/awards/awards-header.png",
             "ui/awards/top-back-button.png",
-            "ui/awards/stat-levels.png",
-            "ui/awards/stat-stars.png",
-            "ui/awards/stat-play-time.png",
-            "ui/awards/stat-best-time.png",
-            "ui/awards/stat-total-moves.png",
-            "ui/awards/stat-daily-streak.png",
-            "ui/awards/achievement-row-blue.png",
-            "ui/awards/achievement-row-gold.png",
+            "ui/awards/icon-target.png",
+            "ui/awards/icon-star-gold.png",
+            "ui/awards/icon-stopwatch.png",
+            "ui/awards/icon-directions.png",
+            "ui/awards/icon-calendar.png",
+            "ui/awards/indicator-claimed.png",
+            "ui/awards/indicator-locked.png",
             "ui/awards/progress-track.png",
             "ui/awards/progress-fill.png",
             "ui/awards/value-pill.png",
@@ -1567,6 +1734,9 @@ class NavigationAndLayoutTest {
             assertTrue(layout.panel.right <= width && layout.panel.top <= height)
             assertEquals(3, layout.stars.size)
             assertEquals(3, layout.stats.size)
+            val numberBaselineRatio =
+                (layout.numberBaselineY - layout.header.bottom) / layout.header.height
+            assertTrue(numberBaselineRatio in 0.68f..0.80f)
             content.forEach { bounds ->
                 assertTrue(bounds.left >= layout.panel.left && bounds.right <= layout.panel.right)
                 assertTrue(bounds.bottom >= layout.panel.bottom && bounds.top <= layout.panel.top)
@@ -1590,21 +1760,17 @@ class NavigationAndLayoutTest {
     private fun assertAboutLayoutFits(layout: AboutScreenLayout, width: Float, height: Float) {
         val bounds = listOf(
             layout.panel,
-            layout.header,
             layout.backButton,
             layout.gameIcon,
-            layout.gameTitle,
-            layout.versionTag,
-            layout.poweredBy,
-            layout.descriptionPanel,
-            layout.descriptionText,
-            layout.footer
-        ) + layout.checkers + layout.laurels + layout.dividers + layout.actions
+            layout.content
+        )
 
         bounds.forEach {
             assertTrue(it.left >= 0f && it.bottom >= 0f, "About element starts outside the screen: $it")
             assertTrue(it.right <= width && it.top <= height, "About element ends outside the screen: $it")
         }
+        assertTrue(layout.gameNameY in 0f..height)
+        assertTrue(layout.taglineY in 0f..height)
     }
 
     private class MemoryLevelProgressStore : LevelProgressStore {

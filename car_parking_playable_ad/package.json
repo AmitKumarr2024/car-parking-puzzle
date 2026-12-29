@@ -1,0 +1,10 @@
+{
+  "name": "car-parking-playable-ad",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "package": "python scripts/package.py"
+  }
+}

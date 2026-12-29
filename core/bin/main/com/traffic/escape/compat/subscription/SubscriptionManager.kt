@@ -1,6 +1,7 @@
 package com.traffic.escape.compat.subscription
 
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
 
 enum class SubscriptionEntitlementState {
     ACTIVE,
@@ -56,8 +57,35 @@ data class SubscriptionEntitlement(
 
 data class SubscriptionOffer(
     val basePlanId: String,
-    val localizedPrice: String
+    val localizedPrice: String,
+    val priceAmountMicros: Long? = null,
+    val currencyCode: String? = null,
+    val billingPeriod: String? = null
 )
+
+internal fun yearlySubscriptionSavingsPercent(
+    monthlyOffer: SubscriptionOffer?,
+    yearlyOffer: SubscriptionOffer?
+): Int? {
+    val monthly = monthlyOffer ?: return null
+    val yearly = yearlyOffer ?: return null
+    if (monthly.billingPeriod != "P1M" || yearly.billingPeriod != "P1Y") return null
+    if (monthly.currencyCode.isNullOrBlank() ||
+        !monthly.currencyCode.equals(yearly.currencyCode, ignoreCase = true)
+    ) {
+        return null
+    }
+
+    val monthlyPrice = monthly.priceAmountMicros?.takeIf { it > 0L } ?: return null
+    val yearlyPrice = yearly.priceAmountMicros?.takeIf { it > 0L } ?: return null
+    val twelveMonthlyPayments = monthlyPrice.toDouble() * 12.0
+    if (yearlyPrice.toDouble() >= twelveMonthlyPayments) return null
+
+    val savingsPercent =
+        ((twelveMonthlyPayments - yearlyPrice.toDouble()) / twelveMonthlyPayments * 100.0)
+            .roundToInt()
+    return savingsPercent.takeIf { it > 0 }
+}
 
 enum class SubscriptionOperation {
     IDLE,

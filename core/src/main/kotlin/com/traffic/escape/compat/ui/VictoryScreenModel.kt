@@ -1,6 +1,7 @@
 package com.traffic.escape.compat.ui
 
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal const val VICTORY_POPUP_ART_WIDTH = 735f
@@ -13,7 +14,6 @@ internal const val VICTORY_STATS_ROW_INSET_RATIO = 0.14f
 internal const val VICTORY_REWARD_MAX_FRAME_STEP = 0.1f
 internal const val VICTORY_COLLECTION_INTRO_DURATION = 0.7f
 internal const val VICTORY_COIN_TRANSFER_DURATION = 2.4f
-internal const val VICTORY_BALANCE_COUNT_DURATION = 1.2f
 internal const val VICTORY_COLLECTION_HOLD_DURATION = 1.8f
 internal const val VICTORY_COLLECTION_ANIMATION_DURATION =
     VICTORY_COLLECTION_INTRO_DURATION +
@@ -23,13 +23,12 @@ internal const val VICTORY_COMPACT_TRANSITION_DURATION = 1.2f
 
 internal data class VictoryCoinCollectionLayout(
     val background: UiBounds,
-    val banner: UiBounds,
+    val frame: UiBounds,
     val source: UiBounds,
     val wallet: UiBounds,
     val walletOpening: UiBounds,
-    val balancePanel: UiBounds,
-    val walletIcon: UiBounds,
-    val confirmation: UiBounds
+    val statusLabel: UiBounds,
+    val counter: UiBounds
 )
 
 internal data class VictoryCoinFlightPoint(
@@ -57,6 +56,30 @@ internal data class VictoryScreenLayout(
     val levels: UiBounds
 )
 
+internal data class VictoryPopupArtworkSlices(
+    val topSourceHeight: Int,
+    val connectorSourceHeight: Int,
+    val connectorScreenHeight: Float,
+    val bottomCapScreenHeight: Float
+)
+
+internal fun victoryPopupArtworkSlices(
+    topSourceHeight: Float,
+    scale: Float
+): VictoryPopupArtworkSlices {
+    require(scale > 0f) { "Victory artwork scale must be positive." }
+    val topHeight = topSourceHeight.roundToInt()
+        .coerceIn(1, VICTORY_POPUP_COMPACT_CROP_START.toInt())
+    val connectorSourceHeight = VICTORY_POPUP_COMPACT_CROP_START.toInt() - topHeight
+    return VictoryPopupArtworkSlices(
+        topSourceHeight = topHeight,
+        connectorSourceHeight = connectorSourceHeight,
+        connectorScreenHeight = connectorSourceHeight *
+            VICTORY_POPUP_COMPACT_CONNECTOR_RATIO * scale,
+        bottomCapScreenHeight = VICTORY_POPUP_BOTTOM_CAP_HEIGHT * scale
+    )
+}
+
 internal fun victoryInterstitialAdLabelBounds(nextButton: UiBounds): UiBounds {
     val width = nextButton.width * 0.24f
     val height = nextButton.height * 0.26f
@@ -79,7 +102,7 @@ internal data class VictoryCoinCollectionAnimationProgress(
     val introProgress: Float,
     val coinTransferElapsed: Float,
     val coinTransferProgress: Float,
-    val balanceProgress: Float,
+    val counterProgress: Float,
     val completionVisible: Boolean
 )
 
@@ -92,7 +115,7 @@ internal fun victoryCoinCollectionAnimationProgress(
             introProgress = 1f,
             coinTransferElapsed = VICTORY_COIN_TRANSFER_DURATION,
             coinTransferProgress = 1f,
-            balanceProgress = 1f,
+            counterProgress = 1f,
             completionVisible = true
         )
     }
@@ -105,18 +128,66 @@ internal fun victoryCoinCollectionAnimationProgress(
     val time = elapsed.coerceAtLeast(0f)
     val transferElapsed =
         (time - VICTORY_COLLECTION_INTRO_DURATION).coerceIn(0f, VICTORY_COIN_TRANSFER_DURATION)
-    val balanceStart = VICTORY_COLLECTION_INTRO_DURATION +
-        VICTORY_COIN_TRANSFER_DURATION -
-        VICTORY_BALANCE_COUNT_DURATION
+    val counterTime = (transferElapsed / VICTORY_COIN_TRANSFER_DURATION).coerceIn(0f, 1f)
     return VictoryCoinCollectionAnimationProgress(
         introProgress = easedProgress(time / VICTORY_COLLECTION_INTRO_DURATION),
         coinTransferElapsed = transferElapsed,
         coinTransferProgress = easedProgress(transferElapsed / VICTORY_COIN_TRANSFER_DURATION),
-        balanceProgress = easedProgress(
-            (time - balanceStart) / VICTORY_BALANCE_COUNT_DURATION
-        ),
+        counterProgress = 1f - (1f - counterTime) * (1f - counterTime) * (1f - counterTime),
         completionVisible = time >=
             VICTORY_COLLECTION_INTRO_DURATION + VICTORY_COIN_TRANSFER_DURATION
+    )
+}
+
+internal data class VictoryCoinCounterFrame(
+    val currentAmount: Int,
+    val nextAmount: Int,
+    val digitProgress: Float,
+    val digitCount: Int
+)
+
+internal fun victoryCoinCounterDigitCount(amount: Int, minimumDigits: Int = 5): Int {
+    require(amount >= 0) { "Victory coin reward cannot be negative." }
+    require(minimumDigits > 0) { "Counter must have at least one digit." }
+    return maxOf(minimumDigits, amount.toString().length)
+}
+
+internal fun victoryCoinCounterFrame(amount: Int, progress: Float): VictoryCoinCounterFrame {
+    require(amount >= 0) { "Victory coin reward cannot be negative." }
+    val rollingValue = amount * progress.coerceIn(0f, 1f)
+    val current = rollingValue.toInt().coerceIn(0, amount)
+    val settled = current == amount
+    return VictoryCoinCounterFrame(
+        currentAmount = current,
+        nextAmount = if (settled) amount else current + 1,
+        digitProgress = if (settled) 0f else rollingValue - current,
+        digitCount = victoryCoinCounterDigitCount(amount)
+    )
+}
+
+internal fun victoryCoinCounterDisplayBounds(
+    baseBounds: UiBounds,
+    digitCount: Int,
+    viewportWidth: Float
+): UiBounds {
+    require(digitCount > 0) { "Counter must have at least one digit." }
+    require(viewportWidth > 0f) { "Viewport width must be positive." }
+    val width = min(viewportWidth * 0.92f, baseBounds.width * digitCount / 5f)
+    return UiBounds(
+        baseBounds.left + (baseBounds.width - width) / 2f,
+        baseBounds.bottom,
+        width,
+        baseBounds.height
+    )
+}
+
+internal fun victoryCoinCounterDigitTextBounds(cell: UiBounds): UiBounds {
+    val verticalPadding = cell.height * 0.1f
+    return UiBounds(
+        cell.left,
+        cell.bottom + verticalPadding,
+        cell.width,
+        cell.height - verticalPadding * 2f
     )
 }
 
@@ -225,57 +296,53 @@ internal fun victoryScreenLayout(
 
 internal fun victoryCoinCollectionLayout(width: Float, height: Float): VictoryCoinCollectionLayout {
     require(width > 0f && height > 0f)
-    val scale = min(width / 720f, height / 1600f)
-    val bannerWidth = 684f * scale
-    val bannerHeight = bannerWidth * 501f / 977f
-    val bannerTop = 42f * scale
-    val banner = UiBounds(
-        (width - bannerWidth) / 2f,
-        height - bannerTop - bannerHeight,
-        bannerWidth,
-        bannerHeight
+    val frameInsetX = width * 0.045f
+    val frameInsetY = height * 0.045f
+    val frame = UiBounds(
+        frameInsetX,
+        frameInsetY,
+        width - frameInsetX * 2f,
+        height - frameInsetY * 2f
     )
-    val walletWidth = 700f * scale
-    val walletHeight = walletWidth * 386f / 852f
-    val walletTop = 760f * scale
+    val coinSize = min(width * 0.31f, height * 0.28f)
+    val coinCenterY = height * 0.81f
+    val source = UiBounds(
+        width / 2f - coinSize / 2f,
+        coinCenterY - coinSize / 2f,
+        coinSize,
+        coinSize
+    )
+    val walletWidth = min(width * 0.58f, height * 0.82f)
+    val walletHeight = min(height * 0.28f, width * 0.38f)
+    val walletCenterY = height * 0.47f
     val wallet = UiBounds(
         (width - walletWidth) / 2f,
-        height - walletTop - walletHeight,
+        walletCenterY - walletHeight / 2f,
         walletWidth,
         walletHeight
     )
-    val panelWidth = 708f * scale
-    val panelHeight = panelWidth * 305f / 975f
-    val panelTop = 1_110f * scale
-    val balancePanel = UiBounds(
-        (width - panelWidth) / 2f,
-        height - panelTop - panelHeight,
-        panelWidth,
-        panelHeight
-    )
-    val sourceSize = 42f * scale
-    val sourceCenterY = banner.bottom - sourceSize * 1.15f
     val walletOpeningWidth = wallet.width * 0.43f
-    val walletOpeningHeight = wallet.height * 0.2f
-    val walletOpeningCenterY = wallet.bottom + wallet.height * 0.82f
-    val confirmationWidth = 590f * scale
-    val confirmationHeight = confirmationWidth * 167f / 757f
-    val confirmationTop = 1_420f * scale
-    val confirmation = UiBounds(
-        (width - confirmationWidth) / 2f,
-        height - confirmationTop - confirmationHeight,
-        confirmationWidth,
-        confirmationHeight
+    val walletOpeningHeight = wallet.height * 0.18f
+    val walletOpeningCenterY = wallet.bottom + wallet.height * 0.84f
+    val labelHeight = min(height * 0.07f, width * 0.14f)
+    val statusLabel = UiBounds(
+        width * 0.05f,
+        height * 0.25f - labelHeight / 2f,
+        width * 0.9f,
+        labelHeight
+    )
+    val counterWidth = min(width * 0.76f, height * 0.8f)
+    val counterHeight = min(height * 0.115f, width * 0.19f)
+    val counter = UiBounds(
+        (width - counterWidth) / 2f,
+        height * 0.12f - counterHeight / 2f,
+        counterWidth,
+        counterHeight
     )
     return VictoryCoinCollectionLayout(
         background = UiBounds(0f, 0f, width, height),
-        banner = banner,
-        source = UiBounds(
-            width / 2f - sourceSize / 2f,
-            sourceCenterY - sourceSize / 2f,
-            sourceSize,
-            sourceSize
-        ),
+        frame = frame,
+        source = source,
         wallet = wallet,
         walletOpening = UiBounds(
             wallet.left + (wallet.width - walletOpeningWidth) / 2f,
@@ -283,14 +350,8 @@ internal fun victoryCoinCollectionLayout(width: Float, height: Float): VictoryCo
             walletOpeningWidth,
             walletOpeningHeight
         ),
-        balancePanel = balancePanel,
-        walletIcon = UiBounds(
-            balancePanel.left + balancePanel.width * 179f / 975f,
-            balancePanel.bottom + balancePanel.height * 156f / 305f,
-            balancePanel.width * 130f / 975f,
-            balancePanel.height * 110f / 305f
-        ),
-        confirmation = confirmation
+        statusLabel = statusLabel,
+        counter = counter
     )
 }
 

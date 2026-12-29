@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
 import java.util.Properties
@@ -297,14 +298,33 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/settings/settings-screen-panel-footer.png",
             "ui/settings/settings-screen-header.png",
             "ui/settings/settings-screen-back-button.png",
+            "ui/settings/settings-screen-back-button-clean.png",
             "ui/settings/settings-screen-preferences.png",
             "ui/settings/settings-screen-sound-row.png",
             "ui/settings/settings-screen-music-row.png",
             "ui/settings/settings-screen-vibration-row.png",
+            "ui/settings/settings-screen-feature-row.png",
             "ui/settings/settings-screen-privacy-row.png",
             "ui/settings/settings-screen-about-row.png",
             "ui/settings/settings-screen-switch-on.png",
             "ui/settings/settings-screen-switch-off.png",
+            "ui/icons/settings/settings-gear.png",
+            "ui/icons/settings/sound.png",
+            "ui/icons/settings/music.png",
+            "ui/icons/settings/vibration.png",
+            "ui/icons/settings/notifications.png",
+            "ui/icons/settings/back.png",
+            "ui/icons/settings/forward.png",
+            "ui/icons/settings/reduced-motion.png",
+            "ui/icons/settings/particles.png",
+            "ui/icons/settings/premium.png",
+            "ui/icons/settings/privacy.png",
+            "ui/icons/settings/about.png",
+            "ui/icons/settings/clock.png",
+            "ui/icons/premium/remove-ads.png",
+            "ui/icons/premium/infinity.png",
+            "ui/icons/premium/crown.png",
+            "ui/icons/premium/crown-gold.png",
             "ui/about/about-background.png",
             "ui/about/about-panel.png",
             "ui/about/about-header.png",
@@ -344,7 +364,6 @@ val copyUiAssets by tasks.registering(Sync::class) {
             "ui/badges/victory-badge.png",
             "ui/victory/*.png",
             "ui/reward-collection/*.png",
-            "reward_ui_separate/*.png",
             "ui/loading/logo.png",
             "ui/loading/parking-board.png",
             "ui/loading/progress-frame.png",
@@ -520,10 +539,16 @@ dependencies {
     implementation("com.android.billingclient:billing-ktx:9.2.1")
     implementation("com.google.android.gms:play-services-ads:24.9.0")
     implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    testImplementation(kotlin("test-junit5"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
 
     nativeConfigurations.forEach { (abi, configuration) ->
         add(configuration.name, "com.badlogicgames.gdx:gdx-platform:1.14.2:natives-$abi")
         add(configuration.name, "com.badlogicgames.gdx:gdx-freetype-platform:1.14.2:natives-$abi")
+    }
+
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
     }
 }
 

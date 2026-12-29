@@ -23,23 +23,84 @@ class CoinWalletTest {
         val first = wallet.awardLevelCompletion("level-1", "run-1", vehicleCount = 3, stars = 3)
         assertTrue(first.firstCompletion)
         assertEquals(100, first.baseCoins)
-        assertEquals(0, first.performanceBonus)
-        assertEquals(100, wallet.balance)
-        assertEquals(100L, wallet.lifetimeCoinsEarned)
+        assertEquals(10, first.performanceBonus)
+        assertEquals(110, wallet.balance)
+        assertEquals(110L, wallet.lifetimeCoinsEarned)
 
         val replay = wallet.awardLevelCompletion("level-1", "run-2", vehicleCount = 3, stars = 1)
         assertFalse(replay.firstCompletion)
         assertEquals(100, replay.baseCoins)
         assertEquals(0, replay.performanceBonus)
-        assertEquals(200, wallet.balance)
-        assertEquals(200L, wallet.lifetimeCoinsEarned)
+        assertEquals(210, wallet.balance)
+        assertEquals(210L, wallet.lifetimeCoinsEarned)
 
         val duplicate = wallet.awardLevelCompletion("level-1", "run-2", vehicleCount = 3, stars = 3)
         assertTrue(duplicate.duplicate)
-        assertEquals(200, wallet.balance)
-        assertEquals(2, wallet.transactions.size)
+        assertEquals(210, wallet.balance)
+        assertEquals(3, wallet.transactions.size)
         assertEquals(CoinTransactionKind.FIRST_COMPLETION_REWARD, wallet.transactions[0].kind)
-        assertEquals(CoinTransactionKind.REPLAY_COMPLETION_REWARD, wallet.transactions[1].kind)
+        assertEquals(CoinTransactionKind.THREE_STAR_BONUS, wallet.transactions[1].kind)
+        assertEquals(CoinTransactionKind.REPLAY_COMPLETION_REWARD, wallet.transactions[2].kind)
+    }
+
+    @Test
+    fun `three star bonus is paid once per eligible run and survives repository recreation`() {
+        val preferences = MemoryPreferences()
+        val wallet = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+
+        val firstRun = wallet.awardLevelCompletion("level-1", "run-first", 2, 3)
+        val replay = wallet.awardLevelCompletion("level-1", "run-replay", 2, 3)
+        val restored = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+        val duplicateRetry = restored.awardLevelCompletion("level-1", "run-replay", 2, 3)
+
+        assertEquals(10, firstRun.performanceBonus)
+        assertEquals(10, replay.performanceBonus)
+        assertTrue(duplicateRetry.duplicate)
+        assertEquals(220, restored.balance)
+        assertEquals(
+            setOf("run-first-performance", "run-replay-performance"),
+            restored.transactions
+                .filter { it.kind == CoinTransactionKind.THREE_STAR_BONUS }
+                .map { it.referenceId }
+                .toSet()
+        )
+    }
+
+    @Test
+    fun `completion id stays idempotent after operation history rolls over and wallet restarts`() {
+        val preferences = MemoryPreferences()
+        val wallet = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+        val completion = wallet.awardLevelCompletion("level-1", "durable-completion", 2, 3)
+        assertEquals(10, completion.performanceBonus)
+
+        repeat(CoinWallet.MAX_PROCESSED_OPERATION_IDS + 20) { index ->
+                wallet.awardDailyReward(1, "daily-reward-$index")
+        }
+        val balanceBeforeDuplicate = wallet.balance
+        val restored = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+
+        assertTrue(restored.awardLevelCompletion("level-1", "durable-completion", 2, 3).duplicate)
+        assertEquals(balanceBeforeDuplicate, restored.balance)
+    }
+
+    @Test
+    fun `wallet migration preserves completion idempotency from retained transactions`() {
+        val preferences = MemoryPreferences(
+                mapOf(
+                    "coin-wallet-version" to 2,
+                    "coin-wallet-balance" to 110,
+                    "coins" to 110,
+                    "coin-wallet-transactions" to
+                        "FIRST_COMPLETION_REWARD|legacy-completion|100|100\n" +
+                            "THREE_STAR_BONUS|legacy-completion-performance|10|110"
+                )
+        )
+
+        val restored = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+
+        assertTrue(restored.awardLevelCompletion("level-1", "legacy-completion", 2, 3).duplicate)
+        assertEquals(110, restored.balance)
+        assertEquals(3, preferences.getInteger("coin-wallet-version"))
     }
 
     @Test
@@ -83,7 +144,7 @@ class CoinWalletTest {
         val wallet = CoinWalletRepository(store)
 
         val preview = wallet.previewLevelCompletionReward("level-1", "run-1", 2, 3)
-        assertEquals(100, preview.totalCoins)
+        assertEquals(110, preview.totalCoins)
         assertEquals(0, wallet.balance)
         assertTrue(wallet.transactions.isEmpty())
 
@@ -94,16 +155,17 @@ class CoinWalletTest {
             stars = 3,
             rewardMultiplier = 3
         )
-        assertEquals(100, claimed.totalCoins)
-        assertEquals(300, wallet.balance)
+        assertEquals(110, claimed.totalCoins)
+        assertEquals(330, wallet.balance)
         assertEquals(
             listOf(
                 CoinTransactionKind.FIRST_COMPLETION_REWARD,
+                CoinTransactionKind.THREE_STAR_BONUS,
                 CoinTransactionKind.REWARDED_AD_REWARD
             ),
             wallet.transactions.map { it.kind }
         )
-        assertEquals(listOf(100, 200), wallet.transactions.map { it.delta })
+        assertEquals(listOf(100, 10, 220), wallet.transactions.map { it.delta })
 
         val restored = CoinWalletRepository(store)
         assertTrue(restored.previewLevelCompletionReward("level-1", "run-1", 2, 3).duplicate)
@@ -116,7 +178,7 @@ class CoinWalletTest {
                 rewardMultiplier = 3
             ).duplicate
         )
-        assertEquals(300, restored.balance)
+        assertEquals(330, restored.balance)
     }
 
     @Test
@@ -195,7 +257,7 @@ class CoinWalletTest {
         assertEquals(9000L, preferences.getLong("best-time.level-1"))
         assertEquals("level-4", preferences.getString("current-level"))
         assertTrue(preferences.getBoolean("pack-unlock-celebrated.pack-1"))
-        assertEquals(2, preferences.getInteger("coin-wallet-version"))
+        assertEquals(3, preferences.getInteger("coin-wallet-version"))
         assertEquals(57L, preferences.getLong("coin-wallet-lifetime-earned"))
     }
 
@@ -258,7 +320,7 @@ class CoinWalletTest {
     fun `unsupported future wallet versions are not overwritten`() {
         val preferences = MemoryPreferences(
             mapOf(
-                "coin-wallet-version" to 3,
+                "coin-wallet-version" to 4,
                 "coins" to 99
             )
         )

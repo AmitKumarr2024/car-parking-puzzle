@@ -33,7 +33,13 @@ class AchievementsTest {
         repeat(500) { index ->
             repository.recordVehicleExit("exit-$index")
         }
-        repeat(100) { index ->
+        assertEquals(130, AchievementCatalog.definitions.first {
+            it.id == "achievement.levels.100"
+        }.target)
+        assertEquals("Complete all 130 levels", AchievementCatalog.definitions.first {
+            it.id == "achievement.levels.100"
+        }.description)
+        repeat(130) { index ->
             repository.recordLevelCompletion(
                 "complete-$index",
                 level("level-${index + 1}", hard = index < 10),
@@ -46,12 +52,12 @@ class AchievementsTest {
             AchievementCatalog.definitions.map { it.id }.toSet(),
             repository.achievements.filter { it.unlocked }.map { it.definition.id }.toSet()
         )
-        assertEquals(100, repository.statistics.completedLevels)
+        assertEquals(130, repository.statistics.completedLevels)
         assertEquals(500L, repository.statistics.totalVehiclesExited)
-        assertEquals(995_050L, repository.statistics.totalPlayTimeMillis)
-        assertEquals(5_050L, repository.statistics.totalMoves)
-        assertEquals(9_901L, repository.statistics.bestCompletionTimes["level-100"])
-        assertEquals(100, repository.statistics.bestCompletionTimes.size)
+        assertEquals(1_291_615L, repository.statistics.totalPlayTimeMillis)
+        assertEquals(8_515L, repository.statistics.totalMoves)
+        assertEquals(9_871L, repository.statistics.bestCompletionTimes["level-130"])
+        assertEquals(130, repository.statistics.bestCompletionTimes.size)
     }
 
     @Test
@@ -179,6 +185,46 @@ class AchievementsTest {
         assertTrue(repository.achievements.first { it.definition.id == "achievement.hard.1" }.unlocked)
         assertEquals(3, preferences.getInteger("stars.level-1"))
         assertEquals(9_000L, preferences.getLong("best-time.level-1"))
+    }
+
+    @Test
+    fun `campaign achievement unlocked at the old hundred level target waits for level one thirty`() {
+        val preferences = MemoryPreferences()
+        val completedLevels = (1..100).mapTo(mutableSetOf()) { "level-$it" }
+        val achievements = PreferencesAchievementStore(preferences)
+        achievements.save(
+            AchievementSnapshot(
+                completedLevelIds = completedLevels,
+                unlockedAchievementIds = setOf(
+                    "achievement.levels.1",
+                    "achievement.levels.10",
+                    "achievement.levels.50",
+                    "achievement.levels.100"
+                )
+            )
+        )
+        val wallet = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
+        wallet.awardAchievementReward(100, "reward-achievement.levels.100")
+
+        val repository = AchievementRepository(achievements, wallet)
+        assertFalse(repository.achievements.first {
+            it.definition.id == "achievement.levels.100"
+        }.unlocked)
+        assertEquals(100, wallet.balance)
+
+        for (levelNumber in 101..130) {
+            repository.recordLevelCompletion(
+                "complete-level-$levelNumber",
+                level("level-$levelNumber", hard = false),
+                elapsedTimeMillis = 10_000L,
+                moves = 1
+            )
+        }
+
+        assertTrue(repository.achievements.first {
+            it.definition.id == "achievement.levels.100"
+        }.unlocked)
+        assertEquals(100, wallet.balance)
     }
 
     @Test

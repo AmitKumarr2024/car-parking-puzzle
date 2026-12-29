@@ -7,7 +7,11 @@ Write-Host 'DEV_STARTING'
 $deployScript = Join-Path $PSScriptRoot 'deploy-phone.ps1'
 $logcatScript = Join-Path $PSScriptRoot 'logcat.ps1'
 $syncScript = Join-Path $PSScriptRoot 'sync-assets.ps1'
-$powershellPath = Join-Path $PSHOME 'powershell.exe'
+$powershellPath = [string](Get-Process -Id $PID -ErrorAction Stop).Path
+if ([string]::IsNullOrWhiteSpace($powershellPath) -or
+    -not (Test-Path -LiteralPath $powershellPath -PathType Leaf)) {
+    throw 'Could not locate the current PowerShell executable for workflow services.'
+}
 $mutex = $null
 $logcatService = $null
 $syncService = $null

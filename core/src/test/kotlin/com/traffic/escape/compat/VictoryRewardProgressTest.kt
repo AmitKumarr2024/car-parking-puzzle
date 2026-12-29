@@ -28,15 +28,15 @@ class VictoryRewardProgressTest {
         assertEquals(VictoryRewardProgressStage.AD_REWARD_PENDING, restoredProgress.stage("run-1"))
         assertTrue(restoredProgress.beginAdCollection("run-1"))
         val payout = wallet.awardLevelCompletion("level-1", "run-1", 2, 3, rewardMultiplier = 3)
-        assertEquals(100, payout.totalCoins)
-        assertEquals(300, wallet.balance)
+        assertEquals(110, payout.totalCoins)
+        assertEquals(330, wallet.balance)
         assertTrue(restoredProgress.markAdCollected("run-1"))
 
         val duplicatePayout = wallet.awardLevelCompletion(
             "level-1", "run-1", 2, 3, rewardMultiplier = 3
         )
         assertTrue(duplicatePayout.duplicate)
-        assertEquals(300, wallet.balance)
+        assertEquals(330, wallet.balance)
         assertEquals(
             VictoryRewardProgressStage.AD_COLLECTED,
             VictoryRewardProgressRepository(progressStore).stage("run-1")
@@ -76,8 +76,8 @@ class VictoryRewardProgressTest {
             3,
             rewardMultiplier = 1
         )
-        assertEquals(100, payout.totalCoins)
-        assertEquals(100, wallet.balance)
+        assertEquals(110, payout.totalCoins)
+        assertEquals(110, wallet.balance)
         assertTrue(progress.markNormalCollected("normal-run"))
 
         val duplicatePayout = wallet.awardLevelCompletion(
@@ -88,7 +88,7 @@ class VictoryRewardProgressTest {
             rewardMultiplier = 1
         )
         assertTrue(duplicatePayout.duplicate)
-        assertEquals(100, wallet.balance)
+        assertEquals(110, wallet.balance)
         assertFalse(progress.markAdRewardPending("normal-run"))
         assertEquals(
             VictoryRewardProgressStage.NORMAL_COLLECTED,

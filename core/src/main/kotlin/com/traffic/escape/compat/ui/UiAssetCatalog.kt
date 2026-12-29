@@ -12,9 +12,28 @@ data class UiSprite(
     val height: Int
 )
 
+internal const val SETTINGS_ICON_GEAR_PATH = "ui/icons/settings/settings-gear.png"
+internal const val SETTINGS_ICON_SOUND_PATH = "ui/icons/settings/sound.png"
+internal const val SETTINGS_ICON_MUSIC_PATH = "ui/icons/settings/music.png"
+internal const val SETTINGS_ICON_VIBRATION_PATH = "ui/icons/settings/vibration.png"
+internal const val SETTINGS_ICON_NOTIFICATIONS_PATH = "ui/icons/settings/notifications.png"
+internal const val SETTINGS_ICON_BACK_PATH = "ui/icons/settings/back.png"
+internal const val SETTINGS_ICON_FORWARD_PATH = "ui/icons/settings/forward.png"
+internal const val SETTINGS_ICON_REDUCED_MOTION_PATH = "ui/icons/settings/reduced-motion.png"
+internal const val SETTINGS_ICON_PARTICLES_PATH = "ui/icons/settings/particles.png"
+internal const val SETTINGS_ICON_PREMIUM_PATH = "ui/icons/settings/premium.png"
+internal const val SETTINGS_ICON_PRIVACY_PATH = "ui/icons/settings/privacy.png"
+internal const val SETTINGS_ICON_ABOUT_PATH = "ui/icons/settings/about.png"
+internal const val SETTINGS_ICON_CLOCK_PATH = "ui/icons/settings/clock.png"
+internal const val PREMIUM_ICON_NO_ADS_PATH = "ui/icons/premium/remove-ads.png"
+internal const val PREMIUM_ICON_INFINITY_PATH = "ui/icons/premium/infinity.png"
+internal const val PREMIUM_ICON_CROWN_PATH = "ui/icons/premium/crown.png"
+internal const val PREMIUM_ICON_CROWN_GOLD_PATH = "ui/icons/premium/crown-gold.png"
+
 object UiAssetCatalog {
     val sprites = listOf(
         UiSprite("splash-scene", "ui/brand/splash-scene.jpg", 1024, 1536),
+        UiSprite("startup-splash-screen", "ui/splash/startup-splash-screen.png", 1024, 1536),
         UiSprite("splash-logo", "ui/splash/logo.png", 770, 501),
         UiSprite("splash-car", "ui/splash/red-sports-car.png", 738, 383),
         UiSprite("splash-parking-sign", "ui/splash/parking-sign.png", 160, 301),
@@ -40,6 +59,7 @@ object UiAssetCatalog {
         UiSprite("startup-ready-to-play", "ui/startup/12_ready_to_play_step.png", 97, 87),
         UiSprite("startup-progress-frame", "ui/startup/13_progress_bar_frame.png", 549, 86),
         UiSprite("startup-progress-fill", "ui/startup/14_progress_bar_fill.png", 388, 70),
+        UiSprite("startup-checkmark", "ui/startup/checkmark.png", 40, 40),
         UiSprite("tutorial-background", "ui/tutorial/tutorial-background.png", 769, 1220),
         UiSprite("tutorial-panel", "ui/tutorial/tutorial-panel.png", 285, 394),
         UiSprite("tutorial-title-badge", "ui/tutorial/tutorial-title-badge.png", 315, 124),
@@ -146,14 +166,33 @@ object UiAssetCatalog {
         UiSprite("settings-screen-panel-footer", "ui/settings/settings-screen-panel-footer.png", 440, 130),
         UiSprite("settings-screen-header", "ui/settings/settings-screen-header.png", 425, 162),
         UiSprite("settings-screen-back-button", "ui/settings/settings-screen-back-button.png", 125, 118),
+        UiSprite("settings-screen-back-button-clean", "ui/settings/settings-screen-back-button-clean.png", 125, 118),
         UiSprite("settings-screen-preferences", "ui/settings/settings-screen-preferences.png", 445, 56),
         UiSprite("settings-screen-sound-row", "ui/settings/settings-screen-sound-row.png", 500, 95),
         UiSprite("settings-screen-music-row", "ui/settings/settings-screen-music-row.png", 500, 90),
         UiSprite("settings-screen-vibration-row", "ui/settings/settings-screen-vibration-row.png", 500, 78),
+        UiSprite("settings-screen-feature-row", "ui/settings/settings-screen-feature-row.png", 500, 78),
         UiSprite("settings-screen-privacy-row", "ui/settings/settings-screen-privacy-row.png", 500, 81),
         UiSprite("settings-screen-about-row", "ui/settings/settings-screen-about-row.png", 500, 86),
         UiSprite("settings-screen-switch-on", "ui/settings/settings-screen-switch-on.png", 145, 72),
         UiSprite("settings-screen-switch-off", "ui/settings/settings-screen-switch-off.png", 145, 70),
+        UiSprite("settings-icon-gear", SETTINGS_ICON_GEAR_PATH, 100, 100),
+        UiSprite("settings-icon-sound", SETTINGS_ICON_SOUND_PATH, 100, 100),
+        UiSprite("settings-icon-music", SETTINGS_ICON_MUSIC_PATH, 100, 100),
+        UiSprite("settings-icon-vibration", SETTINGS_ICON_VIBRATION_PATH, 100, 100),
+        UiSprite("settings-icon-notifications", SETTINGS_ICON_NOTIFICATIONS_PATH, 100, 100),
+        UiSprite("settings-icon-back", SETTINGS_ICON_BACK_PATH, 100, 100),
+        UiSprite("settings-icon-forward", SETTINGS_ICON_FORWARD_PATH, 100, 100),
+        UiSprite("settings-icon-reduced-motion", SETTINGS_ICON_REDUCED_MOTION_PATH, 100, 100),
+        UiSprite("settings-icon-particles", SETTINGS_ICON_PARTICLES_PATH, 100, 100),
+        UiSprite("settings-icon-premium", SETTINGS_ICON_PREMIUM_PATH, 100, 100),
+        UiSprite("settings-icon-privacy", SETTINGS_ICON_PRIVACY_PATH, 100, 100),
+        UiSprite("settings-icon-about", SETTINGS_ICON_ABOUT_PATH, 100, 100),
+        UiSprite("settings-icon-clock", SETTINGS_ICON_CLOCK_PATH, 100, 100),
+        UiSprite("premium-icon-no-ads", PREMIUM_ICON_NO_ADS_PATH, 100, 100),
+        UiSprite("premium-icon-infinity", PREMIUM_ICON_INFINITY_PATH, 100, 100),
+        UiSprite("premium-icon-crown", PREMIUM_ICON_CROWN_PATH, 100, 100),
+        UiSprite("premium-icon-crown-gold", PREMIUM_ICON_CROWN_GOLD_PATH, 100, 100),
         UiSprite("about-background", "ui/about/about-background.png", 198, 330),
         UiSprite("about-panel", "ui/about/about-panel.png", 820, 1272),
         UiSprite("about-header", "ui/about/about-header.png", 205, 84),
@@ -236,23 +275,8 @@ object UiAssetCatalog {
         UiSprite("victory-laurel-right", "ui/victory/laurel-right.png", 163, 231),
         UiSprite("victory-collect-100-button", "ui/victory/collect-100-button.png", 1074, 479),
         UiSprite("victory-watch-ad-300-button", "ui/victory/watch-ad-300-button.png", 1074, 479),
-        UiSprite("reward-collection-background", "ui/reward-collection/collection-radiant-background.png", 1024, 1536),
-        UiSprite("reward-collection-banner", "ui/reward-collection/collection-banner.png", 1536, 1024),
-        UiSprite("reward-collection-wallet-scene", "ui/reward-collection/collection-wallet-scene.png", 1024, 1024),
-        UiSprite("reward-collection-balance-panel", "ui/reward-collection/collection-balance-panel.png", 1536, 1024),
-        UiSprite("reward-coin-stack", "ui/reward-collection/reward-coin-stack.png", 345, 145),
-        UiSprite("reward-wallet", "ui/reward-collection/reward-wallet.png", 302, 229),
-        UiSprite("reward-coin", "ui/reward-collection/reward-coin.png", 116, 73),
-        UiSprite("reward-separate-banner", "reward_ui_separate/01_reward_banner_with_laurel.png", 985, 515),
-        UiSprite("reward-separate-flight-coin-1", "reward_ui_separate/02_flying_coin_1.png", 145, 140),
-        UiSprite("reward-separate-flight-coin-2", "reward_ui_separate/03_flying_coin_2.png", 150, 135),
-        UiSprite("reward-separate-flight-coin-3", "reward_ui_separate/04_flying_coin_3.png", 155, 140),
-        UiSprite("reward-separate-flight-coin-4", "reward_ui_separate/05_flying_coin_4.png", 170, 140),
-        UiSprite("reward-separate-wallet-stage", "reward_ui_separate/06_wallet_coin_stacks_platform.png", 895, 400),
-        UiSprite("reward-separate-balance-panel", "reward_ui_separate/07_wallet_balance_panel.png", 975, 305),
-        UiSprite("reward-separate-confirmation", "reward_ui_separate/08_coins_added_confirmation.png", 770, 170),
-        UiSprite("reward-separate-wallet-icon", "reward_ui_separate/09_wallet_icon.png", 130, 110),
-        UiSprite("reward-separate-background", "reward_ui_separate/10_radiant_background.png", 1024, 1536),
+        UiSprite("reward-coin-star", "ui/reward-collection/reward-coin-star.png", 803, 830),
+        UiSprite("reward-wallet-star", "ui/reward-collection/reward-wallet-star.png", 1006, 914),
         UiSprite("victory-reward-panel", "victory_ui_assets/blue_panel_clean.png", 485, 125),
         UiSprite("victory-reward-coin-stack", "victory_ui_assets/coin_reward_clean.png", 188, 120),
         UiSprite("victory-nav-home", "victory_ui_assets/victory_nav_home_clean.png", 164, 131),
@@ -321,7 +345,7 @@ object UiAssetCatalog {
         UiSprite("daily-claim-button", "ui/daily-challenges/claim-button.png", 162, 63),
         UiSprite("daily-footer-gift", "ui/daily-challenges/footer-gift.png", 92, 87),
         UiSprite("daily-footer-back", "ui/daily-challenges/footer-back.png", 357, 115),
-        UiSprite("daily-title", "daily_challenge_assets/title_daily_challenges.png", 612, 152),
+        UiSprite("daily-title", "daily_challenge_assets/title_daily_challenges.png", 1353, 446),
         UiSprite("daily-calendar", "daily_challenge_assets/calendar_icon.png", 104, 104),
         UiSprite("daily-back-arrow", "daily_challenge_assets/btn_back_arrow.png", 117, 82),
         UiSprite("daily-wallet-coin", "daily_challenge_assets/coin_icon.png", 56, 54),
@@ -352,10 +376,10 @@ object UiAssetCatalog {
     val assetPaths = sprites.map(UiSprite::path)
 
     private val byId = sprites.associateBy(UiSprite::id)
-    private val splashSpriteIds = listOf("game-icon", "about-divider-left", "about-divider-right", "animated-cloud")
+    private val startupDecorationSpriteIds =
+        listOf("startup-splash-screen", "about-divider-left", "about-divider-right", "animated-cloud")
     private val startupLoadingSpriteIds = listOf(
         "home-parking-scene",
-        "splash-scene",
         "loading-logo",
         "startup-gear-left",
         "startup-gear-center",
@@ -368,7 +392,7 @@ object UiAssetCatalog {
         "startup-progress-frame",
         "startup-progress-fill"
     )
-    private val startupPreloadSpriteIds = (splashSpriteIds + startupLoadingSpriteIds).distinct()
+    private val startupPreloadSpriteIds = (startupDecorationSpriteIds + startupLoadingSpriteIds).distinct()
     val startupPreloadAssetPaths = startupPreloadSpriteIds.mapTo(linkedSetOf()) { sprite(it).path }
 
     init {

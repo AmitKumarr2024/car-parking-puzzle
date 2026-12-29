@@ -345,7 +345,9 @@ internal class AndroidSubscriptionManager(
                     .filter { it.offerId == null }
                     .mapNotNull { offer ->
                         val basePlanId = offer.basePlanId
-                        val price = offer.pricingPhases.pricingPhaseList.lastOrNull()?.formattedPrice
+                        val pricingPhase = offer.pricingPhases.pricingPhaseList.lastOrNull()
+                            ?: return@mapNotNull null
+                        val price = pricingPhase.formattedPrice
                         if (
                             basePlanId !in SubscriptionEntitlement.SUPPORTED_BASE_PLANS ||
                             price.isNullOrBlank()
@@ -355,7 +357,13 @@ internal class AndroidSubscriptionManager(
                             if (details != null) {
                                 productDetailsByBasePlan[basePlanId] = details to offer
                             }
-                            SubscriptionOffer(basePlanId, price)
+                            SubscriptionOffer(
+                                basePlanId = basePlanId,
+                                localizedPrice = price,
+                                priceAmountMicros = pricingPhase.priceAmountMicros,
+                                currencyCode = pricingPhase.priceCurrencyCode,
+                                billingPeriod = pricingPhase.billingPeriod
+                            )
                         }
                     }
                     .sortedBy { planOrder(it.basePlanId) }

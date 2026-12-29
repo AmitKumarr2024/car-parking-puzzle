@@ -39,8 +39,10 @@ internal class AndroidBannerAdsGateway(
     private var destroyed = false
     private var currentWidthDp = 0
     private var adaptiveHeightPx = 0
+    private var baseRootPaddingTopPx = 0
     private var safeLeftPx = 0
     private var safeRightPx = 0
+    private var safeTopPx = 0
     private var safeBottomPx = 0
     private var adView: AdView? = null
     private var dummyBanner: TextView? = null
@@ -53,6 +55,7 @@ internal class AndroidBannerAdsGateway(
         runOnMainThread {
             this.root = root
             this.bannerSlot = bannerSlot
+            baseRootPaddingTopPx = root.paddingTop
             bannerSlot.visibility = View.GONE
             root.setOnApplyWindowInsetsListener { _, insets ->
                 updateSafeInsets(insets)
@@ -136,6 +139,7 @@ internal class AndroidBannerAdsGateway(
         dummyBanner = null
         bannerSlot = null
         root = null
+        baseRootPaddingTopPx = 0
     }
 
     private fun reconcile() {
@@ -373,6 +377,7 @@ internal class AndroidBannerAdsGateway(
             )
             safeLeftPx = safe.left
             safeRightPx = safe.right
+            safeTopPx = safe.top
             safeBottomPx = safe.bottom
         } else {
             val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -388,10 +393,17 @@ internal class AndroidBannerAdsGateway(
                 max(insets.systemWindowInsetRight, insets.stableInsetRight),
                 cutout?.safeInsetRight ?: 0
             )
+            safeTopPx = cutout?.safeInsetTop ?: 0
             safeBottomPx = max(
                 max(insets.systemWindowInsetBottom, insets.stableInsetBottom),
                 cutout?.safeInsetBottom ?: 0
             )
+        }
+        root?.let { host ->
+            val topPadding = baseRootPaddingTopPx + safeTopPx
+            if (host.paddingTop != topPadding) {
+                host.setPadding(host.paddingLeft, topPadding, host.paddingRight, host.paddingBottom)
+            }
         }
     }
 
@@ -405,7 +417,7 @@ internal class AndroidBannerAdsGateway(
 
     private companion object {
         const val DUMMY_BANNER_HEIGHT_DP = 50
-        const val BANNER_CLEARANCE_DP = 16
+        const val BANNER_CLEARANCE_DP = 4
         const val AD_LOAD_TIMEOUT_MILLIS = 30_000L
         const val TAG = "BannerAds"
     }

@@ -5,10 +5,11 @@ import com.traffic.escape.compat.ui.LOADING_PROGRESS_START_DELAY_SECONDS
 import com.traffic.escape.compat.ui.coverImageBounds
 import com.traffic.escape.compat.ui.loadingProgressShouldAdvance
 import com.traffic.escape.compat.ui.screenFadeOverlayAlpha
-import com.traffic.escape.compat.screens.splashShouldTransition
 import com.traffic.escape.compat.screens.levelLoadingShouldComplete
 import com.traffic.escape.compat.screens.smoothLevelLoadingProgress
 import com.traffic.escape.compat.screens.smoothStartupProgress
+import com.traffic.escape.compat.screens.advanceStartupBackdropAlpha
+import com.traffic.escape.compat.screens.splashShouldTransition
 import com.traffic.escape.compat.screens.startupLoadingOverallProgress
 import com.traffic.escape.compat.screens.startupLoadingShouldComplete
 import com.traffic.escape.compat.screens.StartupLoadingProgress
@@ -28,22 +29,19 @@ class ScreenUiTransitionTest {
     }
 
     @Test
-    fun `splash stays visible long enough to see the settled artwork`() {
-        assertFalse(splashShouldTransition(2.3f))
-        assertFalse(splashShouldTransition(4.49f))
-        assertFalse(splashShouldTransition(3f, splashArtworkReady = false))
-        assertFalse(splashShouldTransition(4.5f, splashArtworkReady = false))
-        assertTrue(splashShouldTransition(4.5f))
-    }
-
-    @Test
-    fun `splash cover bounds preserve artwork aspect ratio and fill viewport`() {
+    fun `cover bounds preserve artwork aspect ratio and fill viewport`() {
         val bounds = coverImageBounds(390f, 844f, 1024f, 1536f)
         assertEquals(1024f / 1536f, bounds.width / bounds.height, 0.0001f)
         assertTrue(bounds.left <= 0f)
         assertTrue(bounds.right >= 390f)
         assertEquals(0f, bounds.bottom, 0.0001f)
         assertEquals(844f, bounds.top, 0.0001f)
+    }
+
+    @Test
+    fun `splash transitions as soon as startup assets are ready without a fixed wait`() {
+        assertFalse(splashShouldTransition(startupAssetsReady = false))
+        assertTrue(splashShouldTransition(startupAssetsReady = true))
     }
 
     @Test
@@ -80,6 +78,16 @@ class ScreenUiTransitionTest {
         assertFalse(startupLoadingShouldComplete(10f, StartupLoadingProgress(1f, 1f, 1f, "load error")))
         assertFalse(startupLoadingShouldComplete(0.44f, StartupLoadingProgress(1f, 1f, 1f)))
         assertTrue(startupLoadingShouldComplete(0.45f, StartupLoadingProgress(1f, 1f, 1f)))
+    }
+
+    @Test
+    fun `startup artwork fades in smoothly once it becomes available`() {
+        assertEquals(0f, advanceStartupBackdropAlpha(0f, 0f))
+        assertTrue(advanceStartupBackdropAlpha(0f, 1f / 60f) in 0f..0.11f)
+        assertEquals(0.5f, advanceStartupBackdropAlpha(0.5f, 0f))
+        assertEquals(1f, generateSequence(0f) { advanceStartupBackdropAlpha(it, 1f / 60f) }
+            .drop(10)
+            .first())
     }
 
     @Test

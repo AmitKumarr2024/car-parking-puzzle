@@ -1,0 +1,325 @@
+.home-screen {
+  justify-content: flex-start;
+  gap: 0;
+  padding-top: max(7vh, calc(var(--safe-top) + 28px));
+}
+
+.home-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  opacity: .38;
+  background-image:
+    linear-gradient(180deg, rgba(11, 21, 36, .08) 12%, rgba(11, 21, 36, .88) 67%, #101b2c 100%),
+    url("../assets/backgrounds/parking_lot_empty.png");
+  background-position: center 58%;
+  background-repeat: no-repeat;
+  background-size: cover;
+  transform: scale(1.03);
+}
+
+.home-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  width: 100%;
+  padding-bottom: 8vh;
+}
+
+.game-logo {
+  width: min(100%, 440px);
+  max-height: 34vh;
+  object-fit: contain;
+  filter: drop-shadow(0 15px 24px rgba(0, 0, 0, .45));
+  animation: logo-arrive 600ms cubic-bezier(.2, .8, .25, 1) both;
+}
+
+.play-button {
+  width: min(84%, 350px);
+  margin-top: 5vh;
+  filter: drop-shadow(0 9px 15px rgba(0, 0, 0, .3));
+}
+
+.home-hint {
+  font-weight: 600;
+}
+
+.levels-screen .screen-heading {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+
+.levels-screen .icon-button {
+  align-self: flex-start;
+  width: 95px;
+  margin-bottom: -26px;
+}
+
+.level-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  width: min(100%, 390px);
+  overflow: hidden;
+  border: 1px solid rgba(191, 218, 255, .23);
+  border-radius: 24px;
+  background: linear-gradient(155deg, #263d5c, #142239);
+  box-shadow: 0 18px 38px rgba(0, 0, 0, .26);
+}
+
+.level-scene {
+  width: 100%;
+  height: clamp(150px, 31vh, 230px);
+  object-fit: cover;
+}
+
+.level-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 60px;
+}
+
+.level-number {
+  position: absolute;
+  top: 30px;
+  left: 28px;
+  color: #fff;
+  font-weight: 900;
+  text-shadow: 0 2px 3px #243858;
+}
+
+.level-copy {
+  padding: 17px 19px 20px;
+}
+
+.level-copy h2 {
+  margin: 0 0 4px;
+  font-size: 1.12rem;
+}
+
+.level-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: .86rem;
+  line-height: 1.4;
+}
+
+.levels-screen > .art-button {
+  width: min(70%, 270px);
+}
+
+.tutorial-screen {
+  justify-content: center;
+}
+
+.tutorial-back {
+  position: absolute;
+  top: max(18px, var(--safe-top));
+  left: 20px;
+  min-height: 40px;
+  padding-inline: 14px;
+}
+
+.tutorial-art {
+  width: min(100%, 370px);
+  max-height: 36vh;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, .24));
+}
+
+.instruction-list {
+  display: grid;
+  gap: 11px;
+  width: min(100%, 360px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.instruction-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #e8eef8;
+  font-size: .94rem;
+  font-weight: 650;
+}
+
+.instruction-list li span {
+  display: grid;
+  flex: 0 0 29px;
+  width: 29px;
+  height: 29px;
+  place-items: center;
+  border-radius: 50%;
+  color: #18263a;
+  background: var(--gold);
+  font-size: .82rem;
+  font-weight: 900;
+}
+
+.tutorial-screen .button-row {
+  width: 100%;
+  max-width: 360px;
+  margin-top: 4px;
+}
+
+.tutorial-screen .button-row > button {
+  flex: 1;
+}
+
+.game-hud {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+}
+
+.game-hud h1 {
+  margin: 0;
+  font-size: clamp(.93rem, 4vw, 1.2rem);
+  text-align: center;
+}
+
+.hud-stat {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 62px;
+}
+
+.hud-stat > img {
+  width: 37px;
+  height: 35px;
+  object-fit: contain;
+}
+
+.hud-stat span {
+  display: grid;
+  gap: 0;
+  text-align: center;
+}
+
+.hud-stat small {
+  color: #bdcce1;
+  font-size: .48rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+
+.hud-stat strong {
+  color: #fff;
+  font-size: .92rem;
+  line-height: 1;
+}
+
+.moves-stat {
+  min-width: 55px;
+}
+
+.pause-button {
+  width: 43px;
+  height: 43px;
+}
+
+.pause-button img {
+  width: 100%;
+}
+
+.game-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 28px;
+  color: #d3e4fa;
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+
+.game-footer img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.victory-screen {
+  gap: 10px;
+  text-align: center;
+}
+
+.victory-glow {
+  position: absolute;
+  z-index: -1;
+  top: 14%;
+  left: 50%;
+  width: min(85vw, 440px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 196, 73, .2), transparent 70%);
+  transform: translateX(-50%);
+}
+
+.victory-art {
+  width: min(80%, 310px);
+  max-height: 30vh;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, .25));
+}
+
+.victory-screen h1 {
+  font-size: clamp(1.55rem, 6vw, 2.05rem);
+}
+
+.victory-stats {
+  margin: 0;
+  color: var(--muted);
+  font-size: .92rem;
+}
+
+.victory-stats strong {
+  color: var(--gold);
+}
+
+.install-button {
+  width: min(92%, 360px);
+  margin-top: 7px;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, .28));
+}
+
+.victory-actions {
+  margin-top: 2px;
+}
+
+.small-art-button {
+  width: 132px;
+}
+
+@media (max-height: 620px) {
+  .home-content {
+    padding-bottom: 2vh;
+  }
+
+  .play-button {
+    margin-top: 2vh;
+  }
+
+  .tutorial-art {
+    max-height: 28vh;
+  }
+
+  .instruction-list {
+    gap: 6px;
+  }
+
+  .victory-art {
+    max-height: 24vh;
+  }
+}

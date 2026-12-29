@@ -189,6 +189,16 @@ class GameUiLayoutTest {
     }
 
     @Test
+    fun `generated startup splash artwork is preloaded before the loading screen`() {
+        val splash = UiAssetCatalog.sprite("startup-splash-screen")
+
+        assertEquals("ui/splash/startup-splash-screen.png", splash.path)
+        assertEquals(1024, splash.width)
+        assertEquals(1536, splash.height)
+        assertTrue(UiAssetCatalog.startupPreloadAssetPaths.contains(splash.path))
+    }
+
+    @Test
     fun `victory hero sprite is registered at high resolution`() {
         val hero = UiAssetCatalog.sprite("victory-hero")
 
@@ -255,6 +265,26 @@ class GameUiLayoutTest {
         assertEquals("ui/pause/pause-boosters-button.png", boosters.path)
         assertEquals(950, boosters.width)
         assertEquals(200, boosters.height)
+    }
+
+    @Test
+    fun `settings feature row uses the shared card artwork`() {
+        val featureRow = UiAssetCatalog.sprite("settings-screen-feature-row")
+
+        assertEquals("ui/settings/settings-screen-feature-row.png", featureRow.path)
+        assertEquals(500, featureRow.width)
+        assertEquals(78, featureRow.height)
+        assertTrue(featureRow.path in UiAssetCatalog.assetPaths)
+    }
+
+    @Test
+    fun `settings action rows use a packaged forward icon`() {
+        val forwardIcon = UiAssetCatalog.sprite("settings-icon-forward")
+
+        assertEquals("ui/icons/settings/forward.png", forwardIcon.path)
+        assertEquals(100, forwardIcon.width)
+        assertEquals(100, forwardIcon.height)
+        assertTrue(forwardIcon.path in UiAssetCatalog.assetPaths)
     }
 
     @Test

@@ -18,6 +18,9 @@ import com.traffic.escape.compat.data.DailyAdBonusStatus
 import com.traffic.escape.compat.data.DailyChallengeDay
 import com.traffic.escape.compat.data.DailyChallengeProgress
 import com.traffic.escape.compat.data.DailyChallengeRepository
+import com.traffic.escape.compat.notifications.LocalNotificationGateway
+import com.traffic.escape.compat.notifications.NoOpLocalNotificationGateway
+import com.traffic.escape.compat.notifications.toLocalNotificationProgress
 import com.traffic.escape.compat.data.DailyClaimStatus
 import com.traffic.escape.compat.data.DailyChallengeType
 import com.traffic.escape.compat.settings.UiSettingsRepository
@@ -90,19 +93,21 @@ internal enum class DailyChallengeClaimVisualState {
 }
 
 internal enum class DailyStreakMilestoneVisualState {
+    CLAIMED,
     REACHED,
     LOCKED
 }
 
 internal fun dailyStreakMilestoneVisualState(
     streakCount: Int,
-    milestone: Int
+    milestone: Int,
+    rewardClaimed: Boolean = false
 ): DailyStreakMilestoneVisualState {
     require(streakCount >= 0 && milestone > 0)
-    return if (streakCount >= milestone) {
-        DailyStreakMilestoneVisualState.REACHED
-    } else {
-        DailyStreakMilestoneVisualState.LOCKED
+    return when {
+        streakCount < milestone -> DailyStreakMilestoneVisualState.LOCKED
+        rewardClaimed -> DailyStreakMilestoneVisualState.CLAIMED
+        else -> DailyStreakMilestoneVisualState.REACHED
     }
 }
 
@@ -158,7 +163,7 @@ internal fun dailyChallengeTitleText(
     description: String,
     maxCharacters: Int
 ): String = if (type == DailyChallengeType.LEVEL_COMPLETED_WITHOUT_OBSTRUCTION) {
-    listOf("FINISH A LEVEL", "NO BLOCKED MOVES", "NO ROLLBACKS").joinToString("\n")
+    listOf("COMPLETE A LEVEL", "NO BLOCKED MOVES", "OR ROLLBACKS").joinToString("\n")
 } else {
     wrapDailyChallengeText(description.uppercase(Locale.ROOT), maxCharacters)
 }
@@ -285,25 +290,25 @@ internal fun dailyChallengeScreenLayout(
 
     val topBack = fromTop(32f, 34f, 117f, 82f)
     val topBackTouch = hitTarget(topBack)
-    val coinBalance = fromTop(608f, 32f, 338f, 72f)
-    val coinIcon = fromTop(617f, 39f, 48f, 47f)
-    val coinPlus = fromTop(891f, 40f, 44f, 44f)
-    val coinText = fromTop(668f, 40f, 210f, 56f)
-    val titleBadge = fromTop(178f, 134f, 620f, 158f)
-    val calendar = fromTop(428f, 22f, 106f, 104f)
+    val coinBalance = fromTop(588f, 32f, 358f, 72f)
+    val coinIcon = fromTop(597f, 39f, 48f, 47f)
+    val coinPlus = fromTop(891f, 39f, 48f, 47f)
+    val coinText = fromTop(655f, 39f, 225f, 47f)
+    val titleBadge = fromTop(201f, 112f, 570f, 188f)
+    val calendar = fromTop(428f, 2f, 106f, 104f)
     val streak = fromTop(189f, 307f, 589f, 79f)
     val streakFlame = fromTop(184f, 282f, 93f, 101f)
     val streakInfo = fromTop(713f, 318f, 45f, 46f)
     val streakText = fromTop(286f, 319f, 424f, 49f)
     val streakInfoTouch = hitTarget(streakInfo)
-    val milestoneTrack = fromTop(36f, 393f, 898f, 173f)
+    val milestoneTrack = fromTop(36f, 393f, 898f, 190f)
     val milestoneCenters = listOf(183f, 383f, 584f, 789f)
     val milestoneGifts = milestoneCenters.mapIndexed { index, centerX ->
         val size = if (index < 2) 94f else 96f
         fromTop(centerX - size / 2f, 402f, size, 84f)
     }
     val milestoneLabels = milestoneCenters.map { centerX ->
-        fromTop(centerX - 29f, 488f, 58f, 58f)
+        fromTop(centerX - 64f, 486f, 128f, 94f)
     }
     val footerAd = fromTop(22f, 1411f, 499f, 133f)
     val footerBack = fromTop(546f, 1411f, 398f, 133f)
@@ -312,10 +317,10 @@ internal fun dailyChallengeScreenLayout(
     val footerTop = 1411f
     val message = fromTop(28f, 1350f, 916f, footerTop - 1350f - 8f)
     val cardPositions = if (challengeCount == 4) {
-        listOf(597f, 783f, 966f, 1153f)
+        listOf(597f, 785f, 973f, 1161f)
     } else {
         List(challengeCount) { index ->
-            597f + (1153f - 597f) * index / (challengeCount - 1).coerceAtLeast(1)
+            597f + (1161f - 597f) * index / (challengeCount - 1).coerceAtLeast(1)
         }
     }
     val rows = (0 until challengeCount).map { index ->
@@ -326,16 +331,16 @@ internal fun dailyChallengeScreenLayout(
         val separatorHeight = 136f
         val leftSeparator = fromTop(193f, cardTop + 20f, separatorWidth, separatorHeight)
         val rightSeparator = fromTop(558f, cardTop + 20f, separatorWidth, separatorHeight)
-        val textLeft = 215f
-        val textWidth = 325f
+        val textLeft = 203f
+        val textWidth = 349f
         val claim = fromTop(707f, cardTop + 48f, 209f, 79f)
         DailyChallengeRowBounds(
             card = card,
             icon = icon,
             leftSeparator = leftSeparator,
-            title = fromTop(textLeft, cardTop + 14f, textWidth, 80f),
-            progressText = fromTop(textLeft, cardTop + 91f, textWidth, 30f),
-            progressBar = fromTop(textLeft, cardTop + 129f, textWidth, 18f),
+            title = fromTop(textLeft, cardTop + 14f, textWidth, 97f),
+            progressText = fromTop(textLeft, cardTop + 112f, textWidth, 28f),
+            progressBar = fromTop(textLeft, cardTop + 144f, textWidth, 18f),
             rewardIcon = fromTop(600f, cardTop + 25f, 54f, 52f),
             rewardAmount = fromTop(572f, cardTop + 83f, 112f, 39f),
             rewardLabel = fromTop(572f, cardTop + 123f, 112f, 28f),
@@ -380,13 +385,13 @@ private fun ScreenUi.drawDailyClaimButton(
     val radius = buttonBounds.height / 2f
     val colors = when (state) {
         DailyChallengeClaimVisualState.READY -> listOf(
-            "20510E", "865B00", "FFE35A", "56C531", "21B536", "B3FF73"
+            "20510E", "865B00", "FFE35A", "56C531", "168F27"
         )
         DailyChallengeClaimVisualState.CLAIMED -> listOf(
-            "253344", "556878", "C0CAD1", "82919D", "748391", "D6DDE2"
+            "253344", "556878", "C0CAD1", "82919D", "748391"
         )
         DailyChallengeClaimVisualState.IN_PROGRESS -> listOf(
-            "1D3042", "465B6E", "92A5B5", "667C90", "596F83", "BBC9D5"
+            "1D3042", "465B6E", "92A5B5", "667C90", "596F83"
         )
     }
     fun inset(amount: Float) = UiBounds(
@@ -405,16 +410,6 @@ private fun ScreenUi.drawDailyClaimButton(
     drawSolidRoundedRect(inset(5f), Color.valueOf(colors[3]), max(1f, radius - 5f))
     val face = inset(8f)
     drawSolidRoundedRect(face, Color.valueOf(colors[4]), max(1f, radius - 8f))
-    drawSolidRoundedRect(
-        UiBounds(
-            face.left + radius * 0.70f,
-            face.top - max(3f, face.height * 0.18f),
-            face.width - radius * 1.40f,
-            max(2f, face.height * 0.08f)
-        ),
-        Color.valueOf(colors[5]),
-        max(1f, face.height * 0.04f)
-    )
 }
 
 class DailyChallengesScreen(
@@ -424,7 +419,8 @@ class DailyChallengesScreen(
     private val coinWallet: CoinWalletRepository,
     ads: DailyRewardAdsGateway,
     private val onBack: () -> Unit,
-    uiSettings: UiSettingsRepository
+    uiSettings: UiSettingsRepository,
+    private val localNotificationGateway: LocalNotificationGateway = NoOpLocalNotificationGateway
 ) : UiGameScreen(textures, environmentTextures, uiSettings = uiSettings) {
     private val adManager: AdManager = ads.asAdManager()
     private var message: String? = null
@@ -508,16 +504,19 @@ class DailyChallengesScreen(
             current.topBack,
             pressed = buttonPressed(current.topBack)
         )
-        ui.drawDailyChallengePanel(current.coinBalance, goldBorder = true)
+        ui.drawDailyChallengePanel(
+            current.coinBalance,
+            goldBorder = true,
+            borderThickness = 4f
+        )
         ui.drawFittedSpriteExact("daily_challenge_assets/coin_icon.png", current.coinIcon)
-        ui.drawRaisedDailyText(
+        ui.drawRaisedDailyTextCentered(
             "COINS $balanceText",
-            current.coinText.left + current.coinText.width / 2f,
-            current.coinText.bottom + current.coinText.height * 0.42f,
+            current.coinText,
             color = Color.WHITE,
-            fontScale = 0.82f,
+            fontScale = 0.88f,
             maxWidth = current.coinText.width,
-            maxHeight = current.coinText.height * 0.86f,
+            maxHeight = current.coinText.height,
             bold = true
         )
         ui.drawFittedSpriteExact("daily_challenge_assets/btn_plus.png", current.coinPlus)
@@ -525,17 +524,20 @@ class DailyChallengesScreen(
 
         ui.drawDailyChallengePanel(current.streak, goldBorder = true)
         ui.drawFittedSpriteExact("daily_challenge_assets/flame_icon.png", current.streakFlame)
-        ui.drawRaisedDailyText(
+        ui.drawRaisedDailyTextCentered(
             "STREAK: ${day.streakCount} ${if (day.streakCount == 1) "DAY" else "DAYS"}",
-            current.streak.left + current.streak.width * 0.53f,
-            current.streakText.bottom + current.streakText.height * 0.28f,
+            current.streakText,
             color = Color.WHITE,
-            fontScale = 0.92f,
-            maxWidth = current.streak.width * 0.55f,
-            maxHeight = current.streakText.height * 0.90f,
+            fontScale = 1.08f,
+            maxWidth = current.streakText.width,
+            maxHeight = current.streakText.height * 0.88f,
             bold = true
         )
-        ui.drawFittedSpriteExact("daily_challenge_assets/btn_info.png", current.streakInfo)
+        ui.drawFittedSpriteExact(
+            "daily_challenge_assets/btn_info.png",
+            current.streakInfo,
+            pressed = buttonPressed(current.streakInfo)
+        )
         ui.registerAccessibleText(
             "Current streak: ${day.streakCount} day${if (day.streakCount == 1) "" else "s"}.",
             current.streak
@@ -545,7 +547,7 @@ class DailyChallengesScreen(
         ui.drawSolidRoundedRect(
             UiBounds(
                 current.milestoneTrack.left + current.milestoneTrack.width * 0.045f,
-                current.milestoneTrack.bottom + current.milestoneTrack.height * 0.50f,
+                current.milestoneTrack.bottom + current.milestoneTrack.height * 0.545f,
                 current.milestoneTrack.width * 0.91f,
                 max(4f, current.milestoneTrack.height * 0.075f)
             ),
@@ -557,63 +559,88 @@ class DailyChallengesScreen(
             "daily_challenge_assets/gift_orange.png",
             "daily_challenge_assets/gift_red.png"
         )
-        val milestoneDays = listOf(1, 3, 5, 7)
-        milestoneDays.forEachIndexed { index, milestone ->
+        val milestoneRewards = DailyChallengeRepository.STREAK_MILESTONE_REWARDS
+        milestoneRewards.forEachIndexed { index, milestoneReward ->
+            val milestone = milestoneReward.streakDays
+            val milestoneState = dailyStreakMilestoneVisualState(
+                day.streakCount,
+                milestone,
+                rewardClaimed = milestone in day.claimedStreakMilestoneDays
+            )
+            val statusLabel = when (milestoneState) {
+                DailyStreakMilestoneVisualState.CLAIMED -> "DONE"
+                DailyStreakMilestoneVisualState.REACHED -> "READY"
+                DailyStreakMilestoneVisualState.LOCKED -> "LOCKED"
+            }
             val gift = current.milestoneGifts[index]
             ui.drawFittedSpriteExact(
                 milestoneGiftPaths[index],
-                gift
+                gift,
+                tint = if (milestoneState == DailyStreakMilestoneVisualState.LOCKED) {
+                    Color.valueOf("AAB8C8")
+                } else {
+                    Color.WHITE
+                }
             )
+            if (milestoneState != DailyStreakMilestoneVisualState.REACHED) {
+                val badgeWidth = gift.width * 0.30f
+                val badgeHeight = badgeWidth * 71f / 60f
+                val badgePath = if (milestoneState == DailyStreakMilestoneVisualState.LOCKED) {
+                    "ui/awards/indicator-locked.png"
+                } else {
+                    "ui/awards/indicator-claimed.png"
+                }
+                ui.drawFittedSpriteExact(
+                    badgePath,
+                    UiBounds(
+                        gift.right - badgeWidth * 0.92f,
+                        gift.top - badgeHeight * 0.90f,
+                        badgeWidth,
+                        badgeHeight
+                    )
+                )
+            }
             val label = current.milestoneLabels[index]
-            val badgeRadius = label.width / 2f
-            ui.drawSolidRoundedRect(
-                label.copy(bottom = label.bottom - max(2f, label.height * 0.035f)),
-                Color.valueOf("04152B"),
-                badgeRadius
-            )
-            ui.drawSolidRoundedRect(label, Color.valueOf("D88A17"), badgeRadius)
-            ui.drawSolidRoundedRect(
-                UiBounds(
-                    label.left + 3f,
-                    label.bottom + 3f,
-                    label.width - 6f,
-                    label.height - 6f
-                ),
-                Color.valueOf("FFC43D"),
-                badgeRadius - 3f
-            )
-            ui.drawSolidRoundedRect(
-                UiBounds(
-                    label.left + 6f,
-                    label.bottom + 6f,
-                    label.width - 12f,
-                    label.height - 12f
-                ),
-                Color.valueOf("07335F"),
-                badgeRadius - 6f
+            val centerX = label.left + label.width / 2f
+            ui.drawRaisedDailyText(
+                "$milestone DAY",
+                centerX,
+                label.bottom + label.height * 0.68f,
+                color = Color.valueOf("FFF1C0"),
+                fontScale = 0.72f,
+                maxWidth = label.width - 8f,
+                maxHeight = label.height * 0.28f,
+                bold = true
             )
             ui.drawRaisedDailyText(
-                milestone.toString(),
-                label.left + label.width / 2f,
-                label.bottom + label.height * 0.52f,
+                "+${milestoneReward.rewardCoins} COINS",
+                centerX,
+                label.bottom + label.height * 0.30f,
                 color = Color.valueOf("FFF1C0"),
-                fontScale = 1.12f,
-                maxWidth = label.width,
-                maxHeight = label.height * 0.78f
+                fontScale = 0.64f,
+                maxWidth = label.width - 8f,
+                maxHeight = label.height * 0.25f,
+                bold = true
+            )
+            ui.registerAccessibleText(
+                "$milestone days, ${milestoneReward.rewardCoins} coins, $statusLabel",
+                label
             )
         }
         ui.registerAccessibleText(
             "Current streak: ${day.streakCount} days. Milestones: " +
-                milestoneDays.joinToString("; ") { milestone ->
-                    val status = if (
-                        dailyStreakMilestoneVisualState(day.streakCount, milestone) ==
-                        DailyStreakMilestoneVisualState.REACHED
-                    ) {
-                        "reached"
-                    } else {
-                        "locked"
+                milestoneRewards.joinToString("; ") { milestoneReward ->
+                    val milestone = milestoneReward.streakDays
+                    val status = when (dailyStreakMilestoneVisualState(
+                        day.streakCount,
+                        milestone,
+                        rewardClaimed = milestone in day.claimedStreakMilestoneDays
+                    )) {
+                        DailyStreakMilestoneVisualState.CLAIMED -> "claimed"
+                        DailyStreakMilestoneVisualState.REACHED -> "reached"
+                        DailyStreakMilestoneVisualState.LOCKED -> "locked"
                     }
-                    "$milestone days $status"
+                    "$milestone days: ${milestoneReward.rewardCoins} coins, $status"
                 },
             current.milestoneTrack
         )
@@ -640,8 +667,7 @@ class DailyChallengesScreen(
                 description = challenge.definition.description,
                 maxCharacters = maxTitleCharacters
             )
-            val isThreeLineTitle = title.count { it == '\n' } >= 2
-            if (isThreeLineTitle) {
+            if (challenge.definition.type == DailyChallengeType.LEVEL_COMPLETED_WITHOUT_OBSTRUCTION) {
                 val titleWidth = min(
                     row.title.width,
                     row.rightSeparator.left - row.title.left - 6f
@@ -650,22 +676,20 @@ class DailyChallengesScreen(
                     bottom = row.title.bottom + 5f,
                     height = row.title.height - 13f
                 )
-                val lines = title.split('\n')
-                val lineHeight = titleArea.height / lines.size
-                lines.forEachIndexed { lineIndex, line ->
-                    val lineBounds = titleArea.copy(
-                        bottom = titleArea.bottom + lineHeight * (lines.lastIndex - lineIndex),
-                        height = lineHeight
-                    )
+                val titleLines = title.lines()
+                val lineHeight = titleArea.height / titleLines.size
+                titleLines.forEachIndexed { lineIndex, line ->
                     ui.drawRaisedDailyTextCentered(
                         line,
-                        lineBounds,
+                        titleArea.copy(
+                            bottom = titleArea.bottom + (titleLines.size - lineIndex - 1) * lineHeight,
+                            height = lineHeight
+                        ),
                         color = Color.WHITE,
-                        fontScale = 0.88f,
+                        fontScale = 0.68f,
                         maxWidth = titleWidth,
                         maxHeight = lineHeight,
-                        bold = true,
-                        leftAligned = false
+                        bold = true
                     )
                 }
             } else {
@@ -724,8 +748,8 @@ class DailyChallengesScreen(
                 display.claimLabel,
                 row.claim,
                 color = if (claimEnabled) Color.WHITE else Color.valueOf("E3EBF0"),
-                fontScale = 0.68f,
-                maxWidth = row.claim.width * 0.86f,
+                fontScale = 0.76f,
+                maxWidth = row.claim.width * 0.90f,
                 maxHeight = row.claim.height,
                 bold = true
             )
@@ -766,16 +790,23 @@ class DailyChallengesScreen(
             pressed = buttonPressed(current.adBonus)
         )
         ui.drawFittedSpriteExact("daily_challenge_assets/gift_red.png", current.adGift)
-        ui.drawRaisedDailyText(
-            wrapDailyChallengeText(adLabel, 20),
-            current.adLabel.left + current.adLabel.width / 2f,
-            current.adLabel.bottom + current.adLabel.height * 0.60f,
-            color = if (adBonusEnabled) Color.WHITE else Color.valueOf("E6DFF0"),
-            fontScale = 0.78f,
-            maxWidth = current.adLabel.width,
-            maxHeight = current.adLabel.height * 0.76f,
-            bold = true
-        )
+        val adLabelLines = wrapDailyChallengeText(adLabel, 14).lines()
+        val adLineStep = current.adLabel.height / (adLabelLines.size + 1)
+        val adLabelCenterX = current.adLabel.left + current.adLabel.width / 2f
+        adLabelLines.forEachIndexed { index, line ->
+            val baselineY = current.adLabel.bottom + current.adLabel.height * 0.62f +
+                ((adLabelLines.size - 1) / 2f - index) * adLineStep
+            ui.drawRaisedDailyText(
+                line,
+                adLabelCenterX,
+                baselineY,
+                color = if (adBonusEnabled) Color.WHITE else Color.valueOf("E6DFF0"),
+                fontScale = 1.08f,
+                maxWidth = Float.MAX_VALUE,
+                maxHeight = adLineStep * 0.9f,
+                bold = true
+            )
+        }
         ui.drawFittedSpriteExact(
             "daily_challenge_assets/btn_back.png",
             current.back,
@@ -826,9 +857,29 @@ class DailyChallengesScreen(
     private fun claimChallenge(challengeId: String) {
         val result = challenges.claim(challengeId)
         if (result.status == DailyClaimStatus.CLAIMED) playAudioCue(AudioCue.COIN_REWARD)
+        val day = challenges.today()
+        result.streakMilestonesAwarded.forEach { streakDays ->
+            val rewardCoins = DailyChallengeRepository.STREAK_MILESTONE_REWARDS
+                .first { it.streakDays == streakDays }
+                .rewardCoins
+            localNotificationGateway.notifyStreakMilestoneReached(
+                "${day.localDate}-day-$streakDays",
+                streakDays,
+                rewardCoins
+            )
+        }
+        localNotificationGateway.updateProgress(day.toLocalNotificationProgress())
         message = when (result.status) {
-            DailyClaimStatus.CLAIMED -> "+${result.coinsAwarded} coins added"
-            DailyClaimStatus.ALREADY_CLAIMED -> "Reward already claimed"
+            DailyClaimStatus.CLAIMED -> if (result.streakCoinsAwarded > 0) {
+                "+${result.coinsAwarded} challenge coins + ${result.streakCoinsAwarded} streak coins added"
+            } else {
+                "+${result.coinsAwarded} coins added"
+            }
+            DailyClaimStatus.ALREADY_CLAIMED -> if (result.streakCoinsAwarded > 0) {
+                "Reward already claimed; +${result.streakCoinsAwarded} streak coins added"
+            } else {
+                "Reward already claimed"
+            }
             DailyClaimStatus.OBJECTIVE_INCOMPLETE -> "Complete the objective to claim"
         }
     }

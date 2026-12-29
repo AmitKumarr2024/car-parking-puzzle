@@ -15,6 +15,7 @@ class PreferencesCoinWalletStore(
     override fun save(snapshot: CoinWalletSnapshot) {
         require(snapshot.balance >= 0)
         require(snapshot.firstCompletionRewardedLevels.all(String::isWalletIdentifier))
+        require(snapshot.processedCompletionIds.all(String::isWalletIdentifier))
         require(snapshot.processedOperationIds.all(String::isWalletIdentifier))
         require(snapshot.transactions.size <= CoinWallet.MAX_TRANSACTION_HISTORY)
         require(snapshot.lifetimeCoinsEarned >= 0L)
@@ -37,6 +38,7 @@ class PreferencesCoinWalletStore(
             OPERATIONS_KEY,
             snapshot.processedOperationIds.takeLast(CoinWallet.MAX_PROCESSED_OPERATION_IDS).joinToString("\n")
         )
+        preferences.putString(COMPLETION_IDS_KEY, snapshot.processedCompletionIds.sorted().joinToString("\n"))
         preferences.putString(
             TRANSACTIONS_KEY,
             snapshot.transactions.takeLast(CoinWallet.MAX_TRANSACTION_HISTORY).joinToString("\n") {
@@ -91,6 +93,17 @@ class PreferencesCoinWalletStore(
         val (operationIds, operationsWereRepaired) = readOperationIds(savedValues[OPERATIONS_KEY])
         val (transactions, transactionsWereRepaired) = readTransactions(savedValues[TRANSACTIONS_KEY])
         if (operationsWereRepaired || transactionsWereRepaired) changed = true
+        val (savedCompletionIds, completionIdsWereRepaired) =
+            readCompletionIds(savedValues[COMPLETION_IDS_KEY])
+        if (completionIdsWereRepaired) changed = true
+        val completionIds = savedCompletionIds + transactions.asSequence()
+            .filter {
+                it.kind == CoinTransactionKind.FIRST_COMPLETION_REWARD ||
+                    it.kind == CoinTransactionKind.REPLAY_COMPLETION_REWARD
+            }
+            .map { it.referenceId }
+            .toSet()
+        if (completionIds != savedCompletionIds) changed = true
         val recordedEarned = (savedValues[LIFETIME_EARNED_KEY] as? Long)?.takeIf { it >= 0L }
         val lifetimeCoinsEarned = recordedEarned ?: maxOf(
             balance.toLong(),
@@ -103,7 +116,8 @@ class PreferencesCoinWalletStore(
             firstCompletionRewardedLevels = firstRewardedLevels,
             processedOperationIds = operationIds,
             transactions = transactions,
-            lifetimeCoinsEarned = lifetimeCoinsEarned
+            lifetimeCoinsEarned = lifetimeCoinsEarned,
+            processedCompletionIds = completionIds
         )
         if (changed) save(recovered)
         return recovered
@@ -115,6 +129,14 @@ class PreferencesCoinWalletStore(
         val items = rawValue.split('\n').filter(String::isNotEmpty)
         val valid = items.filter(String::isWalletIdentifier).distinct()
             .takeLast(CoinWallet.MAX_PROCESSED_OPERATION_IDS)
+        return valid to (items.size != valid.size)
+    }
+
+    private fun readCompletionIds(rawValue: Any?): Pair<Set<String>, Boolean> {
+        if (rawValue == null) return emptySet<String>() to false
+        if (rawValue !is String) return emptySet<String>() to true
+        val items = rawValue.split('\n').filter(String::isNotEmpty)
+        val valid = items.filter(String::isWalletIdentifier).toSet()
         return valid to (items.size != valid.size)
     }
 
@@ -157,12 +179,13 @@ class PreferencesCoinWalletStore(
     private companion object {
         const val WALLET_VERSION_KEY = "coin-wallet-version"
         const val LEGACY_WALLET_VERSION = 0
-        const val CURRENT_WALLET_VERSION = 2
         const val WALLET_BALANCE_KEY = "coin-wallet-balance"
         const val LIFETIME_EARNED_KEY = "coin-wallet-lifetime-earned"
         const val FIRST_REWARD_PREFIX = "coin-wallet-first."
         const val OPERATIONS_KEY = "coin-wallet-operations"
+        const val COMPLETION_IDS_KEY = "coin-wallet-completions"
         const val TRANSACTIONS_KEY = "coin-wallet-transactions"
         const val STARS_PREFIX = "stars."
+        const val CURRENT_WALLET_VERSION = 3
     }
 }

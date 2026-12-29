@@ -2,6 +2,7 @@ package com.traffic.escape.compat
 
 import com.badlogic.gdx.files.FileHandle
 import com.traffic.escape.compat.data.LevelRepository
+import com.traffic.escape.compat.data.LevelProgressRepository
 import com.traffic.escape.compat.engine.PuzzleEngine
 import com.traffic.escape.compat.engine.MoveResult
 import com.traffic.escape.compat.model.LevelDifficulty
@@ -57,6 +58,7 @@ class LevelRepositoryTest {
         val levels = LevelRepository().loadAll(FileHandle(File(source.toURI()).parentFile))
 
         assertEquals(130, levels.size)
+        assertEquals(390, levels.size * LevelProgressRepository.MAX_STARS)
         assertEquals(
             (1..130).toList(),
             levels.map { it.id.substringAfterLast('-').toInt() },

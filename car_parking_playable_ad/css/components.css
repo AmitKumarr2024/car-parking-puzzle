@@ -1,0 +1,111 @@
+.eyebrow {
+  margin: 0;
+  color: var(--gold);
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .19em;
+  text-transform: uppercase;
+}
+
+.screen h1 {
+  margin: 3px 0 0;
+  font-size: clamp(1.55rem, 6vw, 2.15rem);
+  line-height: 1.08;
+  text-align: center;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, .3);
+}
+
+.art-button,
+.icon-button,
+.pause-button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.art-button img {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.art-button:active,
+.icon-button:active,
+.pause-button:active {
+  transform: scale(.96);
+  filter: brightness(1.08);
+}
+
+.primary-button,
+.secondary-button,
+.text-button {
+  min-height: 48px;
+  border-radius: 15px;
+  padding: 0 20px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.primary-button {
+  border: 1px solid rgba(255, 255, 255, .35);
+  color: #10203a;
+  background: linear-gradient(180deg, #ffe08a, #f3ad39);
+  box-shadow: 0 5px 0 #ab6a24, 0 10px 22px rgba(0, 0, 0, .24);
+}
+
+.secondary-button {
+  border: 1px solid rgba(255, 255, 255, .18);
+  color: var(--ink);
+  background: #273b58;
+}
+
+.text-button {
+  border: 1px solid rgba(255, 255, 255, .17);
+  color: var(--muted);
+  background: rgba(10, 20, 34, .55);
+}
+
+.primary-button:active,
+.secondary-button:active,
+.text-button:active {
+  transform: translateY(2px);
+  filter: brightness(1.1);
+}
+
+.small-note,
+.home-hint,
+.install-caption {
+  margin: 0;
+  color: var(--muted);
+  font-size: .84rem;
+  text-align: center;
+}
+
+.app-error {
+  position: absolute;
+  z-index: 10;
+  right: 12px;
+  bottom: max(12px, var(--safe-bottom));
+  left: 12px;
+  margin: 0;
+  border: 1px solid #ff887c;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: #fff;
+  background: #752a31;
+  font-size: .88rem;
+  text-align: center;
+}
+
+.ad-status {
+  min-height: 1.25em;
+  margin: 0;
+  color: var(--gold);
+  font-size: .78rem;
+  text-align: center;
+}

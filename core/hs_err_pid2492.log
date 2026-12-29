@@ -1,0 +1,224 @@
+#
+# There is insufficient memory for the Java Runtime Environment to continue.
+# Native memory allocation (malloc) failed to allocate 1048576 bytes. Error detail: AllocateHeap
+# Possible reasons:
+#   The system is out of physical RAM or swap space
+#   This process is running with CompressedOops enabled, and the Java Heap may be blocking the growth of the native heap
+# Possible solutions:
+#   Reduce memory load on the system
+#   Increase physical memory or swap space
+#   Check if swap backing store is full
+#   Decrease Java heap size (-Xmx/-Xms)
+#   Decrease number of Java threads
+#   Decrease Java thread stack sizes (-Xss)
+#   Set larger code cache with -XX:ReservedCodeCacheSize=
+#   JVM is running with Unscaled Compressed Oops mode in which the Java heap is
+#     placed in the first 4GB address space. The Java Heap base address is the
+#     maximum limit for the native heap growth. Please use -XX:HeapBaseMinAddress
+#     to set the Java Heap base and to place the Java Heap above 4GB virtual address.
+# This output file may be truncated or incomplete.
+#
+#  Out of Memory Error (allocation.cpp:44), pid=2492, tid=28540
+#
+# JRE version:  (17.0.21.1+2) (build )
+# Java VM: OpenJDK 64-Bit Server VM (17.0.21.1+2, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, windows-amd64)
+# No core dump will be written. Minidumps are not enabled by default on client versions of Windows
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: -Dorg.gradle.internal.worker.tmpdir=C:\Users\amitc\AppData\Local\Temp\traffic-puzzle-gradle-build\_core\tmp\test\work -Xmx512m -Dfile.encoding=UTF-8 -Duser.country=IN -Duser.language=en -Duser.variant -ea worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 3'
+
+Host: AMD Ryzen 7 4800H with Radeon Graphics         , 16 cores, 15G,  Windows 11 , 64 bit Build 26100 (10.0.26100.10248)
+Time: Mon Dec 28 10:19:22 2026 India Standard Time elapsed time: 0.041679 seconds (0d 0h 0m 0s)
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x0000020e3050dad0):  JavaThread "Unknown thread" [_thread_in_vm, id=28540, stack(0x000000d206300000,0x000000d206400000)]
+
+Stack: [0x000000d206300000,0x000000d206400000]
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+V  [jvm.dll+0x688aa9]
+V  [jvm.dll+0x83e665]
+V  [jvm.dll+0x8400de]
+V  [jvm.dll+0x840763]
+V  [jvm.dll+0x248b8f]
+V  [jvm.dll+0xa7c77]
+V  [jvm.dll+0x2dbce6]
+V  [jvm.dll+0x8114ef]
+V  [jvm.dll+0x36e781]
+V  [jvm.dll+0x7f00d5]
+V  [jvm.dll+0x3f436b]
+V  [jvm.dll+0x3f5e51]
+C  [jli.dll+0x52dc]
+C  [ucrtbase.dll+0x2cd30]
+C  [KERNEL32.DLL+0x2dda7]
+C  [ntdll.dll+0xc9c6c]
+
+
+---------------  P R O C E S S  ---------------
+
+Threads class SMR info:
+_java_thread_list=0x00007fff8adecf98, length=0, elements={
+}
+
+Java Threads: ( => current thread )
+
+Other Threads:
+
+=>0x0000020e3050dad0 (exited) JavaThread "Unknown thread" [_thread_in_vm, id=28540, stack(0x000000d206300000,0x000000d206400000)]
+
+Threads with active compile tasks:
+
+VM state: not at safepoint (not fully initialized)
+
+VM Mutex/Monitor currently owned by a thread: None
+
+Heap address: 0x0000000000000000, size: 0 MB, Compressed Oops mode: 32-bit
+
+CDS archive(s) mapped at: [0x0000000000000000-0x0000000000000000-0x0000000000000000), size 0, SharedBaseAddress: 0x0000000800000000, ArchiveRelocationMode: 1.
+Narrow klass base: 0x0000000000000000, Narrow klass shift: 0, Narrow klass range: 0x0
+
+GC Precious Log:
+<Empty>
+
+GC Heap History (0 events):
+No events
+
+Dll operation events (1 events):
+Event: 0.031 Loaded shared library C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\java.dll
+
+Deoptimization events (0 events):
+No events
+
+Classes loaded (0 events):
+No events
+
+Classes unloaded (0 events):
+No events
+
+Classes redefined (0 events):
+No events
+
+Internal exceptions (0 events):
+No events
+
+VM Operations (0 events):
+No events
+
+Memory protections (0 events):
+No events
+
+Nmethod flushes (0 events):
+No events
+
+Events (0 events):
+No events
+
+
+Dynamic libraries:
+0x00007ff6c57b0000 - 0x00007ff6c57be000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\java.exe
+0x00007ff884770000 - 0x00007ff8849dc000 	C:\WINDOWS\SYSTEM32\ntdll.dll
+0x00007ff882480000 - 0x00007ff88254b000 	C:\WINDOWS\System32\KERNEL32.DLL
+0x00007ff8819b0000 - 0x00007ff881db7000 	C:\WINDOWS\System32\KERNELBASE.dll
+0x00007ff8822b0000 - 0x00007ff8823fc000 	C:\WINDOWS\System32\ucrtbase.dll
+0x00007ff848a40000 - 0x00007ff848a58000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\jli.dll
+0x00007ff882d90000 - 0x00007ff882f6f000 	C:\WINDOWS\System32\USER32.dll
+0x00007ff848ce0000 - 0x00007ff848cfe000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\VCRUNTIME140.dll
+0x00007ff882280000 - 0x00007ff8822a7000 	C:\WINDOWS\System32\win32u.dll
+0x00007ff884160000 - 0x00007ff88418b000 	C:\WINDOWS\System32\GDI32.dll
+0x00007ff881fc0000 - 0x00007ff8820e9000 	C:\WINDOWS\System32\gdi32full.dll
+0x00007ff86b480000 - 0x00007ff86b711000 	C:\WINDOWS\WinSxS\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.10248_none_ea67dd6de0a52d58\COMCTL32.dll
+0x00007ff882840000 - 0x00007ff8828e9000 	C:\WINDOWS\System32\msvcrt.dll
+0x00007ff881f10000 - 0x00007ff881fb3000 	C:\WINDOWS\System32\msvcp_win.dll
+0x00007ff883560000 - 0x00007ff883591000 	C:\WINDOWS\System32\IMM32.DLL
+0x00007ff879290000 - 0x00007ff87929c000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\vcruntime140_1.dll
+0x00007ff8126d0000 - 0x00007ff81275d000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\msvcp140.dll
+0x00007fff8a2b0000 - 0x00007fff8af21000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\server\jvm.dll
+0x00007ff8835a0000 - 0x00007ff88365c000 	C:\WINDOWS\System32\ADVAPI32.dll
+0x00007ff882f90000 - 0x00007ff883038000 	C:\WINDOWS\System32\sechost.dll
+0x00007ff883670000 - 0x00007ff883788000 	C:\WINDOWS\System32\RPCRT4.dll
+0x00007ff8834d0000 - 0x00007ff883550000 	C:\WINDOWS\System32\WS2_32.dll
+0x00007ff881740000 - 0x00007ff88179e000 	C:\WINDOWS\SYSTEM32\POWRPROF.dll
+0x00007ff874db0000 - 0x00007ff874de6000 	C:\WINDOWS\SYSTEM32\WINMM.dll
+0x00007ff8790e0000 - 0x00007ff8790eb000 	C:\WINDOWS\SYSTEM32\VERSION.dll
+0x00007ff881720000 - 0x00007ff881735000 	C:\WINDOWS\SYSTEM32\UMPDC.dll
+0x00007ff880580000 - 0x00007ff88059b000 	C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+0x00007ff86d7d0000 - 0x00007ff86d7da000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\jimage.dll
+0x00007ff877420000 - 0x00007ff87766c000 	C:\WINDOWS\SYSTEM32\DBGHELP.DLL
+0x00007ff8841e0000 - 0x00007ff884585000 	C:\WINDOWS\System32\combase.dll
+0x00007ff882c50000 - 0x00007ff882d2a000 	C:\WINDOWS\System32\OLEAUT32.dll
+0x00007ff869570000 - 0x00007ff8695ab000 	C:\WINDOWS\SYSTEM32\dbgcore.DLL
+0x00007ff8818f0000 - 0x00007ff88199c000 	C:\WINDOWS\System32\bcryptPrimitives.dll
+0x00007ff8409a0000 - 0x00007ff8409c5000 	C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\java.dll
+
+dbghelp: loaded successfully - version: 4.0.5 - missing functions: none
+symbol engine: initialized successfully - sym options: 0x614 - pdb path: .;C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin;C:\WINDOWS\SYSTEM32;C:\WINDOWS\WinSxS\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.10248_none_ea67dd6de0a52d58;C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin\server
+
+VM Arguments:
+jvm_args: -Dorg.gradle.internal.worker.tmpdir=C:\Users\amitc\AppData\Local\Temp\traffic-puzzle-gradle-build\_core\tmp\test\work -Xmx512m -Dfile.encoding=UTF-8 -Duser.country=IN -Duser.language=en -Duser.variant -ea 
+java_command: worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 3'
+java_class_path (initial): C:\\Users\\amitc\\.gradle\\caches\\8.13\\workerMain\\gradle-worker.jar;C:\\Users\\amitc\\AppData\\Local\\Temp\\traffic-puzzle-gradle-build\\_core\\classes\\kotlin\\test;C:\\Users\\amitc\\AppData\\Local\\Temp\\traffic-puzzle-gradle-build\\_core\\resources\\test;C:\\Users\\amitc\\AppData\\Local\\Temp\\traffic-puzzle-gradle-build\\_core\\classes\\kotlin\\main;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\com.badlogicgames.gdx\\gdx-freetype\\1.14.2\\801b423a6640ca06604f9262160ebc9a8b741a94\\gdx-freetype-1.14.2.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\com.badlogicgames.gdx\\gdx\\1.14.2\\919153aed4ce12001e86c38ac3dc5cdfe1954898\\gdx-1.14.2.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.jetbrains.kotlin\\kotlin-test-junit5\\2.2.21\\6f1a0ba78b3080f14cbfa448235e5eca2bc31d36\\kotlin-test-junit5-2.2.21.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.jetbrains.kotlin\\kotlin-test\\2.2.21\\44f2e0643410431fd067bff8bee01df344a8d204\\kotlin-test-2.2.21.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.jetbrains.kotlin\\kotlin-stdlib\\2.2.21\\fa374a986e128314c3db00a20aae55f72a258511\\kotlin-stdlib-2.2.21.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.junit.jupiter\\junit-jupiter-engine\\5.11.4\\dc10ec209623986a68ea07f67cdc7d2a65a60355\\junit-jupiter-engine-5.11.4.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.junit.jupiter\\junit-jupiter-params\\5.11.4\\e4c86fbe2a39c60c6b87260ef7f7e7c1a1906481\\junit-jupiter-params-5.11.4.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.junit.jupiter\\junit-jupiter-api\\5.11.4\\308315b28e667db4091b2ba1f7aa220d1ddadb97\\junit-jupiter-api-5.11.4.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org.junit.platform\\junit-platform-launcher\\1.11.4\\3d83c201899d8c5e74e1a5d628eab900342a0e48\\junit-platform-launcher-1.11.4.jar;C:\\Users\\amitc\\.gradle\\caches\\modules-2\\files-2.1\\org
+Launcher Type: SUN_STANDARD
+
+[Global flags]
+     intx CICompilerCount                          = 12                                        {product} {ergonomic}
+     uint ConcGCThreads                            = 3                                         {product} {ergonomic}
+     uint G1ConcRefinementThreads                  = 13                                        {product} {ergonomic}
+   size_t G1HeapRegionSize                         = 1048576                                   {product} {ergonomic}
+    uintx GCDrainStackTargetSize                   = 64                                        {product} {ergonomic}
+   size_t InitialHeapSize                          = 260046848                                 {product} {ergonomic}
+   size_t MarkStackSize                            = 4194304                                   {product} {ergonomic}
+   size_t MaxHeapSize                              = 536870912                                 {product} {command line}
+   size_t MinHeapDeltaBytes                        = 1048576                                   {product} {ergonomic}
+   size_t MinHeapSize                              = 8388608                                   {product} {ergonomic}
+    uintx NonNMethodCodeHeapSize                   = 7602480                                {pd product} {ergonomic}
+    uintx NonProfiledCodeHeapSize                  = 122027880                              {pd product} {ergonomic}
+    uintx ProfiledCodeHeapSize                     = 122027880                              {pd product} {ergonomic}
+    uintx ReservedCodeCacheSize                    = 251658240                              {pd product} {ergonomic}
+     bool SegmentedCodeCache                       = true                                      {product} {ergonomic}
+   size_t SoftMaxHeapSize                          = 536870912                              {manageable} {ergonomic}
+     bool UseCompressedClassPointers               = true                           {product lp64_product} {ergonomic}
+     bool UseCompressedOops                        = true                           {product lp64_product} {ergonomic}
+     bool UseG1GC                                  = true                                      {product} {ergonomic}
+     bool UseLargePagesIndividualAllocation        = false                                  {pd product} {ergonomic}
+
+Logging:
+Log output configuration:
+ #0: stdout all=warning uptime,level,tags
+ #1: stderr all=off uptime,level,tags
+
+Environment Variables:
+JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot
+CLASSPATH=D:\Amit\A Developer\Android\game\project traffic puzzle\\gradle\wrapper\gradle-wrapper.jar
+PATH=C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin;C:\Program Files\Common Files\Oracle\Java\javapath;C:\Program Files\ImageMagick-7.1.2-Q16-HDRI;C:\Python313\Scripts\;C:\Python313\;C:\Python312\Scripts\;C:\Python312\;C:\Program Files (x86)\Common Files\Intel\Shared Libraries\redist\intel64\compiler;C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common;C:\Program Files\dotnet\;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0\;C:\WINDOWS\System32\OpenSSH\;C:\Program Files (x86)\Java\jre1.8.0_341\bin;C:\ProgramData\chocolatey\bin;C:\Program Files\MongoDB\Server\7.0\bin;C:\Program Files\NVIDIA Corporation\NVIDIA App\NvDLISR;C:\Program Files\nodejs\;C:\Program Files\WSL\;C:\Program Files\Git\cmd;C:\Program Files\Pandoc\;C:\Android\Sdk\cmdline-tools\latest\bin;C:\Android\Sdk\platform-tools;C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot\bin;C:\Users\amitc\AppData\Local\Microsoft\WindowsApps;C:\Users\amitc\AppData\Local\Programs\Microsoft VS Code\bin;C:\Users\amitc\AppData\Local\GitHubDesktop\bin;C:\Users\amitc\AppData\Local\Programs\mongosh\;;C:\Users\amitc\AppData\Local\Programs\Ollama;C:\Users\amitc\AppData\Local\Programs\Microsoft VS Code\bin\copilot-shim;C:\Users\amitc\AppData\Roaming\npm;C:\Users\amitc\AppData\Local\Programs\DockerDesktop\resources\bin;c:\Users\amitc\AppData\Local\Programs\Microsoft VS Code\5333c1dd67\resources\app\node_modules.asar.unpacked\@vscode\ripgrep-universal\bin\win32-x64;c:\Users\amitc\AppData\Local\Programs\Microsoft VS Code\5333c1dd67\resources\app\node_modules.asar.unpacked\@microsoft\copilot-sdk-win32-x64\ripgrep\bin\win32-x64
+USERNAME=amitc
+OS=Windows_NT
+PROCESSOR_IDENTIFIER=AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD
+TMP=C:\Users\amitc\AppData\Local\Temp
+TEMP=C:\Users\amitc\AppData\Local\Temp
+
+
+
+Periodic native trim disabled
+
+
+---------------  S Y S T E M  ---------------
+
+OS:
+ Windows 11 , 64 bit Build 26100 (10.0.26100.10248)
+OS uptime: 0 days 2:48 hours
+Hyper-V role detected
+
+CPU: total 16 (initial active 16) (16 cores per cpu, 2 threads per core) family 23 model 96 stepping 1 microcode 0x8600106, cx8, cmov, fxsr, ht, mmx, 3dnowpref, sse, sse2, sse3, ssse3, sse4a, sse4.1, sse4.2, popcnt, lzcnt, tsc, tscinvbit, avx, avx2, aes, clmul, bmi1, bmi2, adx, sha, fma, vzeroupper, clflush, clflushopt, hv
+Processor Information for all 16 processors :
+  Max Mhz: 2901, Current Mhz: 2901, Mhz Limit: 2901
+
+Memory: 4k page, system-wide physical 15789M (919M free)
+TotalPageFile size 32772M (AvailPageFile size 4M)
+current process WorkingSet (physical memory assigned to process): 12M, peak: 12M
+current process commit charge ("private bytes"): 17M, peak: 18M
+
+vm_info: OpenJDK 64-Bit Server VM (17.0.21.1+2) for windows-amd64 JRE (17.0.21.1+2), built on Nov 18 2026 00:32:11 by "admin" with MS VC++ 17.12 (VS2022)
+
+END.

@@ -9,6 +9,7 @@ import com.traffic.escape.compat.data.CoinTransactionKind
 import com.traffic.escape.compat.data.CoinWalletRepository
 import com.traffic.escape.compat.data.DailyAdBonusStatus
 import com.traffic.escape.compat.data.DailyChallengeRepository
+import com.traffic.escape.compat.data.levelRunVehicleExitEventId
 import com.traffic.escape.compat.data.DailyChallengeDefinition
 import com.traffic.escape.compat.data.DailyChallengeProgress
 import com.traffic.escape.compat.data.DailyChallengeType
@@ -48,11 +49,15 @@ class DailyChallengesTest {
         )
         assertTrue(repository.recordLevelCompletion("run-1-complete", 30_000L, true))
         assertFalse(repository.recordLevelCompletion("run-1-complete", 30_000L, true))
-        assertEquals(DailyClaimStatus.CLAIMED, repository.claim("daily-levels").status)
+        val claim = repository.claim("daily-levels")
+        assertEquals(DailyClaimStatus.CLAIMED, claim.status)
+        assertEquals(5, claim.streakCoinsAwarded)
+        assertEquals(listOf(1), claim.streakMilestonesAwarded)
         assertEquals(DailyClaimStatus.ALREADY_CLAIMED, repository.claim("daily-levels").status)
 
         val wallet = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
-        assertEquals(20, wallet.balance)
+        assertEquals(25, wallet.balance)
+        assertEquals(CoinTransactionKind.DAILY_CHALLENGE_REWARD, wallet.transactions.first().kind)
         assertEquals(CoinTransactionKind.DAILY_CHALLENGE_REWARD, wallet.transactions.last().kind)
     }
 
@@ -121,17 +126,76 @@ class DailyChallengesTest {
         val firstRun = createRepository(clock, preferences)
         firstRun.recordLevelCompletion("persisted-level-event", 40_000L, true)
         firstRun.recordVehicleExit("persisted-exit-event")
-        firstRun.claim("daily-levels")
+        val firstClaim = firstRun.claim("daily-levels")
 
         val restored = createRepository(clock, preferences)
         val day = restored.today()
 
         assertTrue(day.challenges.first { it.definition.id == "daily-levels" }.claimed)
         assertEquals(1, day.streakCount)
+        assertEquals(setOf(1), day.claimedStreakMilestoneDays)
         assertEquals(1, progress(day, "daily-levels"))
         assertFalse(restored.recordLevelCompletion("persisted-level-event", 40_000L, true))
-        assertEquals(DailyClaimStatus.ALREADY_CLAIMED, restored.claim("daily-levels").status)
-        assertEquals(20, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
+        val repeatedClaim = restored.claim("daily-levels")
+        assertEquals(DailyClaimStatus.ALREADY_CLAIMED, repeatedClaim.status)
+        assertEquals(0, repeatedClaim.streakCoinsAwarded)
+        assertEquals(5, firstClaim.streakCoinsAwarded)
+        assertEquals(25, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
+    }
+
+    @Test
+    fun `streak milestones pay configured amounts once and persist through the full week`() {
+        val clock = ManualDailyClock("2025-04-20")
+        val preferences = MemoryPreferences()
+        val repository = createRepository(clock, preferences)
+        val expectedRewards = mapOf(1 to 5, 3 to 15, 5 to 25, 7 to 50)
+
+        for (day in 1..7) {
+            val eventId = "milestone-day-$day"
+            repository.recordLevelCompletion("$eventId-complete", 30_000L, true)
+            val result = repository.claim("daily-levels")
+
+            assertEquals(DailyClaimStatus.CLAIMED, result.status)
+            assertEquals(expectedRewards[day] ?: 0, result.streakCoinsAwarded)
+            assertEquals(expectedRewards[day]?.let { listOf(day) } ?: emptyList(), result.streakMilestonesAwarded)
+            clock.advanceDays(1)
+        }
+
+        val restored = createRepository(clock, preferences)
+        assertEquals(7, restored.today().streakCount)
+        assertEquals(setOf(1, 3, 5, 7), restored.today().claimedStreakMilestoneDays)
+        assertEquals(
+            95,
+            CoinWalletRepository(PreferencesCoinWalletStore(preferences)).transactions
+                .filter { it.referenceId.startsWith("streak-") }
+                .sumOf { it.delta }
+        )
+    }
+
+    @Test
+    fun `a genuinely new streak cycle can earn each milestone again`() {
+        val clock = ManualDailyClock("2025-04-30")
+        val preferences = MemoryPreferences()
+        val repository = createRepository(clock, preferences)
+
+        repository.recordLevelCompletion("cycle-one-complete", 30_000L, true)
+        assertEquals(5, repository.claim("daily-levels").streakCoinsAwarded)
+        assertEquals(0, repository.claim("daily-levels").streakCoinsAwarded)
+
+        clock.advanceDays(2)
+        assertEquals(0, repository.today().streakCount)
+        repository.recordLevelCompletion("cycle-two-complete", 30_000L, true)
+        val secondCycle = repository.claim("daily-levels")
+
+        assertEquals(1, repository.today().streakCount)
+        assertEquals(5, secondCycle.streakCoinsAwarded)
+        assertEquals(1, secondCycle.streakMilestonesAwarded.single())
+        assertEquals(
+            10,
+            CoinWalletRepository(PreferencesCoinWalletStore(preferences)).transactions
+                .filter { it.referenceId.endsWith("-1") && it.referenceId.startsWith("streak-") }
+                .sumOf { it.delta }
+        )
     }
 
     @Test
@@ -153,8 +217,10 @@ class DailyChallengesTest {
     fun `vehicle exits count only unique authoritative event ids`() {
         val repository = createRepository(ManualDailyClock("2025-05-02"))
 
-        repeat(5) { index -> repository.recordVehicleExit("run-exit-$index") }
-        assertFalse(repository.recordVehicleExit("run-exit-0"))
+        repeat(5) { index ->
+            repository.recordVehicleExit(levelRunVehicleExitEventId("run-$index", "vehicle-1"))
+        }
+        assertFalse(repository.recordVehicleExit(levelRunVehicleExitEventId("run-0", "vehicle-1")))
 
         assertEquals(5, progress(repository, "daily-vehicles"))
     }
@@ -173,7 +239,7 @@ class DailyChallengesTest {
         assertEquals(DailyAdBonusStatus.ALREADY_CLAIMED, repository.claimAdBonus())
 
         val wallet = CoinWalletRepository(PreferencesCoinWalletStore(preferences))
-        assertEquals(30, wallet.balance)
+        assertEquals(35, wallet.balance)
         assertEquals(CoinTransactionKind.REWARDED_AD_REWARD, wallet.transactions.last().kind)
     }
 
@@ -233,7 +299,7 @@ class DailyChallengesTest {
         )
         assertTrue(restored.today().adBonusClaimed)
         assertEquals(0, restored.today().adBonusClaimsRemaining)
-        assertEquals(40, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
+        assertEquals(45, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
     }
 
     @Test
@@ -271,7 +337,7 @@ class DailyChallengesTest {
         assertEquals(2, boosters.inventory.clearPath)
         assertEquals(1, boosters.inventory.slowMotion)
         assertEquals(4, recovered.today().challenges.size)
-        assertEquals(1, preferences.getInteger("daily-challenges.version"))
+        assertEquals(DailyChallengeRepository.CURRENT_DAILY_CHALLENGE_VERSION, preferences.getInteger("daily-challenges.version"))
     }
 
     @Test
@@ -285,7 +351,7 @@ class DailyChallengesTest {
         assertEquals(DailyClaimStatus.CLAIMED, repository.claim("daily-levels").status)
 
         assertEquals(RewardedAdResult.UNAVAILABLE, result)
-        assertEquals(20, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
+        assertEquals(25, CoinWalletRepository(PreferencesCoinWalletStore(preferences)).balance)
     }
 
     @Test
@@ -370,6 +436,18 @@ class DailyChallengesTest {
     }
 
     @Test
+    fun `daily bonus button labels stack cleanly for the footer button`() {
+        assertEquals(
+            listOf("CLAIM REWARD", "FIRST"),
+            wrapDailyChallengeText("CLAIM REWARD FIRST", 14).lines()
+        )
+        assertEquals(
+            listOf("CLAIM A", "CHALLENGE", "FIRST"),
+            wrapDailyChallengeText("CLAIM A CHALLENGE FIRST", 14).lines()
+        )
+    }
+
+    @Test
     fun `blocked move challenge title uses concise lines and preserves both conditions`() {
         val lines = dailyChallengeTitleText(
             type = DailyChallengeType.LEVEL_COMPLETED_WITHOUT_OBSTRUCTION,
@@ -378,7 +456,7 @@ class DailyChallengesTest {
         ).lines()
 
         assertEquals(
-            listOf("FINISH A LEVEL", "NO BLOCKED MOVES", "NO ROLLBACKS"),
+            listOf("COMPLETE A LEVEL", "NO BLOCKED MOVES", "OR ROLLBACKS"),
             lines
         )
         assertTrue(lines.all { it.length <= 24 })
@@ -399,6 +477,10 @@ class DailyChallengesTest {
             dailyStreakMilestoneVisualState(streakCount = 3, milestone = 3)
         )
         assertEquals(
+            DailyStreakMilestoneVisualState.CLAIMED,
+            dailyStreakMilestoneVisualState(streakCount = 3, milestone = 3, rewardClaimed = true)
+        )
+        assertEquals(
             DailyStreakMilestoneVisualState.LOCKED,
             dailyStreakMilestoneVisualState(streakCount = 3, milestone = 5)
         )
@@ -413,16 +495,45 @@ class DailyChallengesTest {
         assertEquals(117f, design.topBack.width)
         assertEquals(82f, design.topBack.height)
         assertEquals(428f, design.calendar.left)
-        assertEquals(22f, 1619f - design.calendar.top)
-        assertEquals(608f, design.coinBalance.left)
+        assertEquals(2f, 1619f - design.calendar.top)
+        assertEquals(6f, design.calendar.bottom - design.titleBadge.top)
+        assertEquals(588f, design.coinBalance.left)
+        assertEquals(358f, design.coinBalance.width)
+        assertTrue(design.coinText.left - design.coinIcon.right >= 10f)
+        assertTrue(design.coinPlus.left - design.coinText.right >= 10f)
+        assertEquals(
+            design.coinIcon.bottom + design.coinIcon.height / 2f,
+            design.coinText.bottom + design.coinText.height / 2f
+        )
+        assertEquals(
+            design.coinIcon.bottom + design.coinIcon.height / 2f,
+            design.coinPlus.bottom + design.coinPlus.height / 2f
+        )
         assertEquals(32f, 1619f - design.coinBalance.top)
-        assertEquals(178f, design.titleBadge.left)
-        assertEquals(134f, 1619f - design.titleBadge.top)
+        assertEquals(201f, design.titleBadge.left)
+        assertEquals(112f, 1619f - design.titleBadge.top)
+        assertEquals(570f, design.titleBadge.width)
+        assertEquals(188f, design.titleBadge.height)
+        assertEquals(7f, design.titleBadge.bottom - design.streak.top)
         assertEquals(189f, design.streak.left)
         assertEquals(307f, 1619f - design.streak.top)
         assertEquals(36f, design.milestoneTrack.left)
         assertEquals(393f, 1619f - design.milestoneTrack.top)
-        assertEquals(listOf(597f, 783f, 966f, 1153f), design.rows.map { 1619f - it.card.top })
+        assertEquals(190f, design.milestoneTrack.height)
+        assertTrue(design.milestoneLabels.all { it.width == 128f && it.height == 94f })
+        assertTrue(
+            design.milestoneLabels.zipWithNext().all { (left, right) ->
+                left.right < right.left
+            }
+        )
+        assertEquals(listOf(597f, 785f, 973f, 1161f), design.rows.map { 1619f - it.card.top })
+        assertTrue(design.rows.all { it.card.height == 176f })
+        assertTrue(
+            design.rows.zipWithNext().all { (topRow, bottomRow) ->
+                (1619f - bottomRow.card.top) - (1619f - topRow.card.top) -
+                    topRow.card.height == 12f
+            }
+        )
         assertEquals(22f, design.adBonus.left)
         assertEquals(1411f, 1619f - design.adBonus.top)
         assertEquals(546f, design.back.left)
@@ -488,6 +599,22 @@ class DailyChallengesTest {
                 assertTrue(bounds.left >= 0f && bounds.bottom >= 0f)
                 assertTrue(bounds.right <= width && bounds.top <= height)
             }
+            if (width to height in listOf(
+                    320f to 568f,
+                    360f to 800f,
+                    720f to 1600f,
+                    1280f to 720f
+                )
+            ) {
+                touchBounds.forEachIndexed { index, bounds ->
+                    touchBounds.drop(index + 1).forEach { other ->
+                        assertFalse(
+                            overlaps(bounds, other),
+                            "Action touch targets overlap for $width x $height."
+                        )
+                    }
+                }
+            }
             layout.rows.forEach { row ->
                 assertTrue(row.claimTouch.width >= target)
                 assertTrue(row.claimTouch.height >= target)
@@ -505,9 +632,17 @@ class DailyChallengesTest {
                 assertTrue(row.title.right <= row.rightSeparator.left)
                 assertTrue(row.rightSeparator.right <= row.rewardIcon.left)
                 assertTrue(row.rewardLabel.right <= row.claim.left)
+                assertEquals(row.title.left, row.progressText.left)
+                assertEquals(row.title.width, row.progressText.width)
+                assertEquals(row.title.left, row.progressBar.left)
+                assertEquals(row.title.width, row.progressBar.width)
+                assertTrue(row.title.left - row.leftSeparator.right <= row.card.width * 0.007f)
+                assertTrue(row.rightSeparator.left - row.title.right <= row.card.width * 0.007f)
             }
             assertFalse(overlaps(layout.titleBadge, layout.coinBalance))
             assertFalse(overlaps(layout.titleBadge, layout.topBack))
+            assertEquals(layout.adBonus.height, layout.back.height)
+            assertEquals(layout.adBonus.top, layout.back.top)
             assertTrue(layout.adBonus.right <= layout.back.left)
         }
     }
