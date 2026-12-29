@@ -33,3 +33,17 @@
 ## Not covered
 
 This record does not cover physical-device visual acceptance, Play Console policy declarations, track eligibility, or publication. The AAB build and local checks alone do not establish production release readiness.
+
+## Follow-up build: minimum SDK 24 and version code 2
+
+**Build date:** 2026-12-29
+
+- Changed Android `minSdk` from 23 to 24 and `versionCode` from 1 to 2. `targetSdk` remains 36 and `versionName` remains `1.0.0`.
+- `:android:validateReleaseAdMobIds` and `:android:validateReleaseSigning` passed. `:android:bundleRelease` succeeded and signed the bundle using the configured external release JKS.
+- `:core:test --rerun-tasks` passed; all five actionable tasks executed and the build completed successfully.
+- The decoded AAB manifest verified package `com.traffic.escape.compat`, `minSdk` 24, `targetSdk` 36, version code 2, version name `1.0.0`, release AdMob App ID matching local configuration, and non-debuggable configuration.
+- Official bundletool validation passed. `jarsigner` verified the bundle signature and expected signer identity; the earlier PKIX certificate-chain trust warning also remains present.
+- Google test AdMob IDs and local signing/configuration files were absent from the bundle; configured release ad-unit values were present.
+- **Artifact:** `android/build/outputs/bundle/release/android-release.aab` (**73,599,573 bytes; 70.19 MiB**).
+
+Additional non-blocking build warnings observed: the installed SDK tooling encountered SDK XML version 4 while supporting up to version 3; Gradle again warned about configuration-time resolution of the four native configurations; and `AndroidLauncher.kt` reported a deprecated API use.
