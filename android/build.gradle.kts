@@ -57,9 +57,16 @@ val subscriptionApiBaseUrl = providers.gradleProperty("SUBSCRIPTION_API_BASE_URL
     .orElse("")
     .get()
     .trim()
+val localReleaseSigningProperties = Properties().apply {
+    val signingPropertiesFile = project.file("keystore.properties")
+    if (signingPropertiesFile.isFile) {
+        signingPropertiesFile.inputStream().use { load(it) }
+    }
+}
 fun releaseSigningValue(name: String): String =
     providers.gradleProperty(name)
         .orElse(providers.environmentVariable(name))
+        .orElse(localReleaseSigningProperties.getProperty(name, ""))
         .orElse("")
         .get()
         .trim()
@@ -154,6 +161,14 @@ val validateReleaseSigning by tasks.registering {
         if (releaseSigningPartiallyConfigured) {
             throw GradleException(
                 "Release signing needs all four ANDROID_RELEASE_* values or none of them."
+            )
+        }
+        if (!releaseSigningConfigured) {
+            throw GradleException(
+                "Release signing is not configured. Set ANDROID_RELEASE_STORE_FILE, " +
+                    "ANDROID_RELEASE_STORE_PASSWORD, ANDROID_RELEASE_KEY_ALIAS, and " +
+                    "ANDROID_RELEASE_KEY_PASSWORD in Gradle properties, environment variables, " +
+                    "or android/keystore.properties."
             )
         }
         if (releaseSigningConfigured && !file(releaseStoreFile).isFile) {
@@ -464,9 +479,9 @@ android {
 
     defaultConfig {
         applicationId = "com.traffic.escape.compat"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0.0"
         buildConfigField("String", "DEVELOPER_CREDIT", "\"dailyseeto.com\"")
         buildConfigField("boolean", "ADMOB_USE_DUMMY_ADS", "false")
