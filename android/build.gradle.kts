@@ -44,11 +44,13 @@ fun releaseAdMobValue(name: String): String =
         .get()
         .trim()
 val releaseAdMobAppId = releaseAdMobValue("ADMOB_APP_ID")
+val releaseAdMobPublisherId = releaseAdMobValue("ADMOB_PUBLISHER_ID")
 val releaseRewardedAdUnitId = releaseAdMobValue("ADMOB_REWARDED_AD_UNIT_ID")
 val releaseBannerAdUnitId = releaseAdMobValue("ADMOB_BANNER_AD_UNIT_ID")
 val releaseInterstitialAdUnitId = releaseAdMobValue("ADMOB_INTERSTITIAL_AD_UNIT_ID")
 val adMobAppIdPattern = Regex("^ca-app-pub-[0-9]{16}~[0-9]{10}$")
 val adMobAdUnitIdPattern = Regex("^ca-app-pub-[0-9]{16}/[0-9]{10}$")
+val adMobPublisherIdPattern = Regex("^pub-([0-9]{16})$")
 val adMobPublisherPattern = Regex("^ca-app-pub-([0-9]{16})[~/][0-9]{10}$")
 val subscriptionApiBaseUrl = providers.gradleProperty("SUBSCRIPTION_API_BASE_URL")
     .orElse(providers.environmentVariable("SUBSCRIPTION_API_BASE_URL"))
@@ -85,18 +87,28 @@ val validateReleaseAdMobIds by tasks.registering {
         if (configuredIds.any(String::isBlank)) {
             val missingIds = listOf(
                 "ADMOB_APP_ID" to releaseAdMobAppId,
+                "ADMOB_PUBLISHER_ID" to releaseAdMobPublisherId,
                 "ADMOB_REWARDED_AD_UNIT_ID" to releaseRewardedAdUnitId,
                 "ADMOB_BANNER_AD_UNIT_ID" to releaseBannerAdUnitId,
                 "ADMOB_INTERSTITIAL_AD_UNIT_ID" to releaseInterstitialAdUnitId
             ).filter { (_, value) -> value.isBlank() }.map { (name, _) -> name }
             throw GradleException(
                 "Missing required Release AdMob IDs: ${missingIds.joinToString()}. " +
-                    "Set them in root local.properties or as secure environment variables."
+                    "Get ADMOB_PUBLISHER_ID from your AdMob account details, " +
+                    "ADMOB_APP_ID from AdMob Console > Apps > your app > App settings, " +
+                    "get rewarded, banner, and interstitial IDs from Apps > your app > Ad units. " +
+                    "Set them in root local.properties or as secure environment variables. " +
+                    "Google test IDs are not valid for release."
             )
         }
         if (configuredIds.any { it.startsWith(googleTestAdMobPublisherId) }) {
             throw GradleException("Google test AdMob IDs must not be used in release builds.")
         }
+        val expectedPublisherId = adMobPublisherIdPattern
+            .matchEntire(releaseAdMobPublisherId)
+            ?.groupValues
+            ?.get(1)
+            ?: throw GradleException("The release AdMob Publisher ID is malformed.")
         if (releaseAdMobAppId.isNotBlank() && !adMobAppIdPattern.matches(releaseAdMobAppId)) {
             throw GradleException("The release AdMob App ID is malformed.")
         }
@@ -119,8 +131,10 @@ val validateReleaseAdMobIds by tasks.registering {
             .filter(String::isNotBlank)
             .mapNotNull { adMobPublisherPattern.matchEntire(it)?.groupValues?.get(1) }
             .toSet()
-        if (publishers.size > 1) {
-            throw GradleException("Release AdMob IDs must use the same publisher account.")
+        if (publishers.size > 1 || publishers.any { it != expectedPublisherId }) {
+            throw GradleException(
+                "Release AdMob IDs must match the configured ADMOB_PUBLISHER_ID."
+            )
         }
         if (subscriptionApiBaseUrl.isNotBlank()) {
             val endpoint = try {
@@ -505,24 +519,13 @@ android {
             applicationIdSuffix = ".profiling"
             versionNameSuffix = "-profiling"
             isDebuggable = false
-            manifestPlaceholders["admobAppId"] = googleTestAdMobAppId
+            manifestPlaceholders["admobAppId"] = ""
+            buildConfigField("boolean", "ADMOB_USE_DUMMY_ADS", "true")
             buildConfigField("boolean", "PERFORMANCE_PROFILING", "true")
-            buildConfigField("String", "ADMOB_APP_ID", buildConfigLiteral(googleTestAdMobAppId))
-            buildConfigField(
-                "String",
-                "ADMOB_REWARDED_AD_UNIT_ID",
-                buildConfigLiteral(googleTestRewardedAdUnitId)
-            )
-            buildConfigField(
-                "String",
-                "ADMOB_BANNER_AD_UNIT_ID",
-                buildConfigLiteral(googleTestBannerAdUnitId)
-            )
-            buildConfigField(
-                "String",
-                "ADMOB_INTERSTITIAL_AD_UNIT_ID",
-                buildConfigLiteral(googleTestInterstitialAdUnitId)
-            )
+            buildConfigField("String", "ADMOB_APP_ID", buildConfigLiteral(""))
+            buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", buildConfigLiteral(""))
+            buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", buildConfigLiteral(""))
+            buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", buildConfigLiteral(""))
         }
         getByName("release") {
             manifestPlaceholders["admobAppId"] = releaseAdMobAppId

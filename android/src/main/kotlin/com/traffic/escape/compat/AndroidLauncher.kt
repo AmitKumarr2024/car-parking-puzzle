@@ -55,10 +55,12 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
             useImmersiveMode = true
             numSamples = 4
         }
-        val adConfiguration = if (BuildConfig.DEBUG) {
-            AdConfiguration.development(BuildConfig.ADMOB_USE_DUMMY_ADS)
-        } else {
-            AdConfiguration.production()
+        val adConfiguration = when {
+            BuildConfig.DEBUG ->
+                AdConfiguration.development(BuildConfig.ADMOB_USE_DUMMY_ADS)
+            BuildConfig.PERFORMANCE_PROFILING ->
+                AdConfiguration.development(useDummyAds = true)
+            else -> AdConfiguration.production()
         }
         val adGateway: DailyRewardAdsGateway = if (adConfiguration.useDummyAds) {
             DummyAdManager()
