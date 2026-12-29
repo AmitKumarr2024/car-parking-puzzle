@@ -1404,6 +1404,7 @@ class NavigationAndLayoutTest {
                     assertTrue(status.progressLabel.top <= status.lockIcon.bottom)
                     assertTrue(status.progressBar.bottom >= row.bottom)
                     assertTrue(status.progressBar.top <= status.progressLabel.bottom)
+                    assertTrue(status.progressBar.height >= row.height * 0.2f)
                 }
                 listOf(layout.previous, layout.back, layout.next).forEach {
                     assertTrue(it.left >= layout.achievementPanel.left)
@@ -1436,8 +1437,6 @@ class NavigationAndLayoutTest {
             "ui/awards/icon-calendar.png",
             "ui/awards/indicator-claimed.png",
             "ui/awards/indicator-locked.png",
-            "ui/awards/progress-track.png",
-            "ui/awards/progress-fill.png",
             "ui/awards/value-pill.png",
             "ui/awards/previous-button.png",
             "ui/awards/footer-back-button.png",

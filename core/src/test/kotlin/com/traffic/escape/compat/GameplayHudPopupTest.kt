@@ -57,9 +57,17 @@ class GameplayHudPopupTest {
             assertInside(popup.icon, popup.panel)
             assertInside(popup.chargeBadge, popup.panel)
             assertEquals(popup.chargeBadge.width, popup.chargeBadge.height, 0.001f)
-            assertEquals(popup.icon.width * 0.46f, popup.chargeBadge.width, 0.001f)
-            assertEquals(popup.icon.right, popup.chargeBadge.right, 0.001f)
-            assertEquals(popup.icon.top, popup.chargeBadge.top, 0.001f)
+            assertEquals(minOf(popup.icon.width, popup.icon.height) * 0.36f, popup.chargeBadge.width, 0.001f)
+            assertEquals(
+                popup.icon.right + popup.chargeBadge.width * 0.1f,
+                popup.chargeBadge.right,
+                0.001f
+            )
+            assertEquals(
+                popup.icon.top + popup.chargeBadge.height * 0.1f,
+                popup.chargeBadge.top,
+                0.001f
+            )
             assertTrue(popup.panel.top - popup.chargeBadge.top >= popup.panel.height * 0.055f)
             assertInside(popup.divider, popup.panel)
             assertInside(popup.title, popup.panel)

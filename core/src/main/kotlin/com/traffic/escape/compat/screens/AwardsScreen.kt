@@ -46,7 +46,7 @@ internal fun awardsProgressLayout(row: UiBounds): AwardsProgressLayout {
     val columnWidth = row.width * 0.26f
     val centerX = columnLeft + columnWidth / 2f
     val lockWidth = min(row.height * 0.34f, row.width * 0.08f)
-    val progressBarHeight = min(max(4f, row.height * 0.14f), row.height * 0.22f)
+    val progressBarHeight = row.height * 0.24f
     return AwardsProgressLayout(
         lockIcon = UiBounds(
             centerX - lockWidth / 2f,
@@ -62,7 +62,7 @@ internal fun awardsProgressLayout(row: UiBounds): AwardsProgressLayout {
         ),
         progressBar = UiBounds(
             columnLeft,
-            row.bottom + row.height * 0.08f,
+            row.bottom + row.height * 0.035f,
             columnWidth,
             progressBarHeight
         )

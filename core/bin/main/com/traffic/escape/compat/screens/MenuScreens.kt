@@ -2021,6 +2021,15 @@ class VictoryScreen(
     private var selectedRewardMultiplier = 1
     private var collectionStartingBalance = coinWallet.balance
     private var coinChoiceStatusMessage: String? = null
+    private val rewardAdRequestGate = VictoryRewardAdRequestGate(
+        showRewarded = { placement, onResult ->
+            adManager.showRewarded(placement, onResult)
+        },
+        postToRenderThread = { action -> Gdx.app.postRunnable(action) },
+        onResult = { multiplier, result ->
+            handleRewardedAdResult(result, multiplier)
+        }
+    )
     private val compactTransition: VictoryCompactTransitionProgress
         get() = when (rewardState) {
             VictoryRewardUiState.SHUTTER_COLLAPSING ->
@@ -2061,11 +2070,7 @@ class VictoryScreen(
             if (rewardState == VictoryRewardUiState.INITIAL && shouldShowCoinChoice()) {
                 if (buttonContains(current.keepCoins, point.x, point.y)) {
                     pressButton(pointer, current.keepCoins, point.x, point.y)
-                } else if (
-                    adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER) ==
-                        RewardedAdAvailability.READY &&
-                    buttonContains(current.watchAd, point.x, point.y)
-                ) {
+                } else if (buttonContains(current.watchAd, point.x, point.y)) {
                     pressButton(pointer, current.watchAd, point.x, point.y)
                 }
             } else if (
@@ -2110,7 +2115,9 @@ class VictoryScreen(
             return true
         }
 
-        override fun keyDown(keycode: Int): Boolean = backKey(keycode, onLevels)
+        override fun keyDown(keycode: Int): Boolean = backKey(keycode) {
+            if (!navigationBlocked()) onLevels()
+        }
     }
 
     override fun render(delta: Float) {
@@ -2180,11 +2187,10 @@ class VictoryScreen(
                 alpha = popupProgress
             )
         }
-        val availability = adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER)
         when (rewardState) {
-            VictoryRewardUiState.INITIAL -> drawInitialRewardControls(current, availability)
+            VictoryRewardUiState.INITIAL -> drawInitialRewardControls(current)
             VictoryRewardUiState.AD_SHOWING -> drawAdShowingState(current)
-            VictoryRewardUiState.AWAITING_COLLECTION -> drawInitialRewardControls(current, availability)
+            VictoryRewardUiState.AWAITING_COLLECTION -> drawInitialRewardControls(current)
             VictoryRewardUiState.COLLECTING -> Unit
             VictoryRewardUiState.SHUTTER_COLLAPSING,
             VictoryRewardUiState.COMPACT_VICTORY -> drawCompactState(current)
@@ -2246,27 +2252,7 @@ class VictoryScreen(
 
     private fun collectStandardReward() {
         if (!shouldShowCoinChoice()) return
-        collectionStartingBalance = coinWallet.balance
-        val reward = coinWallet.awardLevelCompletion(
-            levelId = levelId,
-            completionId = completionId,
-            vehicleCount = totalCars,
-            stars = stars,
-            rewardMultiplier = 1
-        )
-        if (reward.duplicate) {
-            restoreDuplicateReward()
-            return
-        }
-        collectedRewardAmount = reward.totalCoins
-        if (!rewardProgress.markNormalCollected(completionId)) {
-            restoreRewardState()
-            return
-        }
-        selectedRewardMultiplier = 1
-        coinChoiceStatusMessage = null
-        playAudioCue(AudioCue.COIN_REWARD)
-        transitionRewardState(VictoryRewardUiState.COLLECTING)
+        requestRewardedAd(1)
     }
 
     private fun requestTripleCoinReward() {
@@ -2274,24 +2260,15 @@ class VictoryScreen(
     }
 
     private fun requestRewardedAd(multiplier: Int) {
-        if (!shouldShowCoinChoice()) return
-        val availability = adManager.availability(AdPlacement.VICTORY_COIN_MULTIPLIER)
-        if (availability != RewardedAdAvailability.READY) {
-            coinChoiceStatusMessage = when (availability) {
-                RewardedAdAvailability.LOADING -> "AD STILL LOADING"
-                RewardedAdAvailability.UNAVAILABLE -> "AD UNAVAILABLE"
-                RewardedAdAvailability.DISABLED -> "ADS OFF"
-                RewardedAdAvailability.READY -> return
-            }
-            return
-        }
+        if (!shouldShowCoinChoice() ||
+            rewardAdRequestGate.isInFlight ||
+            rewardAdRequestGate.isClaimed
+        ) return
 
         transitionRewardState(VictoryRewardUiState.AD_SHOWING)
         selectedRewardMultiplier = multiplier
         coinChoiceStatusMessage = null
-        adManager.showRewarded(AdPlacement.VICTORY_COIN_MULTIPLIER) { result ->
-            Gdx.app.postRunnable { handleRewardedAdResult(result, multiplier) }
-        }
+        rewardAdRequestGate.request(multiplier)
     }
 
     private fun handleRewardedAdResult(result: RewardedAdResult, multiplier: Int) {
@@ -2450,20 +2427,16 @@ class VictoryScreen(
             coinReward.totalCoins
         }
 
-    private fun navigationBlocked(): Boolean = rewardState in setOf(
-        VictoryRewardUiState.AD_SHOWING,
-        VictoryRewardUiState.AWAITING_COLLECTION,
-        VictoryRewardUiState.COLLECTING,
-        VictoryRewardUiState.SHUTTER_COLLAPSING
+    private fun navigationBlocked(): Boolean = !canNavigateFromVictory(
+        rewardClaimed = isRewardCollectionComplete(),
+        collectionAnimationComplete = rewardState == VictoryRewardUiState.COMPACT_VICTORY
     )
 
     private fun drawInitialRewardControls(
-        current: VictoryScreenLayout,
-        availability: RewardedAdAvailability
+        current: VictoryScreenLayout
     ) {
         val normalRewardEnabled = shouldShowCoinChoice()
-        val adRewardEnabled = normalRewardEnabled &&
-            availability == RewardedAdAvailability.READY
+        val adRewardEnabled = normalRewardEnabled
         ui.drawVictoryRewardOptionButton(
             current.keepCoins,
             "ui/victory/collect-100-button.png",

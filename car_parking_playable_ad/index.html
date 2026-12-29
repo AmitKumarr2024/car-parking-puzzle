@@ -41,7 +41,6 @@
         <div class="level-card">
           <img class="level-scene" src="assets/backgrounds/parking_lot_with_cars.png" alt="A colorful car parking lot">
           <img class="level-badge" src="assets/ui/hud_level_badge.png" alt="">
-          <span class="level-number">01</span>
           <div class="level-copy">
             <h2>Clear the exit</h2>
             <p>One quick traffic jam. Can you free the red car?</p>
@@ -74,12 +73,10 @@
       <section class="screen game-screen" data-screen="game" aria-labelledby="game-title" hidden>
         <header class="game-hud">
           <div class="hud-stat">
-            <img src="assets/ui/hud_level_badge.png" alt="">
             <span><small>LEVEL</small><strong id="hud-level">01</strong></span>
           </div>
           <h1 id="game-title">Clear the exit</h1>
           <div class="hud-stat moves-stat">
-            <img src="assets/ui/hud_moves_counter.png" alt="">
             <span><small>MOVES</small><strong id="hud-moves">0</strong></span>
           </div>
           <button class="pause-button" type="button" data-action="pause" aria-label="Pause game">
@@ -97,7 +94,9 @@
 
       <section class="screen victory-screen" data-screen="victory" aria-labelledby="victory-title" hidden>
         <div class="victory-glow" aria-hidden="true"></div>
-        <img class="victory-art" src="assets/ui/panel_victory.png" alt="Puzzle complete">
+        <div class="victory-art-window">
+          <img class="victory-art" src="assets/ui/panel_victory.png" alt="Victory">
+        </div>
         <p class="eyebrow">Nice parking!</p>
         <h1 id="victory-title">You cleared the way</h1>
         <p class="victory-stats">You solved the jam in <strong id="victory-moves">0</strong> moves.</p>
@@ -121,9 +120,9 @@
           <img src="assets/ui/panel_paused.png" alt="">
           <h2 id="pause-title" class="visually-hidden">Paused</h2>
           <div class="pause-actions">
-            <button class="primary-button" type="button" data-action="resume">Resume</button>
-            <button class="secondary-button" type="button" data-action="restart">Restart</button>
-            <button class="text-button" type="button" data-action="go-home">Home</button>
+            <button type="button" data-action="resume" aria-label="Resume"><span class="visually-hidden">Resume</span></button>
+            <button type="button" data-action="restart" aria-label="Restart"><span class="visually-hidden">Restart</span></button>
+            <button type="button" data-action="go-home" aria-label="Home"><span class="visually-hidden">Home</span></button>
           </div>
         </div>
       </section>

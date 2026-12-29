@@ -10,6 +10,9 @@ const IMAGE_PATHS = [
   "backgrounds/street_lamp.png"
 ];
 
+const CAR_BODY_WIDTH = 0.9;
+const CAR_BODY_LENGTH_PER_CELL = 0.84;
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -128,12 +131,9 @@ export class Renderer {
   drawCar(ctx, g, car, selected) {
     const image = this.images.get(car.sprite);
     if (!image) throw new Error(`Missing car sprite: ${car.sprite}`);
-    const center = g.cellCenter(
-      car.column + (car.isHorizontal ? car.length / 2 : 0.5),
-      car.row + (car.isHorizontal ? 0.5 : car.length / 2)
-    );
-    const bodyWidth = g.cellSize * 0.76;
-    const bodyHeight = g.cellSize * car.length * 0.91;
+    const center = g.vehicleCenter(car);
+    const bodyWidth = g.cellSize * CAR_BODY_WIDTH;
+    const bodyHeight = g.cellSize * car.length * CAR_BODY_LENGTH_PER_CELL;
     ctx.save();
     ctx.translate(center.x, center.y);
     if (selected) {

@@ -84,15 +84,6 @@
   width: 60px;
 }
 
-.level-number {
-  position: absolute;
-  top: 30px;
-  left: 28px;
-  color: #fff;
-  font-weight: 900;
-  text-shadow: 0 2px 3px #243858;
-}
-
 .level-copy {
   padding: 17px 19px 20px;
 }
@@ -190,14 +181,13 @@
 .hud-stat {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   min-width: 62px;
-}
-
-.hud-stat > img {
-  width: 37px;
-  height: 35px;
-  object-fit: contain;
+  min-height: 42px;
+  border: 1px solid rgba(207, 225, 247, .25);
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgba(49, 73, 105, .94), rgba(27, 42, 65, .94));
+  box-shadow: inset 0 1px rgba(255, 255, 255, .1), 0 4px 10px rgba(0, 0, 0, .16);
 }
 
 .hud-stat span {
@@ -220,7 +210,7 @@
 }
 
 .moves-stat {
-  min-width: 55px;
+  min-width: 58px;
 }
 
 .pause-button {
@@ -267,11 +257,18 @@
   transform: translateX(-50%);
 }
 
-.victory-art {
+.victory-art-window {
   width: min(80%, 310px);
-  max-height: 30vh;
-  object-fit: contain;
+  aspect-ratio: 386 / 182;
+  overflow: hidden;
+  border-radius: 18px;
   filter: drop-shadow(0 12px 28px rgba(0, 0, 0, .25));
+}
+
+.victory-art {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
 }
 
 .victory-screen h1 {
@@ -299,7 +296,7 @@
 }
 
 .small-art-button {
-  width: 132px;
+  width: min(36vw, 132px);
 }
 
 @media (max-height: 620px) {
@@ -319,7 +316,7 @@
     gap: 6px;
   }
 
-  .victory-art {
-    max-height: 24vh;
+  .victory-art-window {
+    width: min(80%, 260px);
   }
 }

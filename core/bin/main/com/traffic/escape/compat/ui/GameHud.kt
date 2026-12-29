@@ -19,39 +19,6 @@ import kotlin.math.sin
 
 internal const val GAMEPLAY_BOARD_ROAD_ALIGNMENT_RATIO = 0.027f
 
-internal fun formatHintBadgeCount(count: Int): String {
-    val safeCount = count.coerceAtLeast(0)
-    return if (safeCount > 99) "99+" else safeCount.toString()
-}
-
-internal fun footerCountBadgeBounds(
-    button: UiBounds,
-    availableRightSpace: Float = Float.POSITIVE_INFINITY
-): UiBounds {
-    val badgeSize = min(button.width, button.height) * 0.32f
-    val radius = badgeSize / 2f
-    val offset = badgeSize * 0.1f
-    val rightOverhang = min(radius, availableRightSpace.coerceAtLeast(0f))
-    val centerX = button.right - radius + rightOverhang
-    return UiBounds(
-        centerX - radius,
-        button.top - radius + offset,
-        badgeSize,
-        badgeSize
-    )
-}
-
-internal fun hintFooterCountBadgeBounds(button: UiBounds): UiBounds {
-    val badgeSize = min(button.width, button.height) * 0.46f
-    val offset = badgeSize * 0.15f
-    return UiBounds(
-        button.right - badgeSize + offset,
-        button.top - badgeSize + offset,
-        badgeSize,
-        badgeSize
-    )
-}
-
 internal fun formatCoinBalance(balance: Int): String {
     val safeBalance = balance.coerceAtLeast(0)
     if (safeBalance < 10_000) {
@@ -119,24 +86,18 @@ data class GameHudLayout(
             hintButton.top,
             coinBalance.top,
             coinPlus.top,
-            hintFooterCountBadgeBounds(hintButton).top
+            NotificationBadge.bounds(hintButton).top
         )
         if (clearPathCharges > 0) {
             top = max(
                 top,
-                footerCountBadgeBounds(
-                    clearPathButton,
-                    (coinBalance.left - clearPathButton.right).coerceAtLeast(0f)
-                ).top
+                NotificationBadge.bounds(clearPathButton).top
             )
         }
         if (slowMotionCharges > 0) {
             top = max(
                 top,
-                footerCountBadgeBounds(
-                    slowMotionButton,
-                    (hintButton.left - slowMotionButton.right).coerceAtLeast(0f)
-                ).top
+                NotificationBadge.bounds(slowMotionButton).top
             )
         }
         return top
@@ -609,22 +570,18 @@ class GameHud(
             hud.hintButton,
             hintsRemaining,
             hintsPulse,
-            idlePulse = true,
-            availableRightSpace = (screen.screenWidth - hud.hintButton.right).coerceAtLeast(0f),
-            badgeBounds = hintFooterCountBadgeBounds(hud.hintButton)
+            idlePulse = true
         )
         if (clearPathCharges > 0) {
             drawFooterCountBadge(
                 hud.clearPathButton,
-                clearPathCharges,
-                availableRightSpace = (hud.coinBalance.left - hud.clearPathButton.right).coerceAtLeast(0f)
+                clearPathCharges
             )
         }
         if (slowMotionCharges > 0) {
             drawFooterCountBadge(
                 hud.slowMotionButton,
-                slowMotionCharges,
-                availableRightSpace = (hud.hintButton.left - hud.slowMotionButton.right).coerceAtLeast(0f)
+                slowMotionCharges
             )
         }
     }
@@ -1124,26 +1081,7 @@ class GameHud(
     }
 
     private fun drawCountBadge(bounds: UiBounds, count: Int, scale: Float = 1f) {
-        drawChargeBadgeGraphic(shapes, bounds)
-        val text = formatHintBadgeCount(count)
-        val centerX = bounds.left + bounds.width / 2f
-        val baselineY = bounds.bottom + bounds.height * BADGE_TEXT_BASELINE_RATIO
-        val maxWidth = bounds.width * 0.74f
-        val maxHeight = bounds.height * 0.55f
-        val preferredScale = when (text.length) {
-            1 -> 1.8f
-            2 -> 1.5f
-            else -> 1.25f
-        } * scale
-        drawFittedText(
-            text,
-            centerX,
-            baselineY,
-            Color.WHITE,
-            maxWidth,
-            preferredScale,
-            maxHeight
-        )
+        NotificationBadge.draw(shapes, batch, font, bounds, count, unitsPerPixel, scale)
     }
 
     private fun drawSlowMotionDescription(bounds: UiBounds, durationSeconds: Int) {
@@ -1312,17 +1250,18 @@ class GameHud(
         bounds: UiBounds,
         count: Int,
         pulse: Float = 0f,
-        idlePulse: Boolean = false,
-        availableRightSpace: Float = Float.POSITIVE_INFINITY,
-        badgeBounds: UiBounds? = null
+        idlePulse: Boolean = false
     ) {
-        val badge = badgeBounds ?: footerCountBadgeBounds(bounds, availableRightSpace)
         val idleScale = if (idlePulse && decorativeMotionEnabled) {
             1f + (sin(animationTime * 2.8f).toFloat() + 1f) * 0.01f
         } else {
             1f
         }
-        drawCountBadge(badge, count, counterScale(pulse) * idleScale)
+        drawCountBadge(
+            NotificationBadge.bounds(bounds),
+            count,
+            counterScale(pulse) * idleScale
+        )
     }
 
     private fun drawHudSprite(
@@ -1621,7 +1560,6 @@ class GameHud(
         private const val POPUP_LIGHTNING_PATH = "ui/hud/gameplay-popup-lightning.png"
         private const val POPUP_INFO_BAR_PATH = "ui/hud/gameplay-popup-info-bar.png"
         private const val POPUP_DIVIDER_CYAN_PATH = "ui/hud/gameplay-popup-divider-cyan.png"
-        private const val BADGE_TEXT_BASELINE_RATIO = 0.78f
         private const val COUNTER_PULSE_SCALE = 0.2f
         private const val HINT_IDLE_PULSE_SCALE = 0.025f
         private const val HINT_MESSAGE_FONT_SCALE = 1.4f

@@ -324,8 +324,6 @@ object UiAssetCatalog {
         UiSprite("awards-icon-stopwatch", "ui/awards/icon-stopwatch.png", 85, 99),
         UiSprite("awards-indicator-claimed", "ui/awards/indicator-claimed.png", 70, 71),
         UiSprite("awards-indicator-locked", "ui/awards/indicator-locked.png", 60, 71),
-        UiSprite("awards-progress-track", "ui/awards/progress-track.png", 176, 29),
-        UiSprite("awards-progress-fill", "ui/awards/progress-fill.png", 69, 29),
         UiSprite("awards-value-pill", "ui/awards/value-pill.png", 147, 48),
         UiSprite("daily-title-badge", "ui/daily-challenges/title-badge.png", 523, 143),
         UiSprite("daily-calendar-icon", "ui/daily-challenges/calendar-icon.png", 110, 122),

@@ -5,7 +5,17 @@ $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $mutex = $null
 $locationPushed = $false
 $initScriptPath = Join-Path $env:TEMP "traffic-puzzle-build-$PID-$([guid]::NewGuid().ToString('N')).gradle"
-$isolatedBuildRoot = Join-Path $env:TEMP 'traffic-puzzle-gradle-build'
+$projectRootPath = [System.IO.Path]::GetFullPath($script:ProjectRoot)
+$projectRootHashAlgorithm = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $projectRootHash = [BitConverter]::ToString(
+        $projectRootHashAlgorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectRootPath.ToLowerInvariant()))
+    ).Replace('-', '').Substring(0, 12).ToLowerInvariant()
+} finally {
+    $projectRootHashAlgorithm.Dispose()
+}
+$buildRootName = "traffic-puzzle-gradle-build-$projectRootHash"
+$isolatedBuildRoot = Join-Path $env:TEMP $buildRootName
 try {
     $mutex = Enter-DevMutex -Name 'TrafficPuzzleGradleBuild' -TimeoutSeconds 900
     Push-Location $script:ProjectRoot
@@ -15,12 +25,14 @@ try {
         throw "Gradle wrapper not found at '$gradleWrapper'."
     }
 
-    @'
+    $initScript = @'
 def isolatedRoot = new File(System.getProperty("java.io.tmpdir"), "traffic-puzzle-gradle-build")
 gradle.beforeProject { project ->
     project.buildDir = new File(isolatedRoot, project.path.replace(':', '_'))
 }
-'@ | Set-Content -LiteralPath $initScriptPath -Encoding Ascii
+'@
+    $initScript.Replace('traffic-puzzle-gradle-build', $buildRootName) |
+        Set-Content -LiteralPath $initScriptPath -Encoding Ascii
 
     Write-Host "Building the Android debug APK in the isolated incremental directory '$isolatedBuildRoot'..."
     & $gradleWrapper '--init-script' $initScriptPath ':android:assembleDebug' '--console=plain' '--no-parallel'

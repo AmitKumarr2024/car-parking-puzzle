@@ -12,12 +12,10 @@ import com.traffic.escape.compat.ui.ScreenUi
 import com.traffic.escape.compat.ui.UiBounds
 import com.traffic.escape.compat.ui.UiAssetCatalog
 import com.traffic.escape.compat.ui.formatCoinBalance
-import com.traffic.escape.compat.ui.formatHintBadgeCount
+import com.traffic.escape.compat.ui.NotificationBadge
 import com.traffic.escape.compat.ui.formatLevelNumber
 import com.traffic.escape.compat.ui.coinBalanceRollOffsetRatio
 import com.traffic.escape.compat.ui.HUD_COIN_BALANCE_ROLL_SECONDS
-import com.traffic.escape.compat.ui.footerCountBadgeBounds
-import com.traffic.escape.compat.ui.hintFooterCountBadgeBounds
 import com.traffic.escape.compat.ui.fitHudTextScale
 import com.traffic.escape.compat.ui.layoutHintMessageText
 import com.traffic.escape.compat.ui.splitClearPathHintMessage
@@ -48,11 +46,12 @@ class GameUiLayoutTest {
     }
 
     @Test
-    fun `hint badge count formats single double and capped values`() {
-        assertEquals("3", formatHintBadgeCount(3))
-        assertEquals("10", formatHintBadgeCount(10))
-        assertEquals("99", formatHintBadgeCount(99))
-        assertEquals("99+", formatHintBadgeCount(100))
+    fun `notification badge count formats single double and capped values`() {
+        assertEquals("3", NotificationBadge.formatCount(3))
+        assertEquals("10", NotificationBadge.formatCount(10))
+        assertEquals("99", NotificationBadge.formatCount(99))
+        assertEquals("99+", NotificationBadge.formatCount(100))
+        assertEquals("0", NotificationBadge.formatCount(-1))
     }
 
     @Test
@@ -68,62 +67,46 @@ class GameUiLayoutTest {
     }
 
     @Test
-    fun `footer count badges stay readable and anchored to each button corner`() {
+    fun `notification badges share size and corner offsets across parent dimensions`() {
         listOf(
             UiBounds(0f, 0f, 56f, 56f),
             UiBounds(32f, 8f, 44f, 44f),
-            UiBounds(100f, 0f, 80f, 64f)
+            UiBounds(100f, 0f, 80f, 64f),
+            UiBounds(20f, 100f, 128f, 72f)
         ).forEach { button ->
-            val badge = footerCountBadgeBounds(button, availableRightSpace = 8f)
-            val badgeSize = minOf(button.width, button.height) * 0.32f
+            val badge = NotificationBadge.bounds(button)
+            val badgeSize = minOf(button.width, button.height) * 0.36f
+            val offset = badgeSize * 0.1f
 
             assertEquals(badgeSize, badge.width, 0.001f)
             assertEquals(badgeSize, badge.height, 0.001f)
-            assertTrue(badge.left + badge.width / 2f <= button.right + 0.001f)
-            assertEquals(button.top + badgeSize * 0.1f, badge.bottom + badge.height / 2f, 0.001f)
-            assertTrue(badge.left > button.left + button.width * 0.6f)
-            assertTrue(badge.bottom > button.bottom + button.height * 0.6f)
-            assertTrue(badge.right > button.right && badge.bottom < button.top)
-            assertTrue(badge.right <= button.right + 8f)
-        }
-    }
-
-    @Test
-    fun `hint count badge is visible and slightly offset from the button corner`() {
-        listOf(
-            UiBounds(0f, 0f, 56f, 56f),
-            UiBounds(32f, 8f, 44f, 44f),
-            UiBounds(100f, 0f, 80f, 64f)
-        ).forEach { button ->
-            val badge = hintFooterCountBadgeBounds(button)
-            val badgeSize = minOf(button.width, button.height) * 0.46f
-
-            assertEquals(badgeSize, badge.width, 0.001f)
-            assertEquals(badgeSize, badge.height, 0.001f)
-            assertEquals(button.right + badgeSize * 0.15f, badge.right, 0.001f)
-            assertEquals(button.top + badgeSize * 0.15f, badge.top, 0.001f)
+            assertEquals(button.right + offset, badge.right, 0.001f)
+            assertEquals(button.top + offset, badge.top, 0.001f)
             assertTrue(badge.left > button.left + button.width * 0.5f)
             assertTrue(badge.bottom > button.bottom + button.height * 0.5f)
         }
     }
 
     @Test
-    fun `footer badges respect tight neighboring-control spacing`() {
-        listOf(320f to 720f, 390f to 844f, 720f to 1600f).forEach { (width, height) ->
+    fun `gameplay notification badges keep their anchor geometry across screen aspects`() {
+        listOf(
+            320f to 568f,
+            390f to 844f,
+            720f to 1600f,
+            1024f to 768f
+        ).forEach { (width, height) ->
             val screen = GameLayout.create(width, height)
-            val controls = GameControlsLayout.create(screen)
-            val hud = GameHudLayout.create(screen, controls)
-            val neighboringBounds = listOf(
-                hud.undoButton to hud.clearPathButton.left,
-                hud.clearPathButton to hud.coinBalance.left,
-                hud.slowMotionButton to hud.hintButton.left,
-                hud.hintButton to width
-            )
+            val hud = GameHudLayout.create(screen, GameControlsLayout.create(screen))
 
-            neighboringBounds.forEach { (button, nextLeft) ->
-                val gap = (nextLeft - button.right).coerceAtLeast(0f)
-                val badge = footerCountBadgeBounds(button, gap)
-                assertTrue(badge.right <= nextLeft + 0.001f)
+            listOf(hud.clearPathButton, hud.slowMotionButton, hud.hintButton).forEach { button ->
+                val badge = NotificationBadge.bounds(button)
+                val offset = badge.width * 0.1f
+
+                assertEquals(minOf(button.width, button.height) * 0.36f, badge.width, 0.001f)
+                assertEquals(button.right + offset, badge.right, 0.001f)
+                assertEquals(button.top + offset, badge.top, 0.001f)
+                assertTrue(badge.right <= width)
+                assertTrue(badge.top <= height)
             }
         }
     }

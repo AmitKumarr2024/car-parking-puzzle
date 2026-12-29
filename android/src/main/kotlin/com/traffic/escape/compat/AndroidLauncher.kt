@@ -22,6 +22,7 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
+import com.traffic.escape.compat.dev.PerformanceProfiler
 import com.traffic.escape.compat.settings.ReducedMotionPreference
 import com.traffic.escape.compat.ads.AdConfiguration
 import com.traffic.escape.compat.ads.AdManager
@@ -81,6 +82,11 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
             subscription = subscription,
             interstitialStateStore = AndroidInterstitialAdStateStore(this)
         )
+        val performanceProfiler = if (BuildConfig.PERFORMANCE_PROFILING) {
+            PerformanceProfiler(AndroidPerformanceSampler::sample)
+        } else {
+            null
+        }
         val gameView = initializeForView(
             TrafficEscapeGame(
                 this,
@@ -91,7 +97,8 @@ class AndroidLauncher : AndroidApplication(), AboutActionHandler {
                 reducedMotionPreference = reducedMotionPreference,
                 subscriptionManager = subscription,
                 localNotificationGateway = notifications,
-                developerSupportEmail = getString(R.string.contact_email)
+                developerSupportEmail = getString(R.string.contact_email),
+                performanceProfiler = performanceProfiler
             ),
             configuration
         )

@@ -4448,31 +4448,15 @@ class ScreenUi(
         )
     }
 
-    fun drawHomeHudNotification(bounds: UiBounds) {
-        val diameter = min(min(bounds.width, bounds.height), 28f)
-        val radius = diameter * 0.5f
-        val centerX = bounds.left + bounds.width / 2f
-        val centerY = bounds.bottom + bounds.height / 2f
-        shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = HOME_SHADOW
-        shapes.circle(
-            centerX + radius * 0.12f,
-            centerY - radius * 0.18f,
-            radius * 1.08f,
-            HOME_ROUNDED_CORNER_SEGMENTS
+    fun drawHomeHudNotification(parentBounds: UiBounds, count: Int) {
+        NotificationBadge.draw(
+            shapes,
+            batch,
+            font,
+            NotificationBadge.bounds(parentBounds),
+            count,
+            viewport.unitsPerPixel
         )
-        shapes.color = HOME_HUD_BADGE_RIM
-        shapes.circle(centerX, centerY, radius, HOME_ROUNDED_CORNER_SEGMENTS)
-        shapes.color = HOME_HUD_BADGE_RED
-        shapes.circle(centerX, centerY, radius * 0.82f, HOME_ROUNDED_CORNER_SEGMENTS)
-        shapes.color = HOME_HUD_BADGE_GLOSS
-        shapes.circle(
-            centerX - radius * 0.27f,
-            centerY + radius * 0.30f,
-            radius * 0.22f,
-            HOME_ROUNDED_CORNER_SEGMENTS
-        )
-        shapes.end()
     }
 
     fun drawPauseBoosterButton(bounds: UiBounds, pressed: Boolean = false) {
@@ -5830,7 +5814,6 @@ class ScreenUi(
             val horizontalInset = when (path) {
                 "ui/awards/achievement-row-blue.png",
                 "ui/awards/achievement-row-gold.png" -> 18
-                "ui/awards/progress-track.png" -> 12
                 "ui/awards/value-pill.png" -> 18
                 else -> error("Unsupported Awards nine-patch '$path'.")
             }
@@ -5838,7 +5821,6 @@ class ScreenUi(
                 "ui/awards/achievement-row-blue.png",
                 "ui/awards/achievement-row-gold.png",
                 "ui/awards/value-pill.png" -> 10
-                "ui/awards/progress-track.png" -> 12
                 else -> error("Unsupported Awards nine-patch '$path'.")
             }
             val texture = textures[path] ?: error("No loaded UI texture is mapped to '$path'.")
@@ -5849,14 +5831,7 @@ class ScreenUi(
     }
 
     fun drawAwardsProgressBar(bounds: UiBounds, progress: Float) {
-        drawAwardsNinePatch("ui/awards/progress-track.png", bounds)
-        val fraction = progress.coerceIn(0f, 1f)
-        if (fraction <= 0f) return
-        val fillWidth = max(bounds.height, bounds.width * fraction).coerceAtMost(bounds.width)
-        drawSprite(
-            "ui/awards/progress-fill.png",
-            UiBounds(bounds.left, bounds.bottom, fillWidth, bounds.height)
-        )
+        drawProgressBar(bounds, progress)
     }
 
     fun drawAwardsContainer(bounds: UiBounds) {
@@ -6908,9 +6883,6 @@ class ScreenUi(
         private val HOME_HUD_BLUE_GLOSS = Color(0.82f, 0.97f, 1f, 0.42f)
         private val HOME_HUD_PURPLE_GLOSS = Color(1f, 0.82f, 1f, 0.42f)
         private val HOME_HUD_WALLET_GLOSS = Color(0.78f, 0.87f, 0.94f, 0.20f)
-        private val HOME_HUD_BADGE_RIM = Color.valueOf("FFD8DF")
-        private val HOME_HUD_BADGE_RED = Color.valueOf("F31B42")
-        private val HOME_HUD_BADGE_GLOSS = Color(1f, 1f, 1f, 0.88f)
         private val HOME_METAL_BORDER = Color.valueOf("536D82")
         private val HOME_METAL_FACE = Color.valueOf("0C1B2B")
         private val HOME_METAL_TOP_FACE = Color.valueOf("24394E")

@@ -138,13 +138,7 @@ internal data class GameplayHudPopupLayout(
                 iconSize,
                 iconSize
             )
-            val badgeSize = iconSize * 0.46f
-            val chargeBadge = UiBounds(
-                icon.right - badgeSize,
-                icon.top - badgeSize,
-                badgeSize,
-                badgeSize
-            )
+            val chargeBadge = NotificationBadge.bounds(icon)
 
             val dividerHeight = contentHeight * 0.32f
             val dividerWidth = dividerHeight * DIVIDER_ASPECT_RATIO

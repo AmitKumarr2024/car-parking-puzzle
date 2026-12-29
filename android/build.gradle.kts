@@ -2,8 +2,10 @@ import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.net.URI
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -454,6 +456,7 @@ android {
         versionName = "1.0.0"
         buildConfigField("String", "DEVELOPER_CREDIT", "\"dailyseeto.com\"")
         buildConfigField("boolean", "ADMOB_USE_DUMMY_ADS", "false")
+        buildConfigField("boolean", "PERFORMANCE_PROFILING", "false")
         buildConfigField(
             "String",
             "SUBSCRIPTION_API_BASE_URL",
@@ -481,6 +484,30 @@ android {
                 "ADMOB_APP_ID",
                 buildConfigLiteral(googleTestAdMobAppId)
             )
+            buildConfigField(
+                "String",
+                "ADMOB_REWARDED_AD_UNIT_ID",
+                buildConfigLiteral(googleTestRewardedAdUnitId)
+            )
+            buildConfigField(
+                "String",
+                "ADMOB_BANNER_AD_UNIT_ID",
+                buildConfigLiteral(googleTestBannerAdUnitId)
+            )
+            buildConfigField(
+                "String",
+                "ADMOB_INTERSTITIAL_AD_UNIT_ID",
+                buildConfigLiteral(googleTestInterstitialAdUnitId)
+            )
+        }
+        create("profiling") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".profiling"
+            versionNameSuffix = "-profiling"
+            isDebuggable = false
+            manifestPlaceholders["admobAppId"] = googleTestAdMobAppId
+            buildConfigField("boolean", "PERFORMANCE_PROFILING", "true")
+            buildConfigField("String", "ADMOB_APP_ID", buildConfigLiteral(googleTestAdMobAppId))
             buildConfigField(
                 "String",
                 "ADMOB_REWARDED_AD_UNIT_ID",
@@ -578,3 +605,52 @@ tasks.named("preBuild").configure {
     dependsOn(copyAudioAssets)
     dependsOn(copyFontAssets)
 }
+
+fun registerAndroidSourceAssetVerification(variant: String) {
+    val sourceAssets = layout.projectDirectory.dir("src/main/assets").asFile
+    val apkDirectory = layout.buildDirectory.dir("outputs/apk/${variant.lowercase()}")
+    val verificationTask = tasks.register("verify${variant}AndroidSourceAssets") {
+        inputs.dir(sourceAssets)
+        inputs.dir(apkDirectory)
+        doLast {
+            val expectedEntries = fileTree(sourceAssets).files.map { source ->
+                "assets/${source.relativeTo(sourceAssets).path.replace(File.separatorChar, '/')}"
+            }.toSet()
+            if (expectedEntries.isEmpty()) {
+                throw GradleException("No Android source assets were found in '$sourceAssets'.")
+            }
+
+            val apkFiles = apkDirectory.get().asFile.listFiles { file ->
+                file.isFile && file.extension.equals("apk", ignoreCase = true)
+            }?.toList().orEmpty()
+            if (apkFiles.size != 1) {
+                throw GradleException(
+                    "Expected one $variant APK in '${apkDirectory.get().asFile}', found ${apkFiles.size}."
+                )
+            }
+
+            val packagedEntries = ZipFile(apkFiles.single()).use { archive ->
+                val entries = mutableSetOf<String>()
+                val contents = archive.entries()
+                while (contents.hasMoreElements()) {
+                    entries += contents.nextElement().name
+                }
+                entries
+            }
+            val missingEntries = expectedEntries - packagedEntries
+            if (missingEntries.isNotEmpty()) {
+                throw GradleException(
+                    "${apkFiles.single().name} is missing ${missingEntries.size} Android source assets: " +
+                        missingEntries.sorted().take(5).joinToString()
+                )
+            }
+            logger.lifecycle("Verified ${expectedEntries.size} Android source assets in ${apkFiles.single().name}.")
+        }
+    }
+    tasks.matching { it.name == "assemble$variant" }.configureEach {
+        finalizedBy(verificationTask)
+    }
+}
+
+registerAndroidSourceAssetVerification("Debug")
+registerAndroidSourceAssetVerification("Release")

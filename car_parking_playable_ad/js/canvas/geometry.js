@@ -25,6 +25,13 @@ export class BoardGeometry {
     };
   }
 
+  vehicleCenter(car) {
+    return this.cellCenter(
+      car.column + (car.isHorizontal ? (car.length - 1) / 2 : 0),
+      car.row + (car.isHorizontal ? 0 : (car.length - 1) / 2)
+    );
+  }
+
   containsCarPoint(car, point) {
     const right = car.column + (car.isHorizontal ? car.length : 1);
     const bottom = car.row + (car.isHorizontal ? 1 : car.length);

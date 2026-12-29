@@ -37,6 +37,7 @@ import com.traffic.escape.compat.data.LiveEventCompletionStatus
 import com.traffic.escape.compat.data.PreferencesLiveEventStore
 import com.traffic.escape.compat.data.SystemLiveEventClock
 import com.traffic.escape.compat.dev.DeveloperRuntime
+import com.traffic.escape.compat.dev.PerformanceProfiler
 import com.traffic.escape.compat.model.LevelDefinition
 import com.traffic.escape.compat.screens.HomeScreen
 import com.traffic.escape.compat.screens.DailyChallengesScreen
@@ -97,7 +98,8 @@ class TrafficEscapeGame(
     private val reducedMotionPreference: ReducedMotionPreference = NoReducedMotionPreference,
     private val subscriptionManager: SubscriptionManager? = null,
     private val localNotificationGateway: LocalNotificationGateway = NoOpLocalNotificationGateway,
-    private val developerSupportEmail: String = "[DEVELOPER_SUPPORT_EMAIL]"
+    private val developerSupportEmail: String = "[DEVELOPER_SUPPORT_EMAIL]",
+    private val performanceProfiler: PerformanceProfiler? = null
 ) : Game() {
     private val adManager: AdManager = dailyAds.asAdManager()
     private lateinit var assetManager: AssetManager
@@ -151,6 +153,7 @@ class TrafficEscapeGame(
     private var developerRuntime: DeveloperRuntime? = null
 
     override fun create() {
+        performanceProfiler?.start()
         if (developmentToolsEnabled) developerRuntime = DeveloperRuntime()
         assetManager = AssetManager()
         uiSettings = UiSettingsRepository(PreferencesUiSettingsStore(), reducedMotionPreference)
@@ -396,6 +399,7 @@ class TrafficEscapeGame(
     }
 
     override fun dispose() {
+        performanceProfiler?.dispose()
         preparationGeneration++
         preparationPending = false
         activeLiveEventRun?.let(liveEvents::cancelRun)
@@ -415,6 +419,7 @@ class TrafficEscapeGame(
     }
 
     override fun render() {
+        val frameStartNanos = performanceProfiler?.beginFrame()
         if (deferStartupAssetUpdate) {
             deferStartupAssetUpdate = false
         } else if (
@@ -444,15 +449,23 @@ class TrafficEscapeGame(
         }
         if (startupLoadingStarted) advanceStartupInitialization()
         developerRuntime?.renderOverlay(screen?.javaClass?.simpleName ?: "Unknown")
+        if (frameStartNanos != null) {
+            performanceProfiler?.endFrame(
+                screen?.javaClass?.simpleName ?: "Unknown",
+                frameStartNanos
+            )
+        }
     }
 
     override fun pause() {
+        performanceProfiler?.pause()
         super.pause()
         if (::audioManager.isInitialized) audioManager.pause()
     }
 
     override fun resume() {
         super.resume()
+        performanceProfiler?.resume()
         if (::audioManager.isInitialized) audioManager.resume()
     }
 
@@ -1063,6 +1076,7 @@ class TrafficEscapeGame(
             next.attachAudioManager(audioManager)
         }
         setScreen(next)
+        performanceProfiler?.screenRequested(route.name, next.javaClass.simpleName)
         adManager.setBannerPlacement(route.bannerPlacement())
         if (::dailyChallenges.isInitialized) {
             val progress = dailyChallenges.today().toLocalNotificationProgress()
